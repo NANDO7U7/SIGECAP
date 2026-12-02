@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}SIGECAP — Gestión de Capacitaciones{% endblock %}</title>
+    
+    <!-- Tipografía Inter & Material Symbols Icons -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet" />
+    
+    <!-- Hoja de Estilos SIGECAP / Stitch Theme -->
+    <link rel="stylesheet" href="/static/css/stitch-theme.css">
+    
+    <!-- Chart.js para visualizaciones y analíticas -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    {% block extra_head %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %}">
+    <div class="app-container">
+        <!-- Sidebar de Navegación Lateral -->
+        <aside class="app-sidebar">
+            <div class="sidebar-header">
+                <div class="sidebar-logo-icon">
+                    <span class="material-symbols-outlined" style="font-size: 26px;">school</span>
+                </div>
+                <div class="sidebar-brand">
+                    <h1>SIGECAP</h1>
+                    <p>Gestión de Capacitaciones</p>
+                </div>
+            </div>
+
+            <nav class="sidebar-nav">
+                <div class="nav-section-title">Principal</div>
+                <a href="{% url 'personas:matriz_docente' %}" class="nav-link-item {% if request.resolver_match.view_name == 'personas:matriz_docente' %}active{% endif %}">
+                    <span class="material-symbols-outlined">grid_view</span>
+                    <span>Gestión de Matrículas</span>
+                </a>
+
+                <div class="nav-section-title">Experiencia del Docente</div>
+                <a href="{% url 'personas:portal_docente' %}" class="nav-link-item {% if 'portal' in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">person_pin</span>
+                    <span>Portal Docente</span>
+                </a>
+
+                <div class="nav-section-title">Formación Continua</div>
+                <a href="{% url 'capacitaciones:lista' %}" class="nav-link-item {% if request.resolver_match.url_name == 'lista' or request.resolver_match.url_name == 'sistema_gestion' %}active{% endif %}">
+                    <span class="material-symbols-outlined">analytics</span>
+                    <span>Consola PIF · UGB</span>
+                </a>
+                <a href="{% url 'capacitaciones:lista_clasica' %}" class="nav-link-item {% if request.resolver_match.url_name == 'lista_clasica' %}active{% endif %}">
+                    <span class="material-symbols-outlined">event_note</span>
+                    <span>Fichas de Cursos</span>
+                </a>
+                <a href="{% url 'capacitaciones:calendario' %}" class="nav-link-item {% if 'calendario' in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">calendar_month</span>
+                    <span>Calendario</span>
+                </a>
+                <a href="{% url 'core:dashboard' %}" class="nav-link-item {% if request.resolver_match.view_name == 'core:dashboard' %}active{% endif %}">
+                    <span class="material-symbols-outlined">dashboard</span>
+                    <span>Dashboard</span>
+                </a>
+                <a href="{% url 'personas:lista' %}" class="nav-link-item {% if 'personas' in request.path and 'matriz' not in request.path and 'portal' not in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">badge</span>
+                    <span>Padrón General</span>
+                </a>
+
+                <div class="nav-section-title">Gestión y Finanzas</div>
+                <a href="{% url 'costos:dashboard' %}" class="nav-link-item {% if 'costos' in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">payments</span>
+                    <span>Costos y Presupuesto</span>
+                </a>
+                <a href="{% url 'catalogos:administracion' %}" class="nav-link-item {% if 'catalogos' in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">dataset</span>
+                    <span>Catálogos Base</span>
+                </a>
+
+                <div class="nav-section-title">Administración</div>
+                <a href="{% url 'core:panel_administracion' %}" class="nav-link-item {% if 'administracion' in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">admin_panel_settings</span>
+                    <span>Panel de Administración</span>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="user-profile-badge">{{ request.user.get_full_name|default:request.user.username }}</div>
+                <form method="post" action="{% url 'logout' %}" style="margin-top: 12px;">
+                    {% csrf_token %}
+                    <button class="btn btn-primary" type="submit">Cerrar sesión</button>
+                </form>
+            </div>        </aside>
+
+        <!-- Contenedor Principal de la App -->
+        <main class="app-main">
+            <!-- Barra Superior / Top Navbar -->
+            <header class="app-header">
+                <div class="header-title">
+                    <h2>{% block page_title %}Dashboard Principal{% endblock %}</h2>
+                    <span>{% block page_subtitle %}Sistema Institucional de Gestión de Capacitaciones Docentes y Administrativas{% endblock %}</span>
+                </div>
+
+                <div class="header-actions">
+                    <form method="GET" action="{% url 'capacitaciones:lista' %}" class="search-bar" style="margin: 0;">
+                        <span class="material-symbols-outlined" style="color: var(--text-muted); font-size: 18px;">search</span>
+                        <input type="text" name="q" placeholder="Buscar capacitación, docente o código...">
+                    </form>
+
+                    {% block header_buttons %}
+                    <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary">
+                        <span class="material-symbols-outlined" style="font-size: 18px;">add_circle</span>
+                        <span>Nueva Capacitación</span>
+                    </a>
+                    {% endblock %}
+                </div>
+            </header>
+
+            <!-- Mensajes Flash -->
+            {% if messages %}
+            <div style="padding: 16px 32px 0 32px;">
+                {% for message in messages %}
+                <div data-sigecap-message="{{ message.tags }}" style="padding: 12px 16px; border-radius: var(--radius-md); margin-bottom: 12px; font-weight: 500; font-size: 13px;
+                     background-color: {% if message.tags == 'error' %}var(--color-danger-bg){% else %}var(--color-success-bg){% endif %};
+                     color: {% if message.tags == 'error' %}var(--color-danger){% else %}var(--color-success){% endif %};
+                     border: 1px solid {% if message.tags == 'error' %}var(--color-danger-border){% else %}var(--color-success-border){% endif %};">
+                    {{ message }}
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            <!-- Contenido Dinámico de la Vista -->
+            <div class="view-content">
+                {% block content %}{% endblock %}
+            </div>
+        </main>
+    </div>
+
+    {% block extra_js %}{% endblock %}
+</body>
+</html>

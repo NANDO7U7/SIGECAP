@@ -1,0 +1,28 @@
+    <form class="pp-review-form" method="POST" action="{% url 'capacitaciones:revisar_horas' capacitacion.id %}" data-panel-post>
+        {% csrf_token %}
+        <input type="hidden" name="participante" value="{{ part.pk }}">
+        <input type="hidden" name="version_{{ part.pk }}" value="{{ part.version_revision }}">
+        <label>Horas completadas
+            <input class="form-control" type="number" name="horas_completadas" min="0" max="{{ capacitacion.horas_duracion }}"
+                   value="{{ part.horas_completadas|default_if_none:'' }}">
+        </label>
+        {% if part.estado_revision == 'pendiente' or part.estado_revision == 'aprobado' or part.estado_revision == 'rechazado' or part.acreditacion_historica %}
+        <label>Horas a acreditar
+            <input class="form-control" type="number" name="horas_acreditadas" min="0" max="{{ capacitacion.horas_duracion }}"
+                   value="{% if part.estado_revision == 'pendiente' %}{{ part.horas_completadas }}{% else %}{{ part.horas_reconocidas }}{% endif %}">
+        </label>
+        {% endif %}
+        <label>Motivo u observación
+            <textarea class="form-control" name="motivo" rows="2" maxlength="1000"></textarea>
+        </label>
+        {% if part.estado_revision == 'aprobado' or part.estado_revision == 'rechazado' or part.acreditacion_historica %}
+        <button class="btn btn-outline btn-sm" type="submit" name="accion" value="corregir">Corregir con motivo</button>
+        {% else %}
+        <button class="btn btn-outline btn-sm" type="submit" name="accion" value="registrar">Registrar completadas</button>
+        {% if part.estado_revision == 'pendiente' %}
+        <button class="btn btn-primary btn-sm" type="submit" name="accion" value="aprobar">Aprobar horas</button>
+        <button class="btn btn-outline btn-sm" type="submit" name="accion" value="aprobar" data-partial data-enhanced hidden>Aprobar parcialmente</button>
+        <button class="btn btn-outline btn-sm" type="submit" name="accion" value="rechazar">Rechazar con motivo</button>
+        {% endif %}
+        {% endif %}
+    </form>

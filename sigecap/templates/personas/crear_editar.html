@@ -1,0 +1,156 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ accion }} Docente / Colaborador — SIGECAP{% endblock %}
+{% block page_title %}{{ accion }} Docente o Personal{% endblock %}
+{% block page_subtitle %}Ingreso y actualización del expediente de personal para el padrón y la matriz docente{% endblock %}
+
+{% block content %}
+<div class="card" style="max-width: 920px; margin: 0 auto;">
+    <form method="POST">
+        {% csrf_token %}
+        {% if codigo_sugerido %}
+        <input type="hidden" name="codigo_sugerido" value="{{ codigo_sugerido }}">
+        {% endif %}
+        {% if form.errors %}
+        <div role="alert" class="alert alert-danger">
+            <p>No se pudo guardar. Revise los siguientes datos:</p>
+            {{ form.non_field_errors }}
+            {% for field in form %}
+                {% for error in field.errors %}
+                <p>{{ field.label }}: {{ error }}</p>
+                {% endfor %}
+            {% endfor %}
+        </div>
+        {% endif %}
+        
+        <div class="card-header">
+            <div class="card-title">
+                <span class="material-symbols-outlined" style="color: var(--color-secondary);">person_add</span>
+                <span>Datos Personales e Institucionales</span>
+            </div>
+            <a href="{% url 'personas:lista' %}" class="btn btn-outline btn-sm">
+                <span class="material-symbols-outlined">arrow_back</span>
+                <span>Volver al Padrón</span>
+            </a>
+        </div>
+
+        <div class="form-grid" style="margin-bottom: 24px;">
+            <!-- Fila 1: Código y DNI -->
+            {% if modo_codigo %}
+            <div class="form-group">
+                <label for="modo_codigo">Asignación del código</label>
+                <select id="modo_codigo" name="modo_codigo" class="form-control">
+                    <option value="automatico" {% if modo_codigo == 'automatico' %}selected{% endif %}>Automática</option>
+                    <option value="manual" {% if modo_codigo == 'manual' %}selected{% endif %}>Manual</option>
+                </select>
+            </div>
+            {% endif %}
+            <div class="form-group">
+                <label for="codigo_empleado">Código de Empleado *</label>
+                <input type="text" id="codigo_empleado" name="codigo_empleado" required class="form-control" 
+                       value="{{ form.codigo_empleado.value|default_if_none:'' }}">
+            </div>
+
+            <div class="form-group">
+                <label for="documento_identidad">Documento de Identidad (DNI / DUI)</label>
+                <input type="text" id="documento_identidad" name="documento_identidad" class="form-control" 
+                       placeholder="Ej. 0801-1990-12345" value="{{ form.documento_identidad.value|default_if_none:'' }}">
+            </div>
+
+            <div class="form-group">
+                <label for="sexo">Sexo *</label>
+                <select id="sexo" name="sexo" required class="form-control">
+                    {% for val, label in sexos %}
+                    <option value="{{ val }}" {% if form.sexo.value == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Fila 2: Nombres y Apellidos -->
+            <div class="form-group">
+                <label for="nombres">Nombres *</label>
+                <input type="text" id="nombres" name="nombres" required class="form-control" 
+                       placeholder="Ej. Juan Carlos" value="{{ form.nombres.value|default_if_none:'' }}">
+            </div>
+
+            <div class="form-group" style="grid-column: span 2;">
+                <label for="apellidos">Apellidos *</label>
+                <input type="text" id="apellidos" name="apellidos" required class="form-control" 
+                       placeholder="Ej. Pérez Rodríguez" value="{{ form.apellidos.value|default_if_none:'' }}">
+            </div>
+
+            <!-- Fila 3: Tipo de Personal, Contrato y Grado -->
+            <div class="form-group">
+                <label for="tipo_personal">Tipo de Personal *</label>
+                <select id="tipo_personal" name="tipo_personal" required class="form-control">
+                    {% for val, label in tipos_personal %}
+                    <option value="{{ val }}" {% if form.tipo_personal.value == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="tipo_contrato">Tipo de Contrato *</label>
+                <select id="tipo_contrato" name="tipo_contrato" required class="form-control">
+                    {% for val, label in tipos_contrato %}
+                    <option value="{{ val }}" {% if form.tipo_contrato.value == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="grado_academico">Último Grado Académico *</label>
+                <select id="grado_academico" name="grado_academico" required class="form-control">
+                    {% for val, label in grados_academicos %}
+                    <option value="{{ val }}" {% if form.grado_academico.value == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Fila 4: Facultad y Departamento -->
+            <div class="form-group" style="grid-column: span 2;">
+                <label for="facultad">Facultad / Centro de Adscripción *</label>
+                <select id="facultad" name="facultad" required class="form-control">
+                    <option value="">-- Seleccionar Facultad --</option>
+                    {% for f in facultades %}
+                    <option value="{{ f.id }}" {% if form.facultad.value|stringformat:"s" == f.id|stringformat:"s" %}selected{% endif %}>{{ f.codigo }} — {{ f.nombre }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="departamento_unidad">Departamento / Escuela</label>
+                <input type="text" id="departamento_unidad" name="departamento_unidad" class="form-control" 
+                       placeholder="Ej. Departamento de Informática" value="{{ form.departamento_unidad.value|default_if_none:'' }}">
+            </div>
+
+            <!-- Fila 5: Cargo, Correo y Teléfono -->
+            <div class="form-group">
+                <label for="cargo_actual">Cargo o Puesto Actual</label>
+                <input type="text" id="cargo_actual" name="cargo_actual" class="form-control" 
+                       placeholder="Ej. Profesor Titular / Coordinador" value="{{ form.cargo_actual.value|default_if_none:'' }}">
+            </div>
+
+            <div class="form-group">
+                <label for="email_institucional">Correo Institucional</label>
+                <input type="email" id="email_institucional" name="email_institucional" class="form-control" 
+                       placeholder="Ej. docente@universidad.edu" value="{{ form.email_institucional.value|default_if_none:'' }}">
+            </div>
+
+            <div class="form-group">
+                <label for="telefono">Teléfono / Extensión</label>
+                <input type="text" id="telefono" name="telefono" class="form-control" 
+                       placeholder="Ej. +504 2234-5678" value="{{ form.telefono.value|default_if_none:'' }}">
+            </div>
+        </div>
+
+        <div class="form-actions-bar">
+            <a href="{% url 'personas:lista' %}" class="btn btn-outline">Cancelar</a>
+            <button type="submit" class="btn btn-primary">
+                <span class="material-symbols-outlined">save</span>
+                <span>Guardar Docente / Colaborador</span>
+            </button>
+        </div>
+    </form>
+</div>
+{% endblock %}

@@ -1,0 +1,51 @@
+# Dependencias de Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Entornos virtuales de Python
+venv/
+env/
+.venv/
+ENV/
+*.py[cod]
+__pycache__/
+*.so
+
+# Variables de entorno y secretos
+.env
+sigecap/.env
+*.env.local
+
+# Bases de datos locales
+*.sqlite3
+sigecap/db.sqlite3
+
+# Pruebas y reportes de Playwright
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Archivos temporales de Office y del sistema
+~$*
+desktop.ini
+Thumbs.db
+.DS_Store
+
+# IDEs y configuración local
+.vscode/
+.idea/
+.agents/
+
+sigecap/media/
+
+# Salida generada por collectstatic
+sigecap/staticfiles/
+
+# Originales institucionales respaldados fuera del repositorio
+/Listed directory Practica.docx
+/Plantilla de registro de formaciones.xlsx
+/Plantilla de registro de formaciones12.xlsx
+/plantilla_migracion_ejemplo.csv

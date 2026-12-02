@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block body_class %}courses-page{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/course-list.css' %}?v=20261118-1">
+<link rel="stylesheet" href="{% static 'css/participantes.css' %}">
+{% endblock %}
+{% block title %}Historial de aprobación — SIGECAP{% endblock %}
+{% block page_title %}Historial de aprobación{% endblock %}
+{% block content %}
+<div class="card">
+    <div class="card-header">
+        <h2>{{ part.persona.nombre_completo }} · {{ part.capacitacion.nombre }}</h2>
+        <a href="{% url 'capacitaciones:detalle' part.capacitacion_id %}" class="btn btn-outline">Volver a la ficha</a>
+    </div>
+    <div id="historial-decisiones">
+    {% if part.acreditacion_historica %}
+    <p>Acreditación histórica de {{ part.horas_reconocidas }} h. El registro original carece de fecha y responsable de aprobación.</p>
+    {% endif %}
+    <ol class="pp-timeline">
+                {% for event in historial %}
+                <li>
+                    <strong>{% if event.detalles.operacion == 'registrar' %}Registro de horas{% elif event.detalles.operacion == 'aprobar_lote' %}Aprobación por lote{% elif event.detalles.operacion == 'aprobar' %}Aprobación{% elif event.detalles.operacion == 'rechazar' %}Rechazo{% else %}Corrección{% endif %}</strong>
+                    <p>{{ event.detalles.administrador }} · <time datetime="{{ event.fecha_hora|date:'c' }}">{{ event.fecha_hora|date:"d/m/Y H:i" }}</time></p>
+                    {% with anterior=event.detalles.anterior nuevo=event.detalles.nuevo %}
+                    <p><b>Antes</b> {{ anterior.estado }} · {{ anterior.horas_completadas|default_if_none:"Sin registrar" }} completadas · {{ anterior.horas_acreditadas }} acreditadas</p>
+                    <p><b>Después</b> {{ nuevo.estado }} · {{ nuevo.horas_completadas|default_if_none:"Sin registrar" }} completadas · {{ nuevo.horas_acreditadas }} acreditadas</p>
+                    {% endwith %}
+                    {% if event.detalles.motivo %}<p><b>Motivo</b> {{ event.detalles.motivo }}</p>{% endif %}
+                </li>
+                {% empty %}
+                <li>Sin decisiones administrativas registradas.</li>
+                {% endfor %}
+    </ol>
+    </div>
+</div>
+{% endblock %}

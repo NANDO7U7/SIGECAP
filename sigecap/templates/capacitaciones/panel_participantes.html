@@ -1,0 +1,130 @@
+{% load l10n %}
+<section class="card pp" id="participantes-panel" aria-labelledby="participantes-titulo">
+    <header class="pp-heading">
+        <span class="pp-icon pp-heading-icon" aria-hidden="true">▤</span>
+        <div><h2 id="participantes-titulo" tabindex="-1">Participantes y aprobación de horas</h2>
+            <p>Registra el avance y revisa las horas de formación del curso.</p></div>
+    </header>
+    <dl class="pp-metrics">
+        <div><span class="pp-icon" aria-hidden="true">▤</span><dt>Inscritos</dt><dd>{{ inscritos }}</dd></div>
+        <div class="pp-metric-pending"><span class="pp-icon" aria-hidden="true">◷</span><dt>Pendientes de aprobación</dt><dd>{{ pendientes_horas }}</dd></div>
+        <div class="pp-metric-approved"><span class="pp-icon" aria-hidden="true">✓</span><dt>Participantes acreditados</dt><dd>{{ participantes_acreditados }}</dd></div>
+        <div class="pp-metric-approved"><span class="pp-icon" aria-hidden="true">◷</span><dt>Horas acreditadas</dt><dd>{{ horas_acreditadas_curso }} <small>h</small></dd></div>
+    </dl>
+    {% if perms.capacitaciones.add_participacion %}
+    <form class="pp-enrollment" method="post" action="{% url 'capacitaciones:inscribir' capacitacion.pk %}" data-panel-post>
+        {% csrf_token %}
+        <label data-enhanced hidden>Buscar en el padrón
+            <input class="form-control" type="search" data-registry-search placeholder="Nombre o código">
+        </label>
+        <label>Docente o administrativo
+            <select class="form-control" name="persona_id" required>
+                <option value="">Selecciona del padrón</option>
+                {% for p in personas_disponibles %}
+                <option value="{{ p.pk }}">{{ p.nombre_completo }} · {{ p.codigo_empleado }} · {{ p.tipo_personal }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Calificación <small>(opcional)</small>
+            <input class="form-control" type="number" name="calificacion" min="0" max="100" step="0.01" placeholder="0–100">
+        </label>
+        <button type="submit" class="btn btn-primary"><span class="pp-icon" aria-hidden="true">＋</span>Inscribir participante</button>
+    </form>
+    {% endif %}
+    <div class="pp-filters" data-enhanced hidden>
+        <label>Buscar participantes <input type="search" class="form-control" data-filter="query" placeholder="Nombre o código"></label>
+        <label><span id="pp-faculty-label">Facultad</span> <select class="form-control" data-filter="faculty" aria-labelledby="pp-faculty-label"><option value="">Todas</option>{% for faculty in facultades_participantes %}<option>{{ faculty }}</option>{% endfor %}</select></label>
+        <label><span id="pp-state-label">Estado de acreditación</span> <select class="form-control" data-filter="status" aria-labelledby="pp-state-label"><option value="">Todos</option>{% for status in estados_participantes %}<option>{{ status }}</option>{% endfor %}</select></label>
+        <label class="pp-check"><input type="checkbox" data-filter="pending"> Solo pendientes</label>
+        <button type="button" class="btn btn-outline btn-sm" data-reset>Limpiar filtros</button>
+    </div>
+    <div class="pp-feedback" aria-live="polite" role="status" data-panel-status></div>
+    <div class="pp-results">
+        <p data-results aria-live="polite">{{ participaciones|length }} resultados</p>
+        {% if puede_revisar_horas %}
+        <label class="pp-check" data-enhanced hidden><input type="checkbox" data-select-visible> Seleccionar pendientes visibles</label>
+        {% endif %}
+    </div>
+    {% if puede_revisar_horas %}
+    <form id="aprobar-lote" class="pp-batch" method="post" action="{% url 'capacitaciones:revisar_horas' capacitacion.pk %}" data-panel-post>
+        {% csrf_token %}
+        <strong data-batch-summary></strong>
+        <label class="pp-check"><input type="checkbox" name="confirmar_lote" value="si" required> Confirmo acreditar todas las horas completadas seleccionadas.</label>
+        <button type="submit" name="accion" value="aprobar_lote" class="btn btn-primary">Aprobar seleccionados</button>
+        <button type="button" class="btn btn-outline" data-clear-selection data-enhanced hidden>Cancelar selección</button>
+    </form>
+    {% endif %}
+    <div tabindex="0" role="region" aria-label="Tabla de participantes y aprobación de horas">
+        <table class="pp-table">
+            <thead><tr><th scope="col"><span class="pp-sr">Selección</span></th><th scope="col">Participante</th><th scope="col">Facultad / unidad</th>
+                <th scope="col">Nota</th><th scope="col">Programadas</th><th scope="col">Completadas</th><th scope="col">Acreditadas</th>
+                <th scope="col">Estado de acreditación</th><th scope="col">Acciones</th></tr></thead>
+            <tbody>
+            {% for part in participaciones %}
+            <tr data-participant="{{ part.pk }}" data-search="{{ part.persona.nombre_completo }} {{ part.persona.codigo_empleado }}"
+                data-faculty="{{ part.persona.facultad.nombre|default:'Sin asignar' }}" data-status="{{ part.estado_horas }}" data-pending="{% if part.estado_revision == 'pendiente' %}yes{% endif %}">
+                <td class="pp-selection">
+                    {% if puede_revisar_horas and part.estado_revision == 'pendiente' and part.horas_completadas %}
+                    <input type="checkbox" form="aprobar-lote" name="participantes" value="{{ part.pk }}" data-hours="{{ part.horas_completadas|unlocalize }}" aria-label="Seleccionar a {{ part.persona.nombre_completo }}">
+                    <input type="hidden" form="aprobar-lote" name="version_{{ part.pk }}" value="{{ part.version_revision }}">
+                    {% endif %}
+                </td>
+                <td class="pp-person"><a href="{% url 'personas:ficha' part.persona.pk %}">{{ part.persona.nombre_completo }}</a><small>{{ part.persona.codigo_empleado }}</small></td>
+                <td class="pp-faculty">{{ part.persona.facultad.nombre|default:"Sin asignar" }}</td>
+                <td class="pp-number" data-column="Nota">{{ part.calificacion|default_if_none:"—" }}</td>
+                <td class="pp-number" data-column="Programadas">{{ capacitacion.horas_duracion }} h</td>
+                <td class="pp-number" data-column="Completadas">{{ part.horas_completadas|default_if_none:"—" }}</td>
+                <td class="pp-number pp-accredited" data-column="Acreditadas">{{ part.horas_reconocidas }} h</td>
+                <td class="pp-state"><span class="pp-badge {% if part.horas_reconocidas %}pp-approved{% elif part.estado_revision == 'pendiente' %}pp-pending{% elif part.estado_revision == 'rechazado' %}pp-rejected{% endif %}">{{ part.estado_horas }}</span></td>
+                <td class="pp-actions">
+                    <details data-review>
+                        <summary class="btn btn-outline btn-sm" aria-label="{% if puede_revisar_horas and part.estado_asistencia != 'Cancelado' %}Revisar horas{% else %}Información{% endif %} de {{ part.persona.nombre_completo }}">
+                            <span class="pp-icon" aria-hidden="true">›</span>
+                            {% if puede_revisar_horas and part.estado_asistencia != 'Cancelado' %}Revisar{% else %}Ver ficha{% endif %}
+                        </summary>
+                        <div data-review-content>
+                            <h3 data-review-title>{{ part.persona.nombre_completo }}</h3>
+                            <p class="pp-identity">{{ part.persona.codigo_empleado }} · {{ part.persona.facultad.nombre|default:"Sin facultad asignada" }}</p>
+                            <dl class="pp-detail-data">
+                                <div><dt>Inscripción</dt><dd>{{ part.fecha_inscripcion|date:"d/m/Y" }}</dd></div>
+                                <div><dt>Asistencia</dt><dd>{{ part.get_estado_asistencia_display }}</dd></div>
+                                <div><dt>Calificación</dt><dd>{{ part.calificacion|default_if_none:"Sin registrar" }}</dd></div>
+                                <div><dt>Programadas</dt><dd>{{ capacitacion.horas_duracion }} h</dd></div>
+                                <div><dt>Completadas</dt><dd>{{ part.horas_completadas|default_if_none:"Sin registrar" }}</dd></div>
+                                <div><dt>Acreditadas</dt><dd>{{ part.horas_reconocidas }} h</dd></div>
+                                <div><dt>Acreditación</dt><dd>{{ part.estado_horas }}</dd></div>
+                                {% if part.estado_revision == 'aprobado' %}
+                                <div><dt>Aprobación</dt><dd>{{ part.revision_en|date:"d/m/Y H:i" }} · {{ part.revision_por.get_username|default:"—" }}</dd></div>
+                                {% endif %}
+                            </dl>
+                            {% if part.observaciones %}<p><strong>Observaciones</strong><br>{{ part.observaciones }}</p>{% endif %}
+                            {% if part.certificado_emitido or part.horas_reconocidas %}<p><span class="pp-badge pp-approved">Constancia disponible</span></p>{% endif %}
+                            {% if puede_revisar_horas and part.estado_asistencia != 'Cancelado' %}
+                            {% include 'capacitaciones/form_revision_horas.html' %}
+                            {% endif %}
+                            {% if puede_ver_historial_horas %}
+                            <p><a class="btn btn-outline btn-sm" data-history href="{% url 'capacitaciones:historial_horas' capacitacion.pk part.pk %}">Historial de decisiones</a></p>
+                            <div data-history-content aria-live="polite"></div>
+                            {% endif %}
+                            {% if perms.capacitaciones.change_capacitacion and part.puede_retirarse %}
+                            <form method="post" action="{% url 'capacitaciones:eliminar_participante' capacitacion.pk part.pk %}" data-panel-post data-withdraw>
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-outline btn-sm">Retirar participante</button>
+                            </form>
+                            {% endif %}
+                        </div>
+                    </details>
+                </td>
+            </tr>
+            {% endfor %}
+            <tr data-empty{% if participaciones %} hidden{% endif %}><td colspan="9">No hay participantes que coincidan.</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <dialog class="pp-drawer" aria-labelledby="pp-drawer-title">
+        <header><h3 id="pp-drawer-title">Información del participante</h3><button type="button" class="btn btn-outline btn-sm" data-close-review>Cerrar</button></header>
+        <p data-review-status role="status" aria-live="polite"></p>
+        <div data-drawer-content></div>
+        <button type="button" class="btn btn-outline" data-close-review>Cancelar</button>
+    </dialog>
+</section>

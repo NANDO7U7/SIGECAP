@@ -1,0 +1,243 @@
+{% extends 'base.html' %}
+
+{% block title %}Mi Trayectoria Docente — SIGECAP{% endblock %}
+{% block page_title %}Portal del Docente{% endblock %}
+{% block page_subtitle %}Mi trayectoria formativa, horas acumuladas, metas anuales y diplomas acreditados{% endblock %}
+
+{% block header_buttons %}
+{% if docente %}
+<a href="{% url 'personas:descargar_constancia_pdf' docente.id %}" class="btn btn-primary" style="box-shadow: 0 4px 12px rgba(0, 81, 213, 0.4);">
+    <span class="material-symbols-outlined" style="font-size: 18px;">picture_as_pdf</span>
+    <span>Descargar Constancia Oficial (PDF)</span>
+</a>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<!-- Selector de Docente / Vista de Personalización -->
+<div class="card" style="padding: 14px 20px; margin-bottom: 20px; background: #f8fafc; border: 1px dashed var(--border-primary);">
+    <form method="GET" style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+        <span class="material-symbols-outlined" style="color: var(--color-secondary);">badge</span>
+        <label style="font-weight: 600; font-size: 12px; color: var(--text-secondary);">Visualizar expediente de:</label>
+        <select name="docente" onchange="this.form.submit()" class="form-control" style="max-width: 380px; font-weight: 600;">
+            {% for d in docentes_list %}
+            <option value="{{ d.id }}" {% if docente and docente.id == d.id %}selected{% endif %}>
+                {{ d.nombre_completo }} ({{ d.codigo_empleado }} - {{ d.facultad.codigo|default:"General" }})
+            </option>
+            {% endfor %}
+        </select>
+    </form>
+</div>
+
+{% if docente %}
+<!-- Tarjeta Principal: Perfil y Meta Anual de Horas -->
+<div class="card" style="margin-bottom: 24px; position: relative; overflow: hidden;">
+    <div style="position: absolute; right: -20px; top: -20px; width: 140px; height: 140px; background: radial-gradient(circle, rgba(0, 81, 213, 0.08) 0%, transparent 70%); border-radius: 50%;"></div>
+    
+    <div style="display: flex; gap: 24px; align-items: center; flex-wrap: wrap; margin-bottom: 24px;">
+        <div style="width: 76px; height: 76px; border-radius: 50%; background: linear-gradient(135deg, #001648, #0051d5); color: white; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 800; box-shadow: 0 4px 14px rgba(0, 35, 111, 0.35);">
+            {{ docente.nombres|slice:":1" }}{{ docente.apellidos|slice:":1" }}
+        </div>
+
+        <div style="flex: 1; min-width: 260px;">
+            <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 4px;">
+                <h2 style="font-size: 22px; color: var(--color-primary); font-weight: 800;">
+                    {{ docente.nombre_completo }}
+                </h2>
+                <span class="badge {% if docente.tipo_personal == 'Docente' %}badge-docente{% else %}badge-admin{% endif %}">
+                    {{ docente.tipo_personal }}
+                </span>
+                <span class="badge badge-en-curso">{{ docente.tipo_contrato }}</span>
+            </div>
+            <p style="color: var(--text-secondary); font-size: 13px;">
+                <strong>{{ docente.cargo_actual|default:"Profesor Universitario" }}</strong> • {{ docente.facultad.nombre|default:"Unidad Central" }} 
+                {% if docente.departamento_unidad %} • Depto. {{ docente.departamento_unidad }}{% endif %}
+            </p>
+            <p style="color: var(--text-muted); font-size: 12px; margin-top: 4px;">
+                Código: <strong>{{ docente.codigo_empleado }}</strong> | Grado: <strong>{{ docente.grado_academico }}</strong> | Correo: <strong>{{ docente.email_institucional|default:"N/A" }}</strong>
+            </p>
+        </div>
+
+        <div>
+            <a href="{% url 'personas:descargar_constancia_pdf' docente.id %}" class="btn btn-primary">
+                <span class="material-symbols-outlined" style="font-size: 18px;">download</span>
+                <span>Constancia PDF</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- Barra de Progreso: Meta de Horas Anuales -->
+    <div style="background: var(--bg-surface-secondary); padding: 18px 22px; border-radius: var(--radius-md); border: 1px solid #dbeafe;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <span class="material-symbols-outlined" style="color: var(--color-secondary);">flag</span>
+                <strong style="font-size: 13px; color: var(--color-primary);">Meta Institucional de Horas Anuales (Año {{ CURRENT_YEAR }}):</strong>
+            </div>
+            <div>
+                <span style="font-size: 14px; font-weight: 800; color: var(--color-secondary);">{{ horas_anio }} / {{ meta_anual }} Horas</span>
+                <span style="font-size: 12px; color: var(--text-muted); margin-left: 6px;">({{ pct_meta }}% alcanzado)</span>
+            </div>
+        </div>
+
+        <div style="width: 100%; height: 12px; background-color: #e2e8f0; border-radius: 99px; overflow: hidden; position: relative;">
+            <div style="width: {{ pct_meta }}%; height: 100%; background: linear-gradient(90deg, #0051d5, #059669); border-radius: 99px; transition: width 0.8s ease;"></div>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 11px; color: var(--text-muted);">
+            <span>Mínimo exigido por vicerrectoría académica: {{ meta_anual }} hrs/año</span>
+            {% if horas_faltantes == 0 %}
+            <span style="color: var(--color-success); font-weight: 700; display: flex; align-items: center; gap: 4px;">
+                <span class="material-symbols-outlined" style="font-size: 14px;">check_circle</span>
+                ¡Meta Anual Cumplida!
+            </span>
+            {% else %}
+            <span style="color: var(--color-warning); font-weight: 600;">
+                Faltan {{ horas_faltantes }} horas para alcanzar la meta anual
+            </span>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- Layout de 2 Columnas: Línea de Tiempo + Resumen Matriz -->
+<div style="display: grid; grid-template-columns: 2fr 1fr; gap: 24px;">
+    
+    <!-- Columna Izquierda: Línea de Tiempo 'Mi Trayectoria' -->
+    <div class="card">
+        <div class="card-header">
+            <div class="card-title">
+                <span class="material-symbols-outlined" style="color: var(--color-secondary);">timeline</span>
+                <span>Mi Trayectoria Formativa (Línea de Tiempo)</span>
+            </div>
+            <span style="font-size: 12px; color: var(--text-muted); font-weight: 600;">{{ timeline|length }} Eventos Registrados</span>
+        </div>
+
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid #e2e8f0; margin-left: 10px; margin-top: 14px;">
+            {% for item in timeline %}
+            <div style="position: relative; margin-bottom: 28px;">
+                <!-- Nodo de la línea de tiempo -->
+                <div style="position: absolute; left: -27px; top: 0; width: 14px; height: 14px; border-radius: 50%; 
+                     background-color: {% if item.horas_reconocidas %}var(--color-success){% elif item.estado_asistencia == 'Inscrito' %}var(--color-secondary){% else %}#94a3b8{% endif %};
+                     border: 3px solid #ffffff; box-shadow: 0 0 0 2px rgba(0,0,0,0.1);">
+                </div>
+
+                <div style="background: #ffffff; border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 16px; box-shadow: var(--shadow-sm); transition: transform 0.2s;">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px;">
+                        <div>
+                            <span style="font-size: 11px; background: #e0e7ff; color: #1e3a8a; padding: 2px 8px; border-radius: 4px; font-weight: 600;">
+                                {{ item.capacitacion.area_formacion.nombre }}
+                            </span>
+                            <span style="font-size: 11px; color: var(--text-muted); margin-left: 8px;">
+                                {{ item.capacitacion.fecha_inicio|date:"d M Y" }} al {{ item.capacitacion.fecha_fin|date:"d M Y" }}
+                            </span>
+                        </div>
+                        <span class="badge 
+                            {% if item.horas_reconocidas %}badge-finalizada
+                            {% elif item.estado_asistencia == 'Inscrito' %}badge-en-curso
+                            {% else %}badge-cancelada{% endif %}">
+                            {{ item.estado_horas }}
+                        </span>
+                    </div>
+
+                    <h4 style="font-size: 15px; font-weight: 700; color: var(--color-primary); margin-bottom: 6px;">
+                        {{ item.capacitacion.nombre }}
+                    </h4>
+                    
+                    <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px;">
+                        Modalidad: <strong>{{ item.capacitacion.tipo_modalidad.tipo }} ({{ item.capacitacion.tipo_modalidad.modalidad }})</strong> • 
+                        {{ item.capacitacion.horas_duracion }} h programadas ·
+                        {{ item.horas_completadas|default_if_none:"Sin registrar" }} completadas ·
+                        <strong>{{ item.horas_reconocidas }} h acreditadas</strong>
+                        {% if item.calificacion %} • Calificación: <strong>{{ item.calificacion }} / 100</strong>{% endif %}
+                    </p>
+
+                    <!-- Acciones / Encuesta / Certificado -->
+                    <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border-subtle); padding-top: 10px;">
+                        <div style="display: flex; align-items: center; gap: 6px; font-size: 12px;">
+                            {% if item.horas_reconocidas %}
+                            <span class="material-symbols-outlined" style="color: var(--color-success); font-size: 18px;">workspace_premium</span>
+                            <span style="color: var(--color-success); font-weight: 600;">Diploma Acreditado</span>
+                            {% else %}
+                            <span class="material-symbols-outlined" style="color: var(--text-muted); font-size: 18px;">hourglass_top</span>
+                            <span style="color: var(--text-muted);">En proceso</span>
+                            {% endif %}
+                        </div>
+
+                        <div>
+                            {% if item.capacitacion.id in encuestas_respondidas_ids %}
+                            <span style="font-size: 11px; color: var(--color-success); font-weight: 600; display: flex; align-items: center; gap: 4px;">
+                                <span class="material-symbols-outlined" style="font-size: 14px;">check</span> Encuesta Respondida
+                            </span>
+                            {% else %}
+                            <a href="{% url 'capacitaciones:encuesta' item.capacitacion.id %}?docente={{ docente.id }}" class="btn btn-secondary" style="font-size: 11px; padding: 4px 10px;">
+                                <span class="material-symbols-outlined" style="font-size: 14px;">rate_review</span>
+                                <span>Evaluar Formación</span>
+                            </a>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% empty %}
+            <div style="padding: 24px; text-align: center; color: var(--text-muted);">
+                <p>No hay eventos registrados en la trayectoria de este docente.</p>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- Columna Derecha: Resumen de Matriz y Logros -->
+    <div>
+        <!-- Resumen de Competencias de la Matriz -->
+        <div class="card" style="margin-bottom: 24px;">
+            <div class="card-header">
+                <div class="card-title">
+                    <span class="material-symbols-outlined" style="color: var(--color-primary);">grid_view</span>
+                    <span>Competencias del Plan</span>
+                </div>
+                <a href="{% url 'personas:matriz_docente' %}" style="font-size: 11px; color: var(--color-secondary); text-decoration: none; font-weight: 600;">Gestión de Matrículas</a>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 10px; max-height: 480px; overflow-y: auto;">
+                {% for m in matriculas_matriz %}
+                <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: var(--radius-sm); background: #f8fafc; border: 1px solid var(--border-subtle);">
+                    <div style="flex: 1; margin-right: 8px;">
+                        <div style="font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.2;">
+                            {{ m.competencia.nombre|truncatechars:32 }}
+                        </div>
+                        <small style="font-size: 10px; color: var(--text-muted);">{{ m.competencia.categoria|truncatechars:20 }}</small>
+                    </div>
+                    <div>
+                        {% if m.estado == 'Aprobado' %}
+                        <span class="badge badge-finalizada" style="font-size: 10px; padding: 2px 6px;">✓ Aprobado</span>
+                        {% elif m.estado == 'En Curso' %}
+                        <span class="badge badge-en-curso" style="font-size: 10px; padding: 2px 6px;">En Curso</span>
+                        {% else %}
+                        <span style="font-size: 10px; color: var(--text-muted);">Pendiente</span>
+                        {% endif %}
+                    </div>
+                </div>
+                {% empty %}
+                <p style="color: var(--text-muted); font-size: 12px; text-align: center; padding: 16px;">Sin competencias registradas.</p>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- Descarga Rápida y Soporte -->
+        <div class="card" style="background: linear-gradient(135deg, #00236f, #1e3a8a); color: white;">
+            <h4 style="font-size: 15px; font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
+                <span class="material-symbols-outlined" style="font-size: 20px;">verified_user</span>
+                <span>Acreditación Oficial</span>
+            </h4>
+            <p style="font-size: 12px; color: rgba(255,255,255,0.8); line-height: 1.5; margin-bottom: 14px;">
+                Genera tu constancia institucional firmada digitalmente con el desglose de todas tus horas aprobadas para concursos o ascensos docentes.
+            </p>
+            <a href="{% url 'personas:descargar_constancia_pdf' docente.id %}" class="btn" style="background: white; color: var(--color-primary); width: 100%; font-weight: 700;">
+                <span class="material-symbols-outlined">download</span>
+                <span>Descargar Constancia Oficial</span>
+            </a>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
