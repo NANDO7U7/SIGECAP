@@ -56,7 +56,7 @@ class AuthenticationTests(TestCase):
         self.assertContains(self.client.get('/'), 'Dashboard Principal')
 
     def test_private_destination_including_query(self):
-        target = reverse('personas:lista') + '?q=docente'
+        target = reverse('capacitaciones:lista_clasica') + '?q=docente'
         self.assertRedirects(self.sign_in(next=target), target)
 
     def test_unsafe_destinations_fall_back_to_dashboard(self):

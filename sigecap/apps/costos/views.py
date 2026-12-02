@@ -1,8 +1,10 @@
+from django.contrib.auth.decorators import permission_required
 from django.shortcuts import render
 from django.db.models import Sum
 from .models import PresupuestoAnual, GastoCapacitacion
 from apps.capacitaciones.models import Capacitacion
 
+@permission_required('costos.view_gastocapacitacion', raise_exception=True)
 def dashboard_costos(request):
     """
     Control de Costos y Presupuesto de Formaciones (Inspirado en Prototipo Google Stitch).

@@ -23,6 +23,7 @@ from .models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
 from apps.catalogos.models import Facultad
 from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSatisfaccion
 
+@permission_required('personas.view_persona', raise_exception=True)
 def lista_personas(request):
     """
     Padrón general de participantes con acumulador histórico de horas y metas anuales.
@@ -61,6 +62,7 @@ def lista_personas(request):
     return render(request, 'personas/lista.html', context)
 
 
+@permission_required('personas.view_persona', raise_exception=True)
 def portal_docente_view(request):
     """
     Portal del Docente / 'Mi Trayectoria'.
@@ -110,6 +112,7 @@ def portal_docente_view(request):
     return render(request, 'personas/portal_docente.html', context)
 
 
+@permission_required('personas.view_persona', raise_exception=True)
 def descargar_constancia_pdf(request, pk):
     """
     Genera y descarga en formato PDF oficial la Constancia de Trayectoria Formativa
@@ -419,6 +422,7 @@ def editar_persona(request, pk):
     return render(request, 'personas/crear_editar.html', context)
 
 
+@permission_required('personas.view_persona', raise_exception=True)
 def ficha_persona(request, pk):
     """
     Ficha de Participante (Historial Acumulativo Personal).
@@ -452,6 +456,7 @@ def ficha_persona(request, pk):
     return render(request, 'personas/ficha.html', context)
 
 
+@permission_required('personas.view_matriculamatrizdocente', raise_exception=True)
 def matriz_docente_view(request):
     """
     Vista de la Matriz de Seguimiento y Matrícula del Plan Integral Docente.

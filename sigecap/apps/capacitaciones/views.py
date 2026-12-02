@@ -433,16 +433,39 @@ def qr_asistencia_view(request, pk):
     return render(request, 'capacitaciones/qr_poster.html', context)
 
 
+@permission_required('capacitaciones.add_participacion', raise_exception=True)
 def registrar_asistencia_qr(request, pk):
     """
     Página de auto-registro escaneada por el participante desde su celular/tablet.
     Marca asistencia instantáneamente sin listas en papel.
     """
     capacitacion = get_object_or_404(Capacitacion, pk=pk)
-    
+    qr_habilitado = capacitacion.asistencia_qr_habilitada
+    puede_ver_padron = request.user.has_perm('personas.view_persona')
+    personas = (
+        Persona.objects.filter(activo=True).order_by('apellidos', 'nombres')
+        if qr_habilitado and puede_ver_padron
+        else Persona.objects.none()
+    )
+    context = {
+        'capacitacion': capacitacion,
+        'personas': personas,
+        'qr_habilitado': qr_habilitado,
+        'puede_ver_padron': puede_ver_padron,
+    }
+
+    if not qr_habilitado:
+        status_code = 403 if request.method == 'POST' else 200
+        if request.method == 'POST':
+            messages.error(
+                request,
+                'El registro de asistencia por código QR está deshabilitado para esta capacitación.',
+            )
+        return render(request, 'capacitaciones/asistencia_scan.html', context, status=status_code)
+
     if request.method == 'POST':
         identificador = request.POST.get('identificador', '').strip()
-        
+
         persona = Persona.objects.filter(
             Q(codigo_empleado__iexact=identificador) |
             Q(documento_identidad__iexact=identificador) |
@@ -460,21 +483,17 @@ def registrar_asistencia_qr(request, pk):
                 return redirect('capacitaciones:asistencia_qr', pk=pk)
             Participacion.objects.filter(pk=part.pk, estado_asistencia='Inscrito').update(estado_asistencia='Asistió')
 
-            context = {
-                'capacitacion': capacitacion,
-                'persona': persona,
-                'exito': True,
-            }
-            return render(request, 'capacitaciones/asistencia_confirmacion.html', context)
-        else:
-            messages.error(request, f"No se encontró ningún docente o empleado con el identificador '{identificador}'. Verifica tu código o DNI.")
+            return render(
+                request,
+                'capacitaciones/asistencia_confirmacion.html',
+                {
+                    'capacitacion': capacitacion,
+                    'persona': persona,
+                    'exito': True,
+                },
+            )
+        messages.error(request, f"No se encontró ningún docente o empleado con el identificador '{identificador}'. Verifica tu código o DNI.")
 
-    personas = Persona.objects.filter(activo=True).order_by('apellidos', 'nombres')
-
-    context = {
-        'capacitacion': capacitacion,
-        'personas': personas,
-    }
     return render(request, 'capacitaciones/asistencia_scan.html', context)
 
 
@@ -536,6 +555,7 @@ def inscribir_participante(request, pk):
     return redirect('capacitaciones:detalle', pk=pk)
 
 
+@permission_required('capacitaciones.add_encuestasatisfaccion', raise_exception=True)
 def responder_encuesta(request, pk):
     """
     Formulario de evaluación y encuesta de satisfacción institucional post-capacitación.
@@ -1094,6 +1114,7 @@ def importar_excel_pif_api(request):
         return JsonResponse({'status': 'error', 'message': f'Error al importar Excel: {str(e)}'}, status=500)
 
 
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def exportar_excel_pif(request):
     """Genera y descarga el archivo oficial Excel con 2 hojas: Registro (23 columnas) y Participantes Normalizados."""
     import openpyxl

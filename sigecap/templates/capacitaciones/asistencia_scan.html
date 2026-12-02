@@ -107,8 +107,11 @@
             {% for m in messages %}
             <div class="alert-error">{{ m }}</div>
             {% endfor %}
+        {% elif not qr_habilitado %}
+            <div class="alert-error">El registro de asistencia por código QR está deshabilitado para esta capacitación.</div>
         {% endif %}
 
+        {% if qr_habilitado %}
         <form method="POST">
             {% csrf_token %}
             
@@ -117,6 +120,7 @@
                 <input type="text" id="identificador" name="identificador" required autofocus class="input-control" placeholder="Ej. DOC-0042 o 0801-1985-12345">
             </div>
 
+            {% if puede_ver_padron %}
             <div style="text-align: center; font-size: 11px; color: #64748b; margin-bottom: 16px;">
                 O selecciona tu nombre del padrón:
             </div>
@@ -129,12 +133,14 @@
                     {% endfor %}
                 </select>
             </div>
+            {% endif %}
 
             <button type="submit" class="btn-submit">
                 <span class="material-symbols-outlined">check_circle</span>
                 <span>Registrar Asistencia Ahora</span>
             </button>
         </form>
+        {% endif %}
     </div>
 </body>
 </html>
