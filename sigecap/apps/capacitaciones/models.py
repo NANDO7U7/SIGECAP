@@ -1,8 +1,10 @@
 import uuid
+from pathlib import Path
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import connections, models, router, transaction
 from django.db.models import F, Q
+from django.utils import timezone
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
 from apps.personas.models import Persona
 
@@ -271,6 +273,15 @@ class Participacion(models.Model):
         return super().save(*args, **kwargs)
 
 
+def ruta_archivo_evidencia(instance, filename):
+    """Genera una ruta aleatoria con UUIDv4 preservando solo extensiones permitidas."""
+    ext = Path(filename).suffix.lower()
+    if ext not in {'.pdf', '.png', '.jpg', '.jpeg'}:
+        ext = ''
+    fecha = timezone.now()
+    return f'evidencias/{fecha:%Y}/{fecha:%m}/{uuid.uuid4()}{ext}'
+
+
 class Evidencia(models.Model):
     """
     Archivos y respaldos documentales digitales de la capacitación.
@@ -288,7 +299,7 @@ class Evidencia(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     capacitacion = models.ForeignKey(Capacitacion, on_delete=models.CASCADE, related_name='evidencias')
     tipo_evidencia = models.CharField(max_length=50, choices=TIPOS_EVIDENCIA, verbose_name="Tipo de Evidencia")
-    archivo = models.FileField(upload_to='evidencias/%Y/%m/', verbose_name="Archivo Digital")
+    archivo = models.FileField(upload_to=ruta_archivo_evidencia, verbose_name="Archivo Digital")
     nombre_original = models.CharField(max_length=255, verbose_name="Nombre Original del Archivo")
     tamano_bytes = models.BigIntegerField(default=0, verbose_name="Tamaño en Bytes")
     mime_type = models.CharField(max_length=100, blank=True, null=True, verbose_name="Tipo MIME")

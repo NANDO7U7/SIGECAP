@@ -1,6 +1,7 @@
 import io
 import json
 import base64
+from pathlib import Path
 import qrcode
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -17,6 +18,7 @@ from apps.core.permissions import catalog_get_or_create, record_get_or_create, r
 from django.http import Http404, JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
+from .forms import EvidenciaForm
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
@@ -484,33 +486,22 @@ def cargar_evidencia_view(request, pk):
     capacitacion = get_object_or_404(Capacitacion, pk=pk)
     
     if request.method == 'POST':
-        tipo_evidencia = request.POST.get('tipo_evidencia', 'Otro')
-        descripcion = request.POST.get('descripcion', '')
-        archivo = request.FILES.get('archivo')
-        
-        if archivo:
-            Evidencia.objects.create(
-                capacitacion=capacitacion,
-                tipo_evidencia=tipo_evidencia,
-                archivo=archivo,
-                nombre_original=archivo.name,
-                tamano_bytes=archivo.size,
-                mime_type=archivo.content_type if hasattr(archivo, 'content_type') else 'application/octet-stream',
-                descripcion=descripcion,
+        form = EvidenciaForm(request.POST, request.FILES)
+        if form.is_valid():
+            evidencia = form.save(commit=False)
+            archivo = form.cleaned_data['archivo']
+            evidencia.capacitacion = capacitacion
+            evidencia.nombre_original = Path(archivo.name).name[:255]
+            evidencia.tamano_bytes = archivo.size
+            evidencia.mime_type = form.mime_verificado
+            evidencia.save()
+            messages.success(
+                request,
+                f"Evidencia digital '{evidencia.nombre_original}' cargada exitosamente para '{capacitacion.codigo}'.",
             )
-            messages.success(request, f"Evidencia digital '{archivo.name}' cargada exitosamente para '{capacitacion.codigo}'.")
         else:
-            # Si no adjuntó archivo físico, registrar respaldo formal institucional
-            nombre_doc = request.POST.get('nombre_documento', f"Acta/Diploma Respaldo - {tipo_evidencia}")
-            Evidencia.objects.create(
-                capacitacion=capacitacion,
-                tipo_evidencia=tipo_evidencia,
-                nombre_original=f"{nombre_doc}.pdf",
-                tamano_bytes=1024 * 45,
-                mime_type='application/pdf',
-                descripcion=descripcion or "Documento formal verificado y registrado en el repositorio institucional SIGECAP.",
-            )
-            messages.success(request, f"Registro documental '{tipo_evidencia}' verificado y cargado correctamente en el expediente.")
+            errores = ' '.join(err for errs in form.errors.values() for err in errs)
+            messages.error(request, errores or 'No se pudo cargar la evidencia.')
 
     return redirect('capacitaciones:detalle', pk=pk)
 
