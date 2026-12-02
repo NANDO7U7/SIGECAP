@@ -9,7 +9,7 @@ from .models import CompetenciaMatriz, MatriculaMatrizDocente, Persona
 
 def siguiente_codigo():
     mayor = 0
-    for codigo in Persona.objects.values_list('codigo_empleado', flat=True).iterator():
+    for codigo in Persona.objects.filter(codigo_empleado__startswith='EMP-').values_list('codigo_empleado', flat=True).iterator():
         if re.fullmatch(r'EMP-[0-9]+', codigo):
             mayor = max(mayor, int(codigo[4:]))
     return f'EMP-{mayor + 1:04d}'

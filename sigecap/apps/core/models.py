@@ -31,6 +31,10 @@ class AuditLog(models.Model):
         verbose_name = 'Registro de Auditoría'
         verbose_name_plural = 'Bitácora de Auditoría'
         ordering = ['-fecha_hora']
+        indexes = [
+            models.Index(fields=['tabla_afectada', 'registro_id', '-fecha_hora'], name='audit_tabla_reg_fecha_idx'),
+            models.Index(fields=['-fecha_hora'], name='audit_fecha_idx'),
+        ]
 
     def __str__(self):
         user_str = self.usuario.username if self.usuario else 'Sistema'

@@ -18,6 +18,9 @@ class PresupuestoAnual(models.Model):
         verbose_name = 'Presupuesto Anual'
         verbose_name_plural = 'Presupuestos Anuales'
         ordering = ['-anio']
+        indexes = [
+            models.Index(fields=['-anio'], name='presup_anio_idx'),
+        ]
 
     def __str__(self):
         proj_name = f" - {self.proyecto.codigo}" if self.proyecto else ""
@@ -58,6 +61,11 @@ class GastoCapacitacion(models.Model):
         verbose_name = 'Gasto de Capacitación'
         verbose_name_plural = 'Gastos y Costos de Capacitación'
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['estado'], name='gasto_estado_idx'),
+            models.Index(fields=['-created_at'], name='gasto_created_idx'),
+            models.Index(fields=['rubro'], name='gasto_rubro_idx'),
+        ]
 
     def __str__(self):
         return f"{self.capacitacion.codigo} - {self.rubro}: {format_usd(self.monto_ejecutado)}"

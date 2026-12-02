@@ -67,6 +67,10 @@ class Persona(models.Model):
         verbose_name = 'Persona / Participante'
         verbose_name_plural = 'Padrón de Personal (Docente y Administrativo)'
         ordering = ['apellidos', 'nombres']
+        indexes = [
+            models.Index(fields=['activo', 'apellidos', 'nombres'], name='pers_activo_nombre_idx'),
+            models.Index(fields=['tipo_personal', 'apellidos', 'nombres'], name='pers_tipo_nombre_idx'),
+        ]
 
     @property
     def nombre_completo(self):
@@ -133,6 +137,9 @@ class CompetenciaMatriz(models.Model):
         verbose_name = 'Competencia de Matriz Docente'
         verbose_name_plural = 'Competencias de Matriz Docente'
         ordering = ['categoria', 'orden', 'nombre']
+        indexes = [
+            models.Index(fields=['activo', 'orden'], name='comp_activo_orden_idx'),
+        ]
 
     def __str__(self):
         return f"[{self.categoria}] {self.nombre}"

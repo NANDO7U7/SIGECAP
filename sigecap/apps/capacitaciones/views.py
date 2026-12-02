@@ -14,10 +14,16 @@ from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
 from apps.core.money import USD_EXCEL_FORMAT
-from apps.core.permissions import catalog_get_or_create, record_get_or_create, require_administrative_permission, pif_user_profile
+from apps.core.permissions import catalog_get_or_create, require_administrative_permission, pif_user_profile
 from django.http import Http404, JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
+from .codigos import (
+    anio_desde_fecha,
+    crear_capacitacion_con_codigo,
+    obtener_o_crear_docente,
+    siguiente_codigo_capacitacion,
+)
 from .forms import EvidenciaForm
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
 from .revision_horas import puede_revisar, puede_ver_historial
@@ -216,7 +222,7 @@ def crear_capacitacion(request):
     """
 
     if request.method == 'POST':
-        codigo = request.POST.get('codigo')
+        codigo = (request.POST.get('codigo') or '').strip()
         nombre = request.POST.get('nombre')
         descripcion = request.POST.get('descripcion')
         area_id = request.POST.get('area_formacion')
@@ -232,23 +238,27 @@ def crear_capacitacion(request):
         facultades_ids = request.POST.getlist('facultades')
 
         try:
-            cap = Capacitacion.objects.create(
-                codigo=codigo,
-                nombre=nombre,
-                descripcion=descripcion,
-                area_formacion_id=area_id,
-                tipo_modalidad_id=tipo_mod_id,
-                proveedor_id=proveedor_id if proveedor_id else None,
-                proyecto_id=proyecto_id if proyecto_id else None,
-                horas_duracion=int(horas),
-                fecha_inicio=fecha_inicio,
-                fecha_fin=fecha_fin,
-                estado=estado,
-                lugar_o_enlace=lugar,
-                cupo_maximo=int(cupo),
-            )
-            if facultades_ids:
-                cap.facultades.set(facultades_ids)
+            with transaction.atomic():
+                datos_cap = {
+                    'nombre': nombre,
+                    'descripcion': descripcion,
+                    'area_formacion_id': area_id,
+                    'tipo_modalidad_id': tipo_mod_id,
+                    'proveedor_id': proveedor_id if proveedor_id else None,
+                    'proyecto_id': proyecto_id if proyecto_id else None,
+                    'horas_duracion': int(horas),
+                    'fecha_inicio': fecha_inicio,
+                    'fecha_fin': fecha_fin,
+                    'estado': estado,
+                    'lugar_o_enlace': lugar,
+                    'cupo_maximo': int(cupo),
+                }
+                if codigo:
+                    cap = Capacitacion.objects.create(codigo=codigo, **datos_cap)
+                else:
+                    cap = crear_capacitacion_con_codigo(year=anio_desde_fecha(fecha_inicio), **datos_cap)
+                if facultades_ids:
+                    cap.facultades.set(facultades_ids)
 
             messages.success(request, f"Capacitación '{nombre}' registrada exitosamente.")
             return redirect('capacitaciones:detalle', pk=cap.id)
@@ -262,7 +272,7 @@ def crear_capacitacion(request):
     facultades = Facultad.objects.filter(activo=True)
 
     # Sugerir siguiente código
-    next_code = f"CAP-{timezone.now().year}-{Capacitacion.objects.count() + 1:03d}"
+    next_code = siguiente_codigo_capacitacion()
 
     context = {
         'areas': areas,
@@ -358,33 +368,36 @@ def duplicar_capacitacion(request, pk):
     original = get_object_or_404(Capacitacion, pk=pk)
     
     # Generar nuevo código para la réplica
-    count = Capacitacion.objects.count() + 1
-    nuevo_codigo = f"CAP-{timezone.now().year}-{count:03d}"
+    nuevo_codigo = siguiente_codigo_capacitacion()
 
     if request.method == 'POST':
         nuevo_nombre = request.POST.get('nombre', f"{original.nombre} (Nueva Edición)")
-        nuevo_codigo = request.POST.get('codigo', nuevo_codigo)
+        codigo_enviado = (request.POST.get('codigo') or '').strip()
         fecha_inicio = request.POST.get('fecha_inicio', original.fecha_inicio)
         fecha_fin = request.POST.get('fecha_fin', original.fecha_fin)
         
         try:
-            nueva_cap = Capacitacion.objects.create(
-                codigo=nuevo_codigo,
-                nombre=nuevo_nombre,
-                descripcion=original.descripcion,
-                area_formacion=original.area_formacion,
-                tipo_modalidad=original.tipo_modalidad,
-                proveedor=original.proveedor,
-                proyecto=original.proyecto,
-                horas_duracion=original.horas_duracion,
-                fecha_inicio=fecha_inicio,
-                fecha_fin=fecha_fin,
-                estado='Planificada',
-                lugar_o_enlace=original.lugar_o_enlace,
-                cupo_maximo=original.cupo_maximo,
-            )
-            # Copiar facultades destinatarias
-            nueva_cap.facultades.set(original.facultades.all())
+            with transaction.atomic():
+                datos_replica = {
+                    'nombre': nuevo_nombre,
+                    'descripcion': original.descripcion,
+                    'area_formacion': original.area_formacion,
+                    'tipo_modalidad': original.tipo_modalidad,
+                    'proveedor': original.proveedor,
+                    'proyecto': original.proyecto,
+                    'horas_duracion': original.horas_duracion,
+                    'fecha_inicio': fecha_inicio,
+                    'fecha_fin': fecha_fin,
+                    'estado': 'Planificada',
+                    'lugar_o_enlace': original.lugar_o_enlace,
+                    'cupo_maximo': original.cupo_maximo,
+                }
+                if codigo_enviado:
+                    nueva_cap = Capacitacion.objects.create(codigo=codigo_enviado, **datos_replica)
+                else:
+                    nueva_cap = crear_capacitacion_con_codigo(year=anio_desde_fecha(fecha_inicio), **datos_replica)
+                # Copiar facultades destinatarias
+                nueva_cap.facultades.set(original.facultades.all())
 
             messages.success(request, f"¡Capacitación duplicada exitosamente! Se ha creado '{nueva_cap.nombre}'.")
             return redirect('capacitaciones:detalle', pk=nueva_cap.id)
@@ -841,11 +854,8 @@ def guardar_capacitacion_pif_api(request):
     observaciones = f"{comentarios} | Horario: {horario}".strip(" |")
 
     if not cap:
-        count = Capacitacion.objects.count() + 1
-        year = fecha_inicio[:4] if fecha_inicio else timezone.now().year
-        codigo = f"CAP-{year}-{count:03d}"
-        cap = Capacitacion.objects.create(
-            codigo=codigo,
+        cap = crear_capacitacion_con_codigo(
+            year=anio_desde_fecha(fecha_inicio),
             nombre=nombre,
             tipo_modalidad=tipo_mod,
             area_formacion=area,
@@ -856,7 +866,7 @@ def guardar_capacitacion_pif_api(request):
             horas_duracion=horas,
             estado=data.get('estado', 'Finalizada'),
             lugar_o_enlace=data.get('lugar', 'Campus Central'),
-            observaciones=observaciones
+            observaciones=observaciones,
         )
     else:
         cap.nombre = nombre
@@ -906,23 +916,17 @@ def guardar_capacitacion_pif_api(request):
         p_apellidos = part_split[1] if len(part_split) > 1 else ''
         if a.get('persona_id'):
             persona = get_object_or_404(Persona, pk=a['persona_id'])
+            creada = False
         else:
-            persona = Persona.objects.filter(nombres=p_nombres, apellidos=p_apellidos).first()
-        if not persona:
-            persona = Persona.objects.filter(nombres__iexact=nom_part).first()
-        if not persona:
-            if not request.user.has_perm('personas.add_persona'):
-                raise PermissionDenied
-            p_code = f"DOC-{Persona.objects.count() + 1:04d}"
-            persona = Persona.objects.create(
-                codigo_empleado=p_code,
-                nombres=p_nombres,
-                apellidos=p_apellidos,
+            persona, creada = obtener_o_crear_docente(
+                request,
+                p_nombres,
+                p_apellidos,
                 cargo_actual=puesto,
                 facultad=fac_objs[0] if fac_objs else None,
-                tipo_personal='Docente'
+                match_nombre_completo=nom_part,
             )
-        elif puesto and persona.cargo_actual != puesto:
+        if not creada and puesto and persona.cargo_actual != puesto:
             if not request.user.has_perm('personas.change_persona'):
                 raise PermissionDenied
             persona.cargo_actual = puesto
@@ -1036,11 +1040,8 @@ def importar_excel_pif_api(request):
             except Exception:
                 horas = 8
 
-            count = Capacitacion.objects.count() + 1
-            codigo = f"CAP-{fecha_str[:4]}-{count:03d}"
-
-            cap = Capacitacion.objects.create(
-                codigo=codigo,
+            cap = crear_capacitacion_con_codigo(
+                year=anio_desde_fecha(fecha_str),
                 nombre=nombre_evento,
                 tipo_modalidad=tm,
                 area_formacion=area,
@@ -1051,7 +1052,7 @@ def importar_excel_pif_api(request):
                 fecha_fin=fecha_str,
                 estado='Finalizada',
                 lugar_o_enlace=str(row[6] or 'Campus Central').strip(),
-                observaciones=f"{str(row[22] or '')} | Horario: {str(row[8] or '')}".strip(" |")
+                observaciones=f"{str(row[22] or '')} | Horario: {str(row[8] or '')}".strip(" |"),
             )
 
             # Unidades
@@ -1068,10 +1069,11 @@ def importar_excel_pif_api(request):
             for idx, p_name in enumerate(part_names):
                 puesto = part_puestos[idx] if idx < len(part_puestos) else (part_puestos[0] if part_puestos else "Docente")
                 part_split = p_name.split(' ', 1)
-                persona, _ = record_get_or_create(request, Persona,
-                    nombres=part_split[0],
-                    apellidos=part_split[1] if len(part_split) > 1 else '',
-                    defaults={'codigo_empleado': f"DOC-{Persona.objects.count() + 1:04d}", 'cargo_actual': puesto, 'tipo_personal': 'Docente'}
+                persona, _ = obtener_o_crear_docente(
+                    request,
+                    part_split[0],
+                    part_split[1] if len(part_split) > 1 else '',
+                    cargo_actual=puesto,
                 )
                 Participacion.objects.get_or_create(capacitacion=cap, persona=persona)
 
