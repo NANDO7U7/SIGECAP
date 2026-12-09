@@ -1,8 +1,9 @@
 {% comment %}
 Paginación reutilizable.
 Uso: {% include 'includes/paginacion.html' with pagina=page_obj %}
-`pagina` es lo que devuelve apps.core.paginacion.paginar(). Los enlaces usan {% querystring %},
-que conserva todos los parámetros de la URL actual (filtros) y sustituye page= sin duplicarlo.
+`pagina` es lo que devuelve apps.core.paginacion.paginar(). Los enlaces usan {% querystring %}
+sobre pagina.parametros (los filtros vigentes, sin los ignorados por inválidos) y sustituyen
+page= sin duplicarlo.
 {% endcomment %}
 {% with paginador=pagina.paginator %}
 {% if paginador.count %}
@@ -16,7 +17,7 @@ que conserva todos los parámetros de la URL actual (filtros) y sustituye page= 
     {% if paginador.num_pages > 1 %}
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px;">
         {% if pagina.has_previous %}
-        <a href="{% querystring page=pagina.previous_page_number %}" class="btn btn-outline btn-sm" rel="prev">
+        <a href="{% querystring pagina.parametros page=pagina.previous_page_number %}" class="btn btn-outline btn-sm" rel="prev">
             <span class="material-symbols-outlined">chevron_left</span>
             <span>Anterior</span>
         </a>
@@ -33,12 +34,12 @@ que conserva todos los parámetros de la URL actual (filtros) y sustituye page= 
             {% elif numero == pagina.number %}
             <span class="btn btn-primary btn-sm" aria-current="page">{{ numero }}</span>
             {% else %}
-            <a href="{% querystring page=numero %}" class="btn btn-outline btn-sm" aria-label="Página {{ numero }}">{{ numero }}</a>
+            <a href="{% querystring pagina.parametros page=numero %}" class="btn btn-outline btn-sm" aria-label="Página {{ numero }}">{{ numero }}</a>
             {% endif %}
         {% endfor %}
 
         {% if pagina.has_next %}
-        <a href="{% querystring page=pagina.next_page_number %}" class="btn btn-outline btn-sm" rel="next">
+        <a href="{% querystring pagina.parametros page=pagina.next_page_number %}" class="btn btn-outline btn-sm" rel="next">
             <span>Siguiente</span>
             <span class="material-symbols-outlined">chevron_right</span>
         </a>

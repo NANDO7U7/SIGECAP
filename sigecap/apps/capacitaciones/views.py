@@ -15,6 +15,7 @@ from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
 from apps.core.consultas import contar
+from apps.core.filtros import filtros_por_id
 from apps.core.paginacion import paginar
 from apps.core.permissions import (
     catalog_get_or_create, pif_user_profile, puede_editar_montos, puede_ver_montos,
@@ -58,9 +59,10 @@ def lista_capacitaciones(request):
     """
     query = request.GET.get('q', '')
     estado_filtro = request.GET.get('estado', '')
-    area_filtro = request.GET.get('area', '')
     modalidad_filtro = request.GET.get('modalidad', '')
-    facultad_filtro = request.GET.get('facultad', '')
+    # Un id mal formado se ignora (lista sin ese filtro) en lugar de provocar un 500.
+    ids, parametros = filtros_por_id(request, area=AreaFormacion, facultad=Facultad)
+    area_filtro, facultad_filtro = ids['area'], ids['facultad']
     solo_evidencias_pendientes = request.GET.get('evidencias_pendientes', '')
 
     # Inscritos y evidencias van en la misma consulta (antes: un COUNT por fila en la plantilla),
@@ -100,7 +102,7 @@ def lista_capacitaciones(request):
     # Conteo de capacitaciones con evidencias pendientes
     total_evidencias_pendientes = Capacitacion.objects.filter(evidencias_pendientes).count()
 
-    pagina = paginar(request, capacitaciones)
+    pagina = paginar(request, capacitaciones, parametros=parametros)
 
     context = {
         'capacitaciones': pagina.object_list,
@@ -123,8 +125,8 @@ def calendario_view(request):
     """
     Calendario interactivo de capacitaciones con vista mensual y filtros por facultad y área.
     """
-    facultad_filtro = request.GET.get('facultad', '')
-    area_filtro = request.GET.get('area', '')
+    ids, _ = filtros_por_id(request, area=AreaFormacion, facultad=Facultad)
+    facultad_filtro, area_filtro = ids['facultad'], ids['area']
     estado_filtro = request.GET.get('estado', '')
 
     capacitaciones = Capacitacion.objects.select_related(

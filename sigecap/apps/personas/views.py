@@ -24,6 +24,7 @@ from .forms import PersonaForm
 from .models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
 from apps.catalogos.models import Facultad
 from apps.core.consultas import contar, sumar
+from apps.core.filtros import filtros_por_id
 from apps.core.paginacion import paginar
 from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSatisfaccion
 
@@ -34,7 +35,9 @@ def lista_personas(request):
     """
     query = request.GET.get('q', '')
     tipo_filtro = request.GET.get('tipo', '')
-    facultad_filtro = request.GET.get('facultad', '')
+    # Un id mal formado se ignora (lista sin ese filtro) en lugar de provocar un 500.
+    ids, parametros = filtros_por_id(request, facultad=Facultad)
+    facultad_filtro = ids['facultad']
 
     # Subconsultas por fila en lugar de Count/Sum con JOIN + GROUP BY sobre todo el padrón:
     # PostgreSQL solo las calcula para las 25 personas de la página (apps/core/consultas.py).
@@ -59,7 +62,7 @@ def lista_personas(request):
 
     facultades = Facultad.objects.filter(activo=True)
 
-    pagina = paginar(request, personas)
+    pagina = paginar(request, personas, parametros=parametros)
 
     context = {
         'personas': pagina.object_list,
@@ -489,7 +492,7 @@ def matriz_docente_view(request):
     """
     Vista de la Matriz de Seguimiento y Matrícula del Plan Integral Docente.
     """
-    facultad_filtro = request.GET.get('facultad', '')
+    facultad_filtro = filtros_por_id(request, facultad=Facultad)[0]['facultad']
     contrato_filtro = request.GET.get('contrato', '')
     query = request.GET.get('q', '')
 
