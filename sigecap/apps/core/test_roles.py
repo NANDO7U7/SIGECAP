@@ -12,6 +12,8 @@ from apps.capacitaciones.models import Capacitacion
 from apps.catalogos.models import AreaFormacion, TipoModalidad
 
 roles = importlib.import_module('apps.core.migrations.0005_grupos_roles')
+# Tarea 8b (D6 y D8): 0006 añade dos permisos al Coordinador sobre la lista de 0005.
+roles_8b = importlib.import_module('apps.core.migrations.0006_coordinador_eliminar_evidencia_alta_matricula')
 
 ADMIN = 'Administrador'
 COORDINADOR = 'Coordinador de capacitación'
@@ -36,6 +38,8 @@ class MigracionGruposTests(TestCase):
     def test_permisos_de_cada_rol(self):
         for nombre, esperados in roles.ROLES.items():
             if esperados is not None:
+                if nombre == COORDINADOR:
+                    esperados = [*esperados, *roles_8b.PERMISOS_AGREGADOS]
                 with self.subTest(rol=nombre):
                     self.assertEqual(permisos_de(nombre), set(esperados))
 
@@ -164,3 +168,27 @@ class MenuPorPermisosTests(TestCase):
                         'catalogos:administracion', 'core:panel_administracion', 'capacitaciones:crear'):
             with self.subTest(enlace=visible):
                 self.assertContains(response, f'href="{reverse(visible)}"')
+
+
+class MigracionPermisosCoordinador8bTests(TestCase):
+    """core/0006: añade delete_evidencia y add_matriculamatrizdocente al Coordinador (D6, D8)."""
+
+    def test_reversion_y_reaplicacion_solo_tocan_los_dos_permisos(self):
+        ajeno = Group.objects.create(name='Grupo ajeno 8b')
+        ajeno.permissions.add(Permission.objects.get(codename='delete_evidencia'))
+        antes = {nombre: permisos_de(nombre) for nombre in roles.ROLES}
+        roles_8b.quitar_permisos(global_apps, None)
+        self.assertEqual(permisos_de(COORDINADOR), set(roles.COORDINADOR))
+        for nombre in set(roles.ROLES) - {COORDINADOR}:
+            self.assertEqual(permisos_de(nombre), antes[nombre])
+        self.assertEqual(permisos_de('Grupo ajeno 8b'), {'capacitaciones.delete_evidencia'})
+        roles_8b.agregar_permisos(global_apps, None)
+        roles_8b.agregar_permisos(global_apps, None)  # idempotente, sin duplicados
+        self.assertEqual({nombre: permisos_de(nombre) for nombre in roles.ROLES}, antes)
+        self.assertEqual(Group.objects.get(name=COORDINADOR).permissions.filter(codename='delete_evidencia').count(), 1)
+
+    def test_sin_grupo_no_lo_crea(self):
+        Group.objects.filter(name=COORDINADOR).delete()
+        roles_8b.agregar_permisos(global_apps, None)
+        roles_8b.quitar_permisos(global_apps, None)
+        self.assertFalse(Group.objects.filter(name=COORDINADOR).exists())
