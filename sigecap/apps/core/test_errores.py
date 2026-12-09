@@ -1,8 +1,10 @@
 """Los errores nunca exponen detalles internos al usuario y siempre quedan en el log."""
+import io
 import json
 from datetime import date
 from unittest.mock import patch
 
+import openpyxl
 from django.contrib.auth.models import Permission, User
 from django.contrib.messages import get_messages
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -38,10 +40,18 @@ class ImportarExcelErroresTests(TestCase):
         archivo = SimpleUploadedFile('plantilla.xlsx', contenido)
         return self.client.post(self.url, {'excel_file': archivo})
 
+    @staticmethod
+    def libro_valido():
+        # Debe superar la validación del contenedor OOXML para llegar a openpyxl.load_workbook.
+        salida = io.BytesIO()
+        openpyxl.Workbook().save(salida)
+        return salida.getvalue()
+
     def test_error_simulado_muestra_mensaje_generico_y_queda_en_el_log(self):
+        contenido = self.libro_valido()
         with patch('openpyxl.load_workbook', side_effect=RuntimeError(SECRETO)), \
                 self.assertLogs(LOGGER_CAPACITACIONES, level='ERROR') as log:
-            response = self.subir()
+            response = self.subir(contenido)
 
         self.assertEqual(response.status_code, 500)
         cuerpo = response.json()

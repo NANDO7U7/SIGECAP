@@ -2,12 +2,10 @@ import io
 import json
 import base64
 import logging
-import zipfile
 from pathlib import Path
 import qrcode
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from openpyxl.utils.exceptions import InvalidFileException
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
@@ -16,7 +14,6 @@ from django.db import IntegrityError, connection, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
-from apps.core.money import USD_EXCEL_FORMAT
 from apps.core.permissions import (
     catalog_get_or_create, pif_user_profile, puede_editar_montos, puede_ver_montos,
     require_administrative_permission,
@@ -1096,274 +1093,51 @@ def eliminar_capacitacion_pif_api(request, pk):
 @permission_required('capacitaciones.add_capacitacion', raise_exception=True)
 @transaction.atomic
 def importar_excel_pif_api(request):
-    """API para procesar e importar la plantilla Excel institucional directamente a PostgreSQL."""
-    if 'excel_file' not in request.FILES:
-        return JsonResponse({'status': 'error', 'message': 'No se adjuntó ningún archivo Excel.'}, status=400)
+    """API para importar la plantilla Excel institucional del PIF (lógica en services/excel_pif.py)."""
+    from .services.excel_pif import ArchivoExcelNoValido, importar_registro_pif
 
-    file = request.FILES['excel_file']
-    if not file.name.lower().endswith(('.xlsx', '.xlsm')):
-        return JsonResponse({'status': 'error', 'message': 'Formato no permitido. Solo se aceptan archivos Excel (.xlsx o .xlsm).'}, status=400)
-    if file.size > 15 * 1024 * 1024:
-        return JsonResponse({'status': 'error', 'message': 'El archivo excede el tamaño máximo permitido (15 MB).'}, status=400)
-
+    archivo = request.FILES.get('excel_file')
+    nombre_archivo = getattr(archivo, 'name', '')
     try:
-        import openpyxl
-        wb = openpyxl.load_workbook(file, data_only=True)
-        sheet_name = "Registro" if "Registro" in wb.sheetnames else wb.sheetnames[0]
-        ws = wb[sheet_name]
-
-        imported_count = 0
-        skipped_notes = 0
-
-        for row in ws.iter_rows(min_row=2, values_only=True):
-            if not row or not any(row):
-                continue
-            tipo = str(row[0] or "").strip()
-            nombre_evento = str(row[5] or "").strip()
-
-            if not tipo and not nombre_evento:
-                continue
-            if not tipo and nombre_evento:
-                skipped_notes += 1
-                continue
-
-            # Fecha
-            fecha_val = row[7]
-            if isinstance(fecha_val, datetime):
-                fecha_str = fecha_val.strftime('%Y-%m-%d')
-            elif fecha_val:
-                fecha_str = str(fecha_val)[:10]
-            else:
-                fecha_str = timezone.now().strftime('%Y-%m-%d')
-
-            modalidad = str(row[4] or "Virtual").strip()
-            tm, _ = catalog_get_or_create(request, TipoModalidad, tipo=tipo or "Taller", modalidad=modalidad or "Virtual")
-
-            area_str = str(row[14] or "Especialidad").strip()
-            area = resolver_area_pif(request, area_str)
-
-            cod_proy = str(row[13] or "IGA004").strip()
-            proy, _ = catalog_get_or_create(request, Proyecto, codigo=cod_proy, defaults={'nombre': f'Proyecto {cod_proy}', 'presupuesto_asignado': Decimal('2000.00')})
-
-            prov_str = str(row[1] or "No especificado").strip()
-            contacto_str = str(row[2] or "").strip()
-            prov, _ = catalog_get_or_create(request, Proveedor, nombre=prov_str, defaults={'contacto_nombre': contacto_str, 'pais': str(row[3] or 'Nacional')})
-
-            try:
-                horas = int(float(row[9] or 8))
-            except (TypeError, ValueError, OverflowError):
-                horas = 8
-
-            cap = Capacitacion.objects.create(
-                codigo=siguiente_codigo_capacitacion(anio_desde_fecha(fecha_str)),
-                nombre=nombre_evento,
-                tipo_modalidad=tm,
-                area_formacion=area,
-                proyecto=proy,
-                proveedor=prov,
-                horas_duracion=horas,
-                fecha_inicio=fecha_str,
-                fecha_fin=fecha_str,
-                estado='Finalizada',
-                lugar_o_enlace=str(row[6] or 'Campus Central').strip(),
-                observaciones=f"{str(row[22] or '')} | Horario: {str(row[8] or '')}".strip(" |"),
-            )
-
-            # Unidades
-            unidades_raw = str(row[12] or "").split('\n')
-            for u in unidades_raw:
-                u = u.strip()
-                if u:
-                    fac, _ = catalog_get_or_create(request, Facultad, codigo=u[:4].upper(), defaults={'nombre': u})
-                    cap.facultades.add(fac)
-
-            # Participantes
-            part_names = [p.strip() for p in str(row[10] or "").split('\n') if p.strip()]
-            part_puestos = [p.strip() for p in str(row[11] or "").split('\n') if p.strip()]
-            for idx, p_name in enumerate(part_names):
-                puesto = part_puestos[idx] if idx < len(part_puestos) else (part_puestos[0] if part_puestos else "Docente")
-                part_split = p_name.split(' ', 1)
-                persona, _ = _obtener_o_crear_docente(
-                    request,
-                    part_split[0],
-                    part_split[1] if len(part_split) > 1 else '',
-                    cargo_actual=puesto,
-                )
-                Participacion.objects.get_or_create(capacitacion=cap, persona=persona)
-
-            # Costos
-            costo_pub = Decimal(str(row[15] or 0))
-            inv_hon = Decimal(str(row[16] or 0))
-            inv_mat = Decimal(str(row[17] or 0))
-            viat_alim = Decimal(str(row[18] or 0))
-            gast_trans = Decimal(str(row[19] or 0))
-            gast_aloj = Decimal(str(row[20] or 0))
-            # Registrar gastos exige permiso de costos; la denegación revierte toda la importación.
-            if any(monto > 0 for monto in (costo_pub, inv_hon, inv_mat, viat_alim, gast_trans, gast_aloj)) \
-                    and not request.user.has_perm('costos.add_gastocapacitacion'):
-                raise PermissionDenied
-
-            if inv_hon > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Inscripción / Honorarios', monto_planificado=inv_hon, monto_ejecutado=inv_hon, estado='Ejecutado')
-            if inv_mat > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Materiales y Didácticos', monto_planificado=inv_mat, monto_ejecutado=inv_mat, estado='Ejecutado')
-            if viat_alim > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Alimentación / Coffee Break', monto_planificado=viat_alim, monto_ejecutado=viat_alim, estado='Ejecutado')
-            if gast_trans > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Transporte / Pasajes', monto_planificado=gast_trans, monto_ejecutado=gast_trans, estado='Ejecutado')
-            if gast_aloj > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Viáticos y Hospedaje', monto_planificado=gast_aloj, monto_ejecutado=gast_aloj, estado='Ejecutado')
-            if costo_pub > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Otro', monto_planificado=costo_pub, monto_ejecutado=costo_pub, estado='Planificado')
-
-            imported_count += 1
-
-        return JsonResponse({
-            'status': 'success',
-            'imported_count': imported_count,
-            'skipped_notes': skipped_notes,
-            'message': f'Se importaron {imported_count} capacitaciones a PostgreSQL exitosamente ({skipped_notes} notas administrativas omitidas).'
-        })
+        resultado = importar_registro_pif(request, archivo)
     except (PermissionDenied, Http404):
         raise
+    except ArchivoExcelNoValido as error:
+        # Mensaje neutro al cliente; la causa técnica (si la hay) solo queda en el log.
+        transaction.set_rollback(True)
+        logger.warning('Excel PIF rechazado (%r): %s', nombre_archivo, error.mensaje,
+                       exc_info=error.__cause__ is not None)
+        return JsonResponse({'status': 'error', 'message': error.mensaje}, status=400)
     except ValidationError as error:
         transaction.set_rollback(True)
         return JsonResponse({'status': 'error', 'message': mensaje_validacion(error)}, status=400)
-    except (InvalidFileException, zipfile.BadZipFile, InvalidOperation, IndexError, KeyError, TypeError, ValueError):
-        # Archivo dañado, columnas faltantes o celdas con valores no numéricos.
-        transaction.set_rollback(True)
-        logger.warning('Plantilla Excel PIF no válida (%s).', file.name, exc_info=True)
-        return JsonResponse({
-            'status': 'error',
-            'message': 'El archivo no corresponde a la plantilla PIF o contiene valores no válidos.',
-        }, status=400)
     except Exception:
         # Frontera de la API JSON: el cliente espera JSON, nunca la página HTML de error 500.
         transaction.set_rollback(True)
-        logger.exception('Error inesperado al importar Excel PIF (%s).', file.name)
+        logger.exception('Error inesperado al importar Excel PIF (%r).', nombre_archivo)
         return JsonResponse({
             'status': 'error',
             'message': 'No se pudo importar el archivo. El error quedó registrado; contacte al administrador.',
         }, status=500)
 
+    return JsonResponse({
+        'status': 'success',
+        'imported_count': resultado.importadas,
+        'skipped_notes': resultado.notas_omitidas,
+        'message': f'Se importaron {resultado.importadas} capacitaciones a PostgreSQL exitosamente '
+                   f'({resultado.notas_omitidas} notas administrativas omitidas).'
+    })
+
 
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def exportar_excel_pif(request):
-    """Genera y descarga el archivo oficial Excel con 2 hojas: Registro (23 columnas) y Participantes Normalizados."""
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment
+    """Descarga el Excel oficial del PIF: hojas Registro (24 columnas) y Participantes Normalizados."""
+    from .services.excel_pif import construir_libro_pif
 
-    wb = openpyxl.Workbook()
-    ws_reg = wb.active
-    ws_reg.title = "Registro"
-
-    headers_reg = [
-        "Tipo\n(taller, conferencia, congreso, curso, diplomado, etc.)",
-        "Proveedor",
-        "Contacto",
-        "Localidad (nacional/internacional)",
-        "Modalidad (presencial/virtual)",
-        "Nombre del evento",
-        "Lugar",
-        "Fechas de la formación",
-        "Horario",
-        "Horas totales de duración de la formación",
-        "Nombre del participante(s)",
-        "Puesto",
-        "Unidad/Facultad beneficiada",
-        "Código de Proyecto",
-        "Área\nsegún programa integral de formación",
-        "COSTO PUBLICADO DE LA FORMACIÓN (USD) (incluir monto total por todos los participantes)",
-        "Inversión en Honorarios por capacitación/inscripción/comisiones por transferencia (USD)",
-        "Inversión en Materiales (USD)",
-        "Viáticos de Alimentación (USD)",
-        "Gastos por Transporte (USD)",
-        "Gastos por Alojamiento (USD)",
-        "TOTAL (USD)",
-        "Comentarios/Observaciones",
-        "Estado"
-    ]
-    ws_reg.append(headers_reg)
-
-    # Sin permiso de montos, las 7 columnas de costos quedan vacías: se conserva el formato
-    # de la plantilla (posiciones fijas que usa la importación) sin calcular ni enviar cifras.
-    ver_montos = puede_ver_montos(request.user)
-    caps = Capacitacion.objects.select_related(
-        'area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'
-    ).prefetch_related('facultades', 'participaciones__persona').all().order_by('-fecha_inicio')
-    if ver_montos:
-        caps = caps.prefetch_related('gastos')
-
-    for c in caps:
-        data = serialize_capacitacion_pif(c, incluir_montos=ver_montos)
-        asist_nombres = "\n".join([a['nombre'] for a in data['asistentes']])
-        asist_puestos = "\n".join([a['puesto'] for a in data['asistentes']])
-        unidades_str = "\n".join(data['unidades'])
-
-        row = [
-            data['tipo'],
-            data['proveedor'],
-            data['contacto'],
-            data['localidad'],
-            data['modalidad'],
-            data['nombre_evento'],
-            data['lugar'],
-            data['fecha_inicio'],
-            data['horario'],
-            data['horas_totales'],
-            asist_nombres,
-            asist_puestos,
-            unidades_str,
-            data['codigo_proyecto'],
-            data['area_pif'],
-            *(data.get(campo) for campo in CAMPOS_MONTOS_PIF),
-            data['comentarios'],
-            data['estado']
-        ]
-        ws_reg.append(row)
-
-    for row in ws_reg.iter_rows(min_row=2, min_col=16, max_col=22):
-        for cell in row:
-            cell.number_format = USD_EXCEL_FORMAT
-
-    # Segunda hoja: Participantes Normalizados
-    ws_asist = wb.create_sheet(title="Participantes Normalizados")
-    asist_headers = ["ID Capacitación", "Código Evento", "Evento", "Fecha", "Participante", "Puesto",
-                     "Horas programadas", "Proyecto", "Área PIF", "Estado del curso",
-                     "Horas completadas", "Horas acreditadas", "Estado de aprobación"]
-    ws_asist.append(asist_headers)
-
-    for c in caps:
-        data = serialize_capacitacion_pif(c, incluir_montos=False)  # esta hoja no lleva montos
-        for a in data['asistentes']:
-            ws_asist.append([
-                data['id'],
-                data['codigo'],
-                data['nombre_evento'],
-                data['fecha_inicio'],
-                a['nombre'],
-                a['puesto'],
-                data['horas_totales'],
-                data['codigo_proyecto'],
-                data['area_pif'],
-                data['estado'],
-                a['horas_completadas'],
-                a['horas_acreditadas'],
-                a['estado_horas'],
-            ])
-
-    # Estilos del encabezado
-    header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
-    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-    for ws in [ws_reg, ws_asist]:
-        for cell in ws[1]:
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
-
+    libro = construir_libro_pif(request.user)
     response = HttpResponse(content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     response["Content-Disposition"] = 'attachment; filename="Reporte_Registro_Capacitaciones_UGB.xlsx"'
-    wb.save(response)
+    libro.save(response)
     return response
 
 

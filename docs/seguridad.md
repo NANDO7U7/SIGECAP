@@ -177,6 +177,33 @@ que lea la IP real solo desde la cabecera que fija su proxy de confianza. No
 active la lectura genérica de `X-Forwarded-For`: el cliente podría falsificarla
 y cambiar de IP en cada intento para esquivar el bloqueo.
 
+## Importación y exportación del Excel PIF
+
+La lógica está en `apps/capacitaciones/services/excel_pif.py`. La importación
+web (`importar_excel_pif_api`) y el comando `import_matriz_excel` aplican las
+mismas defensas antes de escribir nada en la base de datos:
+
+| Control | Límite | Contra |
+| --- | --- | --- |
+| Extensión y tamaño subido | `.xlsx`/`.xlsm`, 15 MB | Subida de archivos arbitrarios |
+| Firma `PK\x03\x04` + `[Content_Types].xml` + `xl/workbook.xml` | — | PDF u otro ZIP renombrado |
+| Tamaño descomprimido declarado y partes del ZIP | 50 MB, 1000 partes | Bomba ZIP |
+| openpyxl `read_only=True, data_only=True` | — | Consumo de memoria; fórmulas y macros no se evalúan |
+| Filas con datos / recorridas, columnas | 5000 / 50000, 200 | Hojas enormes o con huecos gigantes |
+| defusedxml (openpyxl lo usa si está instalado) | — | XXE y «billion laughs» |
+
+Todo rechazo responde 400 con un mensaje neutro; el detalle técnico solo queda
+en el log (`WARNING`). La regla de montos no cambia: importar importes exige
+`costos.add_gastocapacitacion` y la denegación revierte toda la importación.
+
+En la exportación, `sanitizar_celda()` antepone `'` a todo texto que empiece por
+`=`, `+`, `-`, `@`, tabulador o retorno de carro (inyección de fórmulas). Números
+y fechas no se tocan. Las 7 columnas de montos (16-22) conservan su posición y
+quedan vacías sin `costos.view_gastocapacitacion`. Al reimportar un archivo
+exportado, `desanitizar_celda()` quita solo ese primer apóstrofo cuando va seguido
+de uno de esos caracteres, así el dato vuelve exacto a la base (y se protege de
+nuevo al exportarlo). Un texto como `'Taller'` no cambia.
+
 ## seed_users retirado
 
 El comando se conserva como un aviso compatible con scripts antiguos: termina
