@@ -1,10 +1,23 @@
 import os
 from datetime import datetime
 from django.conf import settings
-from django.core.management.base import BaseCommand
-import openpyxl
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+from apps.capacitaciones.services.excel_pif import (
+    ERRORES_DE_FORMATO,
+    MENSAJE_PLANTILLA_NO_VALIDA,
+    ArchivoExcelNoValido,
+    abrir_libro_seguro,
+    completar_fila,
+    validar_archivo_excel,
+    validar_dimensiones_hoja,
+)
 from apps.catalogos.models import Facultad
 from apps.personas.models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
+
+HOJA_MATRIZ = 'Formación x persona D-SM'
+PRIMERA_FILA_DATOS = 3
+COLUMNAS_MATRIZ = 25  # 1-based: hasta «Fecha» (columna 25)
 
 class Command(BaseCommand):
     help = 'Importa y sincroniza la Matriz Docente desde la plantilla Excel institucional.'
@@ -23,6 +36,28 @@ class Command(BaseCommand):
             self.stdout.write(self.style.ERROR(f"Archivo no encontrado: {excel_path}"))
             return
 
+        # Mismas defensas que la importación web: firma OOXML, bomba ZIP, read_only y límites.
+        with open(excel_path, 'rb') as archivo:
+            try:
+                validar_archivo_excel(archivo, nombre=excel_path, tamano=os.path.getsize(excel_path))
+                wb = abrir_libro_seguro(archivo)
+                try:
+                    if HOJA_MATRIZ not in wb.sheetnames:
+                        self.stdout.write(self.style.ERROR(f"No se encontró la hoja '{HOJA_MATRIZ}'."))
+                        return
+                    hoja = wb[HOJA_MATRIZ]
+                    validar_dimensiones_hoja(hoja)
+                    # Todo o nada: un error a mitad del archivo no deja la matriz a medias.
+                    with transaction.atomic():
+                        self._importar(hoja)
+                finally:
+                    wb.close()
+            except ArchivoExcelNoValido as error:
+                raise CommandError(error.mensaje) from error
+            except ERRORES_DE_FORMATO as error:
+                raise CommandError(MENSAJE_PLANTILLA_NO_VALIDA) from error
+
+    def _importar(self, sheet):
         self.stdout.write(self.style.NOTICE("1. Creando catálogo de competencias del Plan Integral Docente..."))
 
         # Definición de las 18 competencias de la Matriz Excel
@@ -69,13 +104,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"[OK] {len(comp_objs)} Competencias de la Matriz configuradas."))
 
         # 2. Leer Hoja de Excel 'Formación x persona D-SM'
-        self.stdout.write(self.style.NOTICE("2. Leyendo hoja 'Formación x persona D-SM'..."))
-        wb = openpyxl.load_workbook(excel_path, data_only=True)
-        if 'Formación x persona D-SM' not in wb.sheetnames:
-            self.stdout.write(self.style.ERROR("No se encontró la hoja 'Formación x persona D-SM'."))
-            return
-
-        sheet = wb['Formación x persona D-SM']
+        self.stdout.write(self.style.NOTICE(f"2. Leyendo hoja '{HOJA_MATRIZ}'..."))
 
         # Column mapping
         # Col 2: Facultad, Col 3: Tipo contrato, Col 4: Nombre, Col 5: Grado, Col 6: Sexo
@@ -110,16 +139,24 @@ class Command(BaseCommand):
         docentes_importados = 0
         matriculas_creadas = 0
 
-        for r in range(3, sheet.max_row + 1):
-            nombre_raw = sheet.cell(row=r, column=4).value
+        # read_only exige lectura secuencial: el acceso por coordenadas relee el XML cada vez.
+        # iter_rows también entrega las filas vacías intermedias, así que r es la fila real.
+        filas = sheet.iter_rows(min_row=PRIMERA_FILA_DATOS, values_only=True)
+        for r, fila in enumerate(filas, start=PRIMERA_FILA_DATOS):
+            fila = completar_fila(fila, COLUMNAS_MATRIZ)
+
+            def celda(columna, fila=fila):
+                return fila[columna - 1]
+
+            nombre_raw = celda(4)
             if not nombre_raw or str(nombre_raw).strip() == '' or str(nombre_raw) == '0':
                 continue
 
             nombre_str = str(nombre_raw).strip()
-            fac_nombre = sheet.cell(row=r, column=2).value or 'General'
-            tipo_contrato = sheet.cell(row=r, column=3).value or 'Tiempo Completo'
-            grado_acad = sheet.cell(row=r, column=5).value or 'Licenciatura / Ingeniería'
-            sexo = sheet.cell(row=r, column=6).value or 'M'
+            fac_nombre = celda(2) or 'General'
+            tipo_contrato = celda(3) or 'Tiempo Completo'
+            grado_acad = celda(5) or 'Licenciatura / Ingeniería'
+            sexo = celda(6) or 'M'
 
             # Facultad
             fac_obj, _ = Facultad.objects.get_or_create(
@@ -158,7 +195,7 @@ class Command(BaseCommand):
 
             # Procesar columnas de competencias
             for col_idx, comp_cod in col_to_comp.items():
-                val = sheet.cell(row=r, column=col_idx).value
+                val = celda(col_idx)
                 if val is None or str(val).strip() == '':
                     continue
 

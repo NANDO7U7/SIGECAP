@@ -6,11 +6,21 @@ la lógica de lectura y escritura del libro vive aquí.
 Posiciones fijas de la hoja «Registro» (índice 0): la importación lee los montos de las
 columnas 15-20 y la exportación escribe los 7 montos en las columnas 16-22 (1-based).
 No cambie el orden de ENCABEZADOS_REGISTRO sin cambiar también la importación.
+
+Defensas de entrada (OWASP «Unrestricted File Upload» y XML External Entities):
+  1. extensión y tamaño del archivo subido;
+  2. firma ZIP y partes mínimas de un libro OOXML, para rechazar PDF u otros ZIP renombrados;
+  3. tamaño descomprimido declarado (bomba ZIP) y número de partes;
+  4. openpyxl en modo read_only + data_only (streaming, sin fórmulas ni macros);
+  5. filas y columnas máximas, comprobadas antes de escribir nada en la base de datos.
+El XML lo analiza defusedxml (openpyxl lo usa automáticamente si está instalado), que
+rechaza DTD con entidades (XXE, «billion laughs»).
 """
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from xml.etree.ElementTree import ParseError
 
 import openpyxl
 from django.core.exceptions import PermissionDenied
@@ -29,14 +39,25 @@ from ..models import Capacitacion, Participacion
 EXTENSIONES_PERMITIDAS = ('.xlsx', '.xlsm')
 MAX_TAMANO_ARCHIVO = 15 * 1024 * 1024  # bytes del archivo subido (comprimido)
 
+FIRMA_ZIP = b'PK\x03\x04'  # cabecera local del primer miembro de todo .xlsx/.xlsm
+PARTES_OOXML_OBLIGATORIAS = ('[Content_Types].xml', 'xl/workbook.xml')
+MAX_BYTES_DESCOMPRIMIDOS = 50 * 1024 * 1024  # suma de tamaños declarados de todas las partes
+MAX_PARTES_ZIP = 1000
+MAX_FILAS = 5000            # filas con datos por hoja
+MAX_FILAS_RECORRIDAS = 50000  # incluidas las vacías con formato; acota el recorrido
+MAX_COLUMNAS = 200          # la plantilla oficial declara 105 (A:DA) por el formato
+
 MENSAJE_SIN_ARCHIVO = 'No se adjuntó ningún archivo Excel.'
 MENSAJE_EXTENSION = 'Formato no permitido. Solo se aceptan archivos Excel (.xlsx o .xlsm).'
 MENSAJE_TAMANO = 'El archivo excede el tamaño máximo permitido (15 MB).'
 MENSAJE_PLANTILLA_NO_VALIDA = 'El archivo no corresponde a la plantilla PIF o contiene valores no válidos.'
+MENSAJE_NO_ES_EXCEL = 'El archivo no corresponde a la plantilla PIF: no es un libro de Excel (.xlsx o .xlsm) válido.'
+MENSAJE_CONTENIDO_EXCESIVO = 'El archivo no corresponde a la plantilla PIF: su contenido descomprimido es demasiado grande.'
 
-# Archivo dañado, columnas faltantes o celdas con valores no numéricos.
+# Archivo dañado, XML mal formado o con entidades (defusedxml lanza ValueError),
+# columnas faltantes o celdas con valores no numéricos.
 ERRORES_DE_FORMATO = (
-    InvalidFileException, zipfile.BadZipFile, InvalidOperation,
+    InvalidFileException, zipfile.BadZipFile, ParseError, InvalidOperation,
     IndexError, KeyError, TypeError, ValueError,
 )
 
@@ -100,14 +121,78 @@ class ResultadoImportacion:
     notas_omitidas: int
 
 
-def validar_archivo_excel(archivo):
-    """Comprobaciones previas a abrir el libro. Lanza ArchivoExcelNoValido."""
+def validar_archivo_excel(archivo, *, nombre=None, tamano=None):
+    """Comprobaciones previas a abrir el libro. Lanza ArchivoExcelNoValido.
+
+    `archivo` es un objeto binario con seek(); para una ruta en disco (comando de gestión)
+    pase el archivo abierto en modo 'rb' junto con su nombre y tamaño.
+    """
     if archivo is None:
         raise ArchivoExcelNoValido(MENSAJE_SIN_ARCHIVO)
-    if not (archivo.name or '').lower().endswith(EXTENSIONES_PERMITIDAS):
+    nombre = archivo.name if nombre is None else nombre
+    tamano = archivo.size if tamano is None else tamano
+    if not str(nombre or '').lower().endswith(EXTENSIONES_PERMITIDAS):
         raise ArchivoExcelNoValido(MENSAJE_EXTENSION)
-    if archivo.size > MAX_TAMANO_ARCHIVO:
+    if tamano > MAX_TAMANO_ARCHIVO:
         raise ArchivoExcelNoValido(MENSAJE_TAMANO)
+    validar_contenedor_ooxml(archivo)
+
+
+def validar_contenedor_ooxml(archivo):
+    """Firma ZIP, partes mínimas de un libro OOXML y límites de descompresión.
+
+    Solo lee el directorio central del ZIP: no descomprime nada. El límite usa el tamaño
+    declarado de cada parte, que zipfile hace cumplir al leer (trunca la salida a ese
+    tamaño y comprueba el CRC), así que una parte no puede descomprimir más de lo declarado.
+    """
+    archivo.seek(0)
+    firma = archivo.read(len(FIRMA_ZIP))
+    archivo.seek(0)
+    if firma != FIRMA_ZIP:
+        raise ArchivoExcelNoValido(MENSAJE_NO_ES_EXCEL)
+    try:
+        with zipfile.ZipFile(archivo) as contenedor:
+            partes = contenedor.infolist()
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, EOFError, ValueError) as error:
+        raise ArchivoExcelNoValido(MENSAJE_NO_ES_EXCEL) from error
+    finally:
+        archivo.seek(0)
+
+    nombres = {parte.filename for parte in partes}
+    if not all(obligatoria in nombres for obligatoria in PARTES_OOXML_OBLIGATORIAS):
+        raise ArchivoExcelNoValido(MENSAJE_NO_ES_EXCEL)
+    if len(partes) > MAX_PARTES_ZIP \
+            or sum(parte.file_size for parte in partes) > MAX_BYTES_DESCOMPRIMIDOS:
+        raise ArchivoExcelNoValido(MENSAJE_CONTENIDO_EXCESIVO)
+
+
+def abrir_libro_seguro(archivo):
+    """Abre el libro en streaming y sin fórmulas. Cierre el libro con close() al terminar."""
+    return openpyxl.load_workbook(archivo, read_only=True, data_only=True)
+
+
+def validar_dimensiones_hoja(hoja):
+    """Primera pasada, antes de escribir nada: filas con datos y ancho de las filas.
+
+    En read_only cada fila llega con el ancho que declara la hoja (<dimension>), por lo
+    que una hoja que declara miles de columnas se rechaza en la primera fila.
+    """
+    filas_con_datos = 0
+    for recorridas, fila in enumerate(hoja.iter_rows(values_only=True), start=1):
+        if len(fila) > MAX_COLUMNAS:
+            raise ArchivoExcelNoValido(
+                f'La hoja «{hoja.title}» supera el máximo de {MAX_COLUMNAS} columnas.')
+        if any(valor not in (None, '') for valor in fila):
+            filas_con_datos += 1
+        if filas_con_datos > MAX_FILAS or recorridas > MAX_FILAS_RECORRIDAS:
+            raise ArchivoExcelNoValido(
+                f'La hoja «{hoja.title}» supera el máximo de {MAX_FILAS} filas. '
+                'Divida el archivo e impórtelo por partes.')
+
+
+def completar_fila(fila, columnas):
+    """En read_only una hoja sin <dimension> entrega filas cortas: se rellenan con None."""
+    return tuple(fila) + (None,) * (columnas - len(fila))
 
 
 def _texto(valor, por_defecto=''):
@@ -120,111 +205,119 @@ def importar_registro_pif(request, archivo):
     Debe llamarse dentro de una transacción: PermissionDenied y ArchivoExcelNoValido se
     propagan para que la vista revierta todo lo importado.
     """
+    validar_archivo_excel(archivo)
+    try:
+        wb = abrir_libro_seguro(archivo)
+        try:
+            return _importar_hoja_registro(request, wb)
+        finally:
+            wb.close()
+    except ERRORES_DE_FORMATO as error:
+        raise ArchivoExcelNoValido(MENSAJE_PLANTILLA_NO_VALIDA) from error
+
+
+def _importar_hoja_registro(request, wb):
     # Utilidades compartidas con la Consola PIF; se importan aquí para no crear un ciclo
     # con views.py, que a su vez importa este servicio dentro de sus funciones.
     from apps.capacitaciones.views import _obtener_o_crear_docente, resolver_area_pif
 
-    validar_archivo_excel(archivo)
-    try:
-        wb = openpyxl.load_workbook(archivo, data_only=True)
-        sheet_name = "Registro" if "Registro" in wb.sheetnames else wb.sheetnames[0]
-        ws = wb[sheet_name]
+    sheet_name = "Registro" if "Registro" in wb.sheetnames else wb.sheetnames[0]
+    ws = wb[sheet_name]
+    validar_dimensiones_hoja(ws)
 
-        importadas = 0
-        notas_omitidas = 0
+    importadas = 0
+    notas_omitidas = 0
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if not row or not any(row):
+            continue
+        row = completar_fila(row, len(ENCABEZADOS_REGISTRO))
+        tipo = _texto(row[0])
+        nombre_evento = _texto(row[5])
 
-        for row in ws.iter_rows(min_row=2, values_only=True):
-            if not row or not any(row):
-                continue
-            tipo = _texto(row[0])
-            nombre_evento = _texto(row[5])
+        if not tipo and not nombre_evento:
+            continue
+        if not tipo and nombre_evento:
+            notas_omitidas += 1
+            continue
 
-            if not tipo and not nombre_evento:
-                continue
-            if not tipo and nombre_evento:
-                notas_omitidas += 1
-                continue
+        fecha_val = row[7]
+        if isinstance(fecha_val, datetime):
+            fecha_str = fecha_val.strftime('%Y-%m-%d')
+        elif fecha_val:
+            fecha_str = str(fecha_val)[:10]
+        else:
+            fecha_str = timezone.now().strftime('%Y-%m-%d')
 
-            fecha_val = row[7]
-            if isinstance(fecha_val, datetime):
-                fecha_str = fecha_val.strftime('%Y-%m-%d')
-            elif fecha_val:
-                fecha_str = str(fecha_val)[:10]
-            else:
-                fecha_str = timezone.now().strftime('%Y-%m-%d')
+        modalidad = _texto(row[4], 'Virtual')
+        tm, _ = catalog_get_or_create(request, TipoModalidad, tipo=tipo or "Taller", modalidad=modalidad or "Virtual")
 
-            modalidad = _texto(row[4], 'Virtual')
-            tm, _ = catalog_get_or_create(request, TipoModalidad, tipo=tipo or "Taller", modalidad=modalidad or "Virtual")
+        area = resolver_area_pif(request, _texto(row[14], 'Especialidad'))
 
-            area = resolver_area_pif(request, _texto(row[14], 'Especialidad'))
+        cod_proy = _texto(row[13], 'IGA004')
+        proy, _ = catalog_get_or_create(
+            request, Proyecto, codigo=cod_proy,
+            defaults={'nombre': f'Proyecto {cod_proy}', 'presupuesto_asignado': Decimal('2000.00')},
+        )
 
-            cod_proy = _texto(row[13], 'IGA004')
-            proy, _ = catalog_get_or_create(
-                request, Proyecto, codigo=cod_proy,
-                defaults={'nombre': f'Proyecto {cod_proy}', 'presupuesto_asignado': Decimal('2000.00')},
+        prov, _ = catalog_get_or_create(
+            request, Proveedor, nombre=_texto(row[1], 'No especificado'),
+            defaults={'contacto_nombre': _texto(row[2]), 'pais': str(row[3] or 'Nacional')},
+        )
+
+        try:
+            horas = int(float(row[9] or 8))
+        except (TypeError, ValueError, OverflowError):
+            horas = 8
+
+        cap = Capacitacion.objects.create(
+            codigo=siguiente_codigo_capacitacion(anio_desde_fecha(fecha_str)),
+            nombre=nombre_evento,
+            tipo_modalidad=tm,
+            area_formacion=area,
+            proyecto=proy,
+            proveedor=prov,
+            horas_duracion=horas,
+            fecha_inicio=fecha_str,
+            fecha_fin=fecha_str,
+            estado='Finalizada',
+            lugar_o_enlace=_texto(row[6], 'Campus Central'),
+            observaciones=f"{str(row[22] or '')} | Horario: {str(row[8] or '')}".strip(" |"),
+        )
+
+        for unidad in str(row[12] or "").split('\n'):
+            unidad = unidad.strip()
+            if unidad:
+                fac, _ = catalog_get_or_create(request, Facultad, codigo=unidad[:4].upper(), defaults={'nombre': unidad})
+                cap.facultades.add(fac)
+
+        nombres = [p.strip() for p in str(row[10] or "").split('\n') if p.strip()]
+        puestos = [p.strip() for p in str(row[11] or "").split('\n') if p.strip()]
+        for idx, nombre_completo in enumerate(nombres):
+            puesto = puestos[idx] if idx < len(puestos) else (puestos[0] if puestos else "Docente")
+            partes = nombre_completo.split(' ', 1)
+            persona, _ = _obtener_o_crear_docente(
+                request,
+                partes[0],
+                partes[1] if len(partes) > 1 else '',
+                cargo_actual=puesto,
             )
+            Participacion.objects.get_or_create(capacitacion=cap, persona=persona)
 
-            prov, _ = catalog_get_or_create(
-                request, Proveedor, nombre=_texto(row[1], 'No especificado'),
-                defaults={'contacto_nombre': _texto(row[2]), 'pais': str(row[3] or 'Nacional')},
-            )
+        montos = {columna: Decimal(str(row[columna] or 0)) for columna, _, _ in RUBROS_IMPORTACION}
+        # Registrar gastos exige permiso de costos; la denegación revierte toda la importación.
+        if any(monto > 0 for monto in montos.values()) \
+                and not request.user.has_perm('costos.add_gastocapacitacion'):
+            raise PermissionDenied
 
-            try:
-                horas = int(float(row[9] or 8))
-            except (TypeError, ValueError, OverflowError):
-                horas = 8
-
-            cap = Capacitacion.objects.create(
-                codigo=siguiente_codigo_capacitacion(anio_desde_fecha(fecha_str)),
-                nombre=nombre_evento,
-                tipo_modalidad=tm,
-                area_formacion=area,
-                proyecto=proy,
-                proveedor=prov,
-                horas_duracion=horas,
-                fecha_inicio=fecha_str,
-                fecha_fin=fecha_str,
-                estado='Finalizada',
-                lugar_o_enlace=_texto(row[6], 'Campus Central'),
-                observaciones=f"{str(row[22] or '')} | Horario: {str(row[8] or '')}".strip(" |"),
-            )
-
-            for unidad in str(row[12] or "").split('\n'):
-                unidad = unidad.strip()
-                if unidad:
-                    fac, _ = catalog_get_or_create(request, Facultad, codigo=unidad[:4].upper(), defaults={'nombre': unidad})
-                    cap.facultades.add(fac)
-
-            nombres = [p.strip() for p in str(row[10] or "").split('\n') if p.strip()]
-            puestos = [p.strip() for p in str(row[11] or "").split('\n') if p.strip()]
-            for idx, nombre_completo in enumerate(nombres):
-                puesto = puestos[idx] if idx < len(puestos) else (puestos[0] if puestos else "Docente")
-                partes = nombre_completo.split(' ', 1)
-                persona, _ = _obtener_o_crear_docente(
-                    request,
-                    partes[0],
-                    partes[1] if len(partes) > 1 else '',
-                    cargo_actual=puesto,
+        for columna, rubro, estado in RUBROS_IMPORTACION:
+            monto = montos[columna]
+            if monto > 0:
+                GastoCapacitacion.objects.create(
+                    capacitacion=cap, rubro=rubro,
+                    monto_planificado=monto, monto_ejecutado=monto, estado=estado,
                 )
-                Participacion.objects.get_or_create(capacitacion=cap, persona=persona)
 
-            montos = {columna: Decimal(str(row[columna] or 0)) for columna, _, _ in RUBROS_IMPORTACION}
-            # Registrar gastos exige permiso de costos; la denegación revierte toda la importación.
-            if any(monto > 0 for monto in montos.values()) \
-                    and not request.user.has_perm('costos.add_gastocapacitacion'):
-                raise PermissionDenied
-
-            for columna, rubro, estado in RUBROS_IMPORTACION:
-                monto = montos[columna]
-                if monto > 0:
-                    GastoCapacitacion.objects.create(
-                        capacitacion=cap, rubro=rubro,
-                        monto_planificado=monto, monto_ejecutado=monto, estado=estado,
-                    )
-
-            importadas += 1
-    except ERRORES_DE_FORMATO as error:
-        raise ArchivoExcelNoValido(MENSAJE_PLANTILLA_NO_VALIDA) from error
+        importadas += 1
 
     return ResultadoImportacion(importadas=importadas, notas_omitidas=notas_omitidas)
 

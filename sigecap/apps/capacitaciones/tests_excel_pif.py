@@ -1,18 +1,24 @@
 """Seguridad y compatibilidad del Excel PIF (services/excel_pif.py)."""
 import io
+import re
+import tempfile
+import zipfile
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
 
 import openpyxl
 from django.conf import settings
 from django.contrib.auth.models import Permission, User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.urls import reverse
 
 from apps.catalogos.models import AreaFormacion, Proveedor, Proyecto, TipoModalidad
 from apps.costos.models import GastoCapacitacion
-from apps.personas.models import Persona
+from apps.personas.models import MatriculaMatrizDocente, Persona
 
 from .models import Capacitacion, Participacion
 from .services import excel_pif
@@ -160,3 +166,142 @@ class CompatibilidadExcelPifTests(ExcelPifBase):
 
         self.assertEqual(response.status_code, 403)
         self.assertFalse(Capacitacion.objects.exists())
+
+
+def zip_con(partes):
+    salida = io.BytesIO()
+    with zipfile.ZipFile(salida, 'w', compression=zipfile.ZIP_DEFLATED) as contenedor:
+        for nombre, datos in partes.items():
+            contenedor.writestr(nombre, datos)
+    return salida.getvalue()
+
+
+def modificar_parte(contenido_xlsx, parte, transformar):
+    """Copia un .xlsx cambiando una parte interna (para fabricar archivos hostiles)."""
+    origen = zipfile.ZipFile(io.BytesIO(contenido_xlsx))
+    return zip_con({
+        nombre: transformar(origen.read(nombre)) if nombre == parte else origen.read(nombre)
+        for nombre in origen.namelist()
+    })
+
+
+class ValidacionEntradaExcelPifTests(ExcelPifBase):
+    def assertRechazado(self, response, fragmento=None):
+        self.assertEqual(response.status_code, 400, response.content)
+        cuerpo = response.json()
+        self.assertEqual(cuerpo['status'], 'error')
+        if fragmento:
+            self.assertIn(fragmento, cuerpo['message'])
+        # Mensaje para el usuario, sin trazas ni nombres de excepciones o módulos internos.
+        for interno in ('Traceback', 'zipfile', 'openpyxl', 'Error:', 'File "'):
+            self.assertNotIn(interno, cuerpo['message'])
+        self.assertFalse(Capacitacion.objects.exists())
+
+    def test_pdf_renombrado_a_xlsx_responde_400(self):
+        pdf = b'%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n'
+        with self.assertLogs('apps.capacitaciones.views', level='WARNING'):
+            response = self.importar(pdf, nombre='informe.xlsx')
+        self.assertRechazado(response, 'no es un libro de Excel')
+
+    def test_zip_sin_estructura_ooxml_responde_400(self):
+        contenido = zip_con({'hola.txt': 'no soy un libro', 'xl/otra_cosa.xml': '<a/>'})
+        with self.assertLogs('apps.capacitaciones.views', level='WARNING'):
+            response = self.importar(contenido)
+        self.assertRechazado(response, 'no es un libro de Excel')
+
+    def test_zip_con_firma_pero_corrupto_responde_400(self):
+        with self.assertLogs('apps.capacitaciones.views', level='WARNING'):
+            response = self.importar(b'PK\x03\x04' + b'\x00' * 200)
+        self.assertRechazado(response, 'no es un libro de Excel')
+
+    def test_bomba_zip_responde_400_sin_descomprimir(self):
+        # ~50 KB comprimidos que declaran más de 50 MB descomprimidos.
+        relleno = b'\x00' * (excel_pif.MAX_BYTES_DESCOMPRIMIDOS + 1)
+        original = zipfile.ZipFile(io.BytesIO(libro_registro([])))
+        contenido = zip_con({**{nombre: original.read(nombre) for nombre in original.namelist()},
+                             'xl/media/relleno.bin': relleno})
+        self.assertLess(len(contenido), excel_pif.MAX_TAMANO_ARCHIVO)
+        with patch('openpyxl.load_workbook') as abrir, \
+                self.assertLogs('apps.capacitaciones.views', level='WARNING'):
+            response = self.importar(contenido)
+        self.assertRechazado(response, 'demasiado grande')
+        abrir.assert_not_called()
+
+    def test_demasiadas_filas_responde_400_antes_de_escribir(self):
+        filas = [fila_registro(f'Evento {n}') for n in range(excel_pif.MAX_FILAS)]  # + encabezado
+        with self.assertLogs('apps.capacitaciones.views', level='WARNING'):
+            response = self.importar(libro_registro(filas))
+        self.assertRechazado(response, f'máximo de {excel_pif.MAX_FILAS} filas')
+
+    def test_filas_vacias_intermedias_tambien_cuentan_para_el_limite(self):
+        libro = openpyxl.Workbook()
+        libro.active.title = 'Registro'
+        libro.active.append(excel_pif.ENCABEZADOS_REGISTRO)
+        libro.active.cell(row=excel_pif.MAX_FILAS_RECORRIDAS + 10, column=1, value='Taller')
+        with self.assertLogs('apps.capacitaciones.views', level='WARNING'):
+            response = self.importar(libro_a_bytes(libro))
+        self.assertRechazado(response, 'filas')
+
+    def test_demasiadas_columnas_responde_400(self):
+        libro = openpyxl.Workbook()
+        libro.active.title = 'Registro'
+        libro.active.append(excel_pif.ENCABEZADOS_REGISTRO)
+        libro.active.cell(row=2, column=excel_pif.MAX_COLUMNAS + 1, value='x')
+        with self.assertLogs('apps.capacitaciones.views', level='WARNING'):
+            response = self.importar(libro_a_bytes(libro))
+        self.assertRechazado(response, f'máximo de {excel_pif.MAX_COLUMNAS} columnas')
+
+    def test_xml_con_entidades_se_rechaza_xxe(self):
+        dtd = b'<!DOCTYPE worksheet [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        contenido = modificar_parte(
+            libro_registro([fila_registro('&xxe;')]), 'xl/worksheets/sheet1.xml',
+            lambda datos: dtd + datos.replace(b'&amp;xxe;', b'&xxe;'),
+        )
+        with self.assertLogs('apps.capacitaciones.views', level='WARNING'):
+            response = self.importar(contenido)
+        self.assertRechazado(response, 'plantilla PIF')
+
+    def test_xml_truncado_responde_400_y_no_500(self):
+        contenido = modificar_parte(libro_registro([fila_registro()]), 'xl/worksheets/sheet1.xml',
+                                    lambda datos: datos[:len(datos) // 2])
+        with self.assertLogs('apps.capacitaciones.views', level='WARNING'):
+            response = self.importar(contenido)
+        self.assertRechazado(response, 'plantilla PIF')
+
+    def test_defusedxml_esta_activo_en_openpyxl(self):
+        # Si alguien quita defusedxml de requirements.txt, esta prueba lo detecta.
+        import openpyxl.xml
+        self.assertTrue(openpyxl.xml.DEFUSEDXML)
+
+    def test_el_libro_se_abre_en_modo_solo_lectura_y_sin_formulas(self):
+        with patch('openpyxl.load_workbook', wraps=openpyxl.load_workbook) as abrir:
+            response = self.importar(libro_registro([fila_registro()]))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(abrir.call_args.kwargs, {'read_only': True, 'data_only': True})
+
+    def test_fila_corta_sin_dimension_se_completa(self):
+        # Libros generados por otras herramientas pueden omitir <dimension>.
+        contenido = modificar_parte(
+            libro_registro([fila_registro('Sin dimensión')[:15]]), 'xl/worksheets/sheet1.xml',
+            lambda datos: re.sub(rb'<dimension ref="[^"]*"\s*/>', b'', datos),
+        )
+        response = self.importar(contenido)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(Capacitacion.objects.get().nombre, 'Sin dimensión')
+
+
+class ComandoMatrizExcelTests(TestCase):
+    def test_pdf_renombrado_se_rechaza(self):
+        with tempfile.TemporaryDirectory() as carpeta:
+            ruta = Path(carpeta) / 'matriz.xlsx'
+            ruta.write_bytes(b'%PDF-1.7\n%%EOF\n')
+            with self.assertRaisesMessage(CommandError, 'no es un libro de Excel'):
+                call_command('import_matriz_excel', file=str(ruta), stdout=io.StringIO())
+        self.assertFalse(Persona.objects.exists())
+
+    def test_plantilla_sintetica_se_importa(self):
+        salida = io.StringIO()
+        call_command('import_matriz_excel', file=str(PLANTILLA_SINTETICA), stdout=salida)
+        self.assertIn('Importación finalizada', salida.getvalue())
+        self.assertTrue(Persona.objects.exists())
+        self.assertTrue(MatriculaMatrizDocente.objects.exists())
