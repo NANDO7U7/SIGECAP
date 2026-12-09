@@ -725,6 +725,19 @@ def anio_consola_pif(request):
     return anio if MINYEAR <= anio <= MAXYEAR else timezone.localdate().year
 
 
+def anio_exportacion_pif(request):
+    """Año de ?anio= para exportar, o None (todo) si falta, es «todos» o no es válido.
+
+    A diferencia de la consola (que por defecto muestra el año actual), la exportación sin
+    anio conserva el comportamiento anterior: todo el histórico.
+    """
+    try:
+        anio = int(request.GET.get('anio', '').strip())
+    except ValueError:
+        return None
+    return anio if MINYEAR <= anio <= MAXYEAR else None
+
+
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def sistema_gestion_view(request):
     """
@@ -1116,12 +1129,18 @@ def importar_excel_pif_api(request):
 
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def exportar_excel_pif(request):
-    """Descarga el Excel oficial del PIF: hojas Registro (24 columnas) y Participantes Normalizados."""
+    """Descarga el Excel oficial del PIF: hojas Registro (24 columnas) y Participantes Normalizados.
+
+    ?anio=<año> exporta solo ese año (el que muestra la Consola PIF). Sin anio, con anio=todos
+    o con un valor no válido exporta todo, como antes: nunca responde 500 por el parámetro.
+    """
     from .services.excel_pif import construir_libro_pif
 
-    libro = construir_libro_pif(request.user)
+    anio = anio_exportacion_pif(request)
+    libro = construir_libro_pif(request.user, anio=anio)
+    sufijo = f'_{anio}' if anio is not None else ''
     response = HttpResponse(content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    response["Content-Disposition"] = 'attachment; filename="Reporte_Registro_Capacitaciones_UGB.xlsx"'
+    response["Content-Disposition"] = f'attachment; filename="Reporte_Registro_Capacitaciones_UGB{sufijo}.xlsx"'
     libro.save(response)
     return response
 

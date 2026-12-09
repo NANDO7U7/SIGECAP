@@ -355,8 +355,11 @@ def _fila_segura(valores):
     return [sanitizar_celda(valor) for valor in valores]
 
 
-def construir_libro_pif(user):
+def construir_libro_pif(user, *, anio=None):
     """Libro con las hojas «Registro» (24 columnas) y «Participantes Normalizados».
+
+    Con `anio`, solo las capacitaciones que empiezan ese año; con None, todas. El filtro
+    no cambia columnas, orden ni saneamiento: la importación depende de ellos.
 
     Sin permiso de montos, las 7 columnas de costos quedan vacías: se conserva el formato
     de la plantilla (posiciones fijas que usa la importación) sin calcular ni enviar cifras.
@@ -373,6 +376,8 @@ def construir_libro_pif(user):
 
     ver_montos = puede_ver_montos(user)
     caps = consulta_capacitaciones_pif(incluir_montos=ver_montos)
+    if anio is not None:
+        caps = caps.filter(fecha_inicio__year=anio)
 
     for c in caps:
         data = serialize_capacitacion_pif(c, incluir_montos=ver_montos)

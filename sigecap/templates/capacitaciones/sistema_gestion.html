@@ -1232,7 +1232,8 @@
 
     function exportToExcel() {
       // Descarga oficial del reporte generado por el backend PostgreSQL
-      window.location.href = "{% url 'capacitaciones:exportar_excel_pif' %}";
+      // Exporta el mismo año que muestra la consola (?anio=); «todos» exporta el histórico.
+      window.location.href = "{% url 'capacitaciones:exportar_excel_pif' %}?anio={% if anio_seleccionado is None %}{{ anio_todos }}{% else %}{{ anio_seleccionado }}{% endif %}";
       showAlert("Generando y descargando archivo Excel oficial con las 23 columnas institucionales...", "success");
     }
 
