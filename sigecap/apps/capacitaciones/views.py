@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 import qrcode
 from datetime import MAXYEAR, MINYEAR, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
@@ -25,7 +25,6 @@ from django.http import Http404, JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
 from apps.core.codigos import (
-    anio_desde_fecha,
     previsualizar_codigo_capacitacion,
     siguiente_codigo_capacitacion,
     siguiente_codigo_persona,
@@ -37,6 +36,7 @@ from .forms import (
     primer_mensaje_error,
 )
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
+from .entrada_pif import CAMPOS_MONTOS_ENTRADA_PIF, horas as horas_pif, leer_cuerpo, validar_entrada_pif
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
 from apps.personas.models import Persona
@@ -560,6 +560,17 @@ def inscribir_participante(request, pk):
     return redirect('capacitaciones:detalle', pk=pk)
 
 
+PUNTAJES_ENCUESTA = {valor for valor, _ in EncuestaSatisfaccion.PUNTAJES}
+
+
+def puntaje_encuesta(datos, campo):
+    """Puntaje entero entre las opciones del modelo (1 a 5); 5 si no viene (contrato existente)."""
+    valor = int(datos.get(campo, 5))  # ValueError si no es entero
+    if valor not in PUNTAJES_ENCUESTA:
+        raise ValidationError('Las calificaciones deben estar entre 1 y 5.')
+    return valor
+
+
 @permission_required('capacitaciones.add_encuestasatisfaccion', raise_exception=True)
 def responder_encuesta(request, pk):
     """
@@ -567,17 +578,28 @@ def responder_encuesta(request, pk):
     """
     capacitacion = get_object_or_404(Capacitacion, pk=pk)
     docente_id = request.GET.get('docente') or request.POST.get('participante_id')
-    docente = Persona.objects.filter(pk=docente_id).first() if docente_id else None
+    # D14: encuesta anónima o de un participante de esta capacitación; nada más.
+    docente = None
+    if docente_id:
+        try:
+            docente = Persona.objects.filter(
+                pk=docente_id, participaciones__capacitacion=capacitacion,
+            ).distinct().first()
+        except ValidationError:  # identificador mal formado
+            docente = None
+        if docente is None:
+            messages.error(request, 'El participante indicado no pertenece a esta capacitación.')
+            return redirect('capacitaciones:detalle', pk=capacitacion.id)
 
     if request.method == 'POST':
         aspectos_pos = request.POST.get('aspectos_positivos', '')
         aspectos_mej = request.POST.get('aspectos_mejora', '')
 
         try:
-            claridad = int(request.POST.get('claridad_facilitador', 5))
-            dominio = int(request.POST.get('dominio_tema', 5))
-            utilidad = int(request.POST.get('utilidad_practica', 5))
-            materiales = int(request.POST.get('materiales_recursos', 5))
+            claridad = puntaje_encuesta(request.POST, 'claridad_facilitador')
+            dominio = puntaje_encuesta(request.POST, 'dominio_tema')
+            utilidad = puntaje_encuesta(request.POST, 'utilidad_practica')
+            materiales = puntaje_encuesta(request.POST, 'materiales_recursos')
             EncuestaSatisfaccion.objects.create(
                 capacitacion=capacitacion,
                 participante=docente,
@@ -825,8 +847,11 @@ def auth_login_api(request):
 
     if not isinstance(data, dict):
         return JsonResponse({'status': 'error', 'message': 'Solicitud no válida.'}, status=400)
-    username = (data.get('username') or '').strip()
+    username = data.get('username') or ''
     password = data.get('password') or ''
+    if not isinstance(username, str) or not isinstance(password, str):
+        return JsonResponse({'status': 'error', 'message': 'Solicitud no válida.'}, status=400)
+    username = username.strip()
 
     from django.contrib.auth import authenticate, login
     user = authenticate(request, username=username, password=password)
@@ -841,13 +866,6 @@ def auth_login_api(request):
             'status': 'error',
             'message': 'Credenciales inválidas. Verifique el usuario y la contraseña.'
         }, status=401)
-
-
-# Campos de montos que puede enviar el formulario PIF (total_invertido es derivado).
-CAMPOS_MONTOS_ENTRADA_PIF = (
-    'costo_publicado', 'inv_honorarios', 'inv_materiales',
-    'viaticos_alimentacion', 'gastos_transporte', 'gastos_alojamiento',
-)
 
 
 def resolver_area_pif(request, nombre):
@@ -888,25 +906,47 @@ def _obtener_o_crear_docente(
     return Persona.objects.create(**kwargs), True
 
 
+# Rubro, estado y descripción de cada campo de monto del PIF (contrato existente).
+RUBROS_PIF = (
+    ('inv_honorarios', 'Inscripción / Honorarios', 'Ejecutado', None),
+    ('inv_materiales', 'Materiales y Didácticos', 'Ejecutado', None),
+    ('viaticos_alimentacion', 'Alimentación / Coffee Break', 'Ejecutado', None),
+    ('gastos_transporte', 'Transporte / Pasajes', 'Ejecutado', None),
+    ('gastos_alojamiento', 'Viáticos y Hospedaje', 'Ejecutado', None),
+    ('costo_publicado', 'Otro', 'Planificado', 'Costo Publicado Institucional'),
+)
+
+
+def _respuesta_invalida(error):
+    transaction.set_rollback(True)
+    return JsonResponse({'status': 'error', 'message': mensaje_validacion(error)}, status=400)
+
+
 @require_http_methods(["POST"])
 @transaction.atomic
 def guardar_capacitacion_pif_api(request):
-    """API para registrar o actualizar capacitaciones directamente en PostgreSQL con validación estricta de permisos."""
-    try:
-        data = json.loads(request.body)
-    except ValueError:  # JSONDecodeError y UnicodeDecodeError: cuerpo de formulario.
-        data = request.POST.dict()
+    """API para registrar o actualizar capacitaciones directamente en PostgreSQL con validación estricta de permisos.
 
+    Orden: permisos (403), validación completa del payload (400) y solo después escrituras.
+    Un error posterior revierte la transacción entera: nunca quedan escrituras parciales.
+    """
+    data = leer_cuerpo(request)
     if not isinstance(data, dict):
         return JsonResponse({'status': 'error', 'message': 'Solicitud no valida.'}, status=400)
     cap_id = data.get('id')
+    if cap_id and not isinstance(cap_id, str):
+        return JsonResponse({'status': 'error', 'message': 'Capacitación no válida.'}, status=400)
     permission = 'capacitaciones.change_capacitacion' if cap_id else 'capacitaciones.add_capacitacion'
     if not request.user.has_perm(permission):
         raise PermissionDenied
     # Los gastos solo se reescriben si el payload trae montos; hacerlo exige permisos de costos.
-    trae_montos = any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF)
-    if trae_montos and not puede_editar_montos(request.user):
+    if any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF) and not puede_editar_montos(request.user):
         raise PermissionDenied
+    try:
+        entrada = validar_entrada_pif(data)
+    except ValidationError as error:
+        return _respuesta_invalida(error)
+
     # An update must refer to an existing event; never fall back to creation.
     cap = None
     if cap_id:
@@ -914,33 +954,29 @@ def guardar_capacitacion_pif_api(request):
             cap = bloquear_capacitacion(cap_id)
         except Capacitacion.DoesNotExist:
             return JsonResponse({'status': 'error', 'message': 'Capacitación no encontrada.'}, status=404)
-        except ValidationError:
+        except (ValidationError, TypeError, ValueError):
             return JsonResponse({'status': 'error', 'message': 'Capacitación no válida.'}, status=400)
 
-    nombre = data.get('nombre_evento', '').strip()
-    if not nombre:
-        return JsonResponse({'status': 'error', 'message': 'El nombre del evento es obligatorio.'}, status=400)
-
-    tipo_str = data.get('tipo', 'Taller')
-    modalidad_str = data.get('modalidad', 'Virtual')
-    tipo_mod = TipoModalidad.objects.filter(tipo__iexact=tipo_str, modalidad__iexact=modalidad_str).first()
-    if not tipo_mod:
-        tipo_mod, _ = catalog_get_or_create(request, TipoModalidad, tipo=tipo_str, modalidad=modalidad_str)
-
     try:
-        area = resolver_area_pif(request, data.get('area_pif', 'Especialidad'))
+        cap = _guardar_capacitacion_pif(request, data, entrada, cap)
     except ValidationError as error:
-        transaction.set_rollback(True)
-        return JsonResponse({'status': 'error', 'message': error.message}, status=400)
+        return _respuesta_invalida(error)
+    return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user)), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
 
-    cod_proy = data.get('codigo_proyecto', 'IGA004').strip().upper()
-    proy = Proyecto.objects.filter(codigo=cod_proy).first()
+
+def _guardar_capacitacion_pif(request, data, entrada, cap):
+    """Escrituras de guardar_capacitacion_pif_api sobre una entrada ya validada."""
+    tipo_mod = TipoModalidad.objects.filter(tipo__iexact=entrada.tipo, modalidad__iexact=entrada.modalidad).first()
+    if not tipo_mod:
+        tipo_mod, _ = catalog_get_or_create(request, TipoModalidad, tipo=entrada.tipo, modalidad=entrada.modalidad)
+
+    area = resolver_area_pif(request, entrada.area)
+
+    proy = Proyecto.objects.filter(codigo=entrada.codigo_proyecto).only('pk', 'codigo').first()
     if not proy:
-        proy, _ = catalog_get_or_create(request, Proyecto, codigo=cod_proy, defaults={'nombre': f'Proyecto {cod_proy}', 'presupuesto_asignado': Decimal('2000.00')})
+        proy, _ = catalog_get_or_create(request, Proyecto, codigo=entrada.codigo_proyecto, defaults={'nombre': f'Proyecto {entrada.codigo_proyecto}', 'presupuesto_asignado': Decimal('2000.00')})
 
-    prov_nombre = data.get('proveedor', 'No especificado').strip()
-    contacto = data.get('contacto', '').strip()
-    localidad = data.get('localidad', 'Nacional').strip()
+    prov_nombre, contacto, localidad = entrada.proveedor, entrada.contacto, entrada.localidad
     proveedor = Proveedor.objects.filter(nombre__iexact=prov_nombre).first()
     if not proveedor and prov_nombre:
         require_administrative_permission(request.user, 'catalogos.add_proveedor')
@@ -956,54 +992,42 @@ def guardar_capacitacion_pif_api(request):
         proveedor.pais = localidad
         proveedor.save()
 
-    fecha_inicio = data.get('fecha_inicio') or timezone.now().strftime('%Y-%m-%d')
-    try:
-        horas = max(1, min(1000, int(float(data.get('horas_totales', cap.horas_duracion if cap else 8)))))
-    except (ValueError, TypeError):
-        horas = cap.horas_duracion if cap else 8
-    horario = data.get('horario', '').strip()
-    comentarios = data.get('comentarios', '').strip()
-    observaciones = f"{comentarios} | Horario: {horario}".strip(" |")
+    horas = horas_pif(data, cap.horas_duracion if cap else 8)
+    observaciones = f"{entrada.comentarios} | Horario: {entrada.horario}".strip(" |")
 
     if not cap:
         cap = Capacitacion.objects.create(
-            codigo=siguiente_codigo_capacitacion(anio_desde_fecha(fecha_inicio)),
-            nombre=nombre,
+            codigo=siguiente_codigo_capacitacion(entrada.fecha_inicio.year),
+            nombre=entrada.nombre,
             tipo_modalidad=tipo_mod,
             area_formacion=area,
             proyecto=proy,
             proveedor=proveedor,
-            fecha_inicio=fecha_inicio,
-            fecha_fin=fecha_inicio,
+            fecha_inicio=entrada.fecha_inicio,
+            fecha_fin=entrada.fecha_inicio,
             horas_duracion=horas,
-            estado=data.get('estado', 'Finalizada'),
-            lugar_o_enlace=data.get('lugar', 'Campus Central'),
+            estado=entrada.estado or 'Finalizada',
+            lugar_o_enlace=entrada.lugar if entrada.lugar is not None else 'Campus Central',
             observaciones=observaciones,
         )
     else:
-        cap.nombre = nombre
+        cap.nombre = entrada.nombre
         cap.tipo_modalidad = tipo_mod
         cap.area_formacion = area
         cap.proyecto = proy
         cap.proveedor = proveedor
-        cap.fecha_inicio = fecha_inicio
-        cap.fecha_fin = fecha_inicio
+        cap.fecha_inicio = entrada.fecha_inicio
+        cap.fecha_fin = entrada.fecha_inicio
         cap.horas_duracion = horas
-        cap.estado = data.get('estado', cap.estado)
-        cap.lugar_o_enlace = data.get('lugar', cap.lugar_o_enlace)
+        cap.estado = entrada.estado or cap.estado
+        if entrada.lugar is not None:
+            cap.lugar_o_enlace = entrada.lugar
         cap.observaciones = observaciones
-        try:
-            cap.save()
-        except ValidationError as error:
-            transaction.set_rollback(True)
-            return JsonResponse({'status': 'error', 'message': ' '.join(error.messages)}, status=400)
+        cap.save()
 
     # Facultades
-    unidades = data.get('unidades', [])
-    if isinstance(unidades, str):
-        unidades = [u.strip() for u in unidades.split('\n') if u.strip()]
     fac_objs = []
-    for u_nom in unidades:
+    for u_nom in entrada.unidades:
         fac = Facultad.objects.filter(nombre__iexact=u_nom).first()
         if not fac:
             fac, _ = catalog_get_or_create(request, Facultad, codigo=u_nom[:4].upper(), defaults={'nombre': u_nom})
@@ -1011,79 +1035,40 @@ def guardar_capacitacion_pif_api(request):
     cap.facultades.set(fac_objs)
 
     # Asistentes
-    asistentes = data.get('asistentes', [])
-    if isinstance(asistentes, str):
-        try:
-            asistentes = json.loads(asistentes)
-        except ValueError:
-            asistentes = []
-    if not isinstance(asistentes, list):
-        asistentes = []
-
-    for a in asistentes:
-        nom_part = a.get('nombre', '').strip()
-        puesto = a.get('puesto', 'Docente').strip()
-        if not nom_part:
-            continue
-        part_split = nom_part.split(' ', 1)
-        p_nombres = part_split[0]
-        p_apellidos = part_split[1] if len(part_split) > 1 else ''
-        if a.get('persona_id'):
-            persona = get_object_or_404(Persona, pk=a['persona_id'])
+    for a in entrada.asistentes:
+        if a.persona_id:
+            persona = get_object_or_404(Persona, pk=a.persona_id)
             creada = False
         else:
             persona, creada = _obtener_o_crear_docente(
                 request,
-                p_nombres,
-                p_apellidos,
-                cargo_actual=puesto,
+                a.nombres,
+                a.apellidos,
+                cargo_actual=a.puesto,
                 facultad=fac_objs[0] if fac_objs else None,
-                match_nombre_completo=nom_part,
+                match_nombre_completo=a.nombre,
             )
-        if not creada and puesto and persona.cargo_actual != puesto:
+        if not creada and a.puesto and persona.cargo_actual != a.puesto:
             if not request.user.has_perm('personas.change_persona'):
                 raise PermissionDenied
-            persona.cargo_actual = puesto
+            persona.cargo_actual = a.puesto
             persona.save()
 
         # Inscribir a alguien nuevo exige add_participacion; una inscripción existente se deja igual.
         record_get_or_create(request, Participacion, capacitacion=cap, persona=persona)
 
-    if not trae_montos:
-        # Sin montos en el payload, los gastos registrados se conservan intactos.
-        return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user)), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
-
-    # Rubros de Gasto con validación de no-negatividad
-    cap.gastos.all().delete()
-    def parse_decimal(val):
-        try:
-            valor = Decimal(str(val or 0))
-        except InvalidOperation:
-            return Decimal('0')
-        # NaN/Infinity no son montos válidos (y NaN no admite comparación).
-        return max(Decimal('0'), valor) if valor.is_finite() else Decimal('0')
-
-    costo_pub = parse_decimal(data.get('costo_publicado'))
-    inv_hon = parse_decimal(data.get('inv_honorarios'))
-    inv_mat = parse_decimal(data.get('inv_materiales'))
-    viat_alim = parse_decimal(data.get('viaticos_alimentacion'))
-    gast_trans = parse_decimal(data.get('gastos_transporte'))
-    gast_aloj = parse_decimal(data.get('gastos_alojamiento'))
-
-    if inv_hon > 0:
-        GastoCapacitacion.objects.create(capacitacion=cap, rubro='Inscripción / Honorarios', monto_planificado=inv_hon, monto_ejecutado=inv_hon, estado='Ejecutado')
-    if inv_mat > 0:
-        GastoCapacitacion.objects.create(capacitacion=cap, rubro='Materiales y Didácticos', monto_planificado=inv_mat, monto_ejecutado=inv_mat, estado='Ejecutado')
-    if viat_alim > 0:
-        GastoCapacitacion.objects.create(capacitacion=cap, rubro='Alimentación / Coffee Break', monto_planificado=viat_alim, monto_ejecutado=viat_alim, estado='Ejecutado')
-    if gast_trans > 0:
-        GastoCapacitacion.objects.create(capacitacion=cap, rubro='Transporte / Pasajes', monto_planificado=gast_trans, monto_ejecutado=gast_trans, estado='Ejecutado')
-    if gast_aloj > 0:
-        GastoCapacitacion.objects.create(capacitacion=cap, rubro='Viáticos y Hospedaje', monto_planificado=gast_aloj, monto_ejecutado=gast_aloj, estado='Ejecutado')
-    if costo_pub > 0:
-        GastoCapacitacion.objects.create(capacitacion=cap, rubro='Otro', monto_planificado=costo_pub, monto_ejecutado=costo_pub, estado='Planificado', descripcion='Costo Publicado Institucional')
-
-    return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user)), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
+    if entrada.montos is not None:
+        # Sustitución total de los rubros (contrato existente), con los seis montos ya validados.
+        cap.gastos.all().delete()
+        for campo, rubro, estado_gasto, descripcion in RUBROS_PIF:
+            monto = entrada.montos[campo]
+            if monto > 0:
+                GastoCapacitacion.objects.create(
+                    capacitacion=cap, rubro=rubro, monto_planificado=monto, monto_ejecutado=monto,
+                    estado=estado_gasto, **({'descripcion': descripcion} if descripcion else {}),
+                )
+    # Sin montos en el payload, los gastos registrados se conservan intactos.
+    return cap
 
 
 @require_http_methods(["POST", "DELETE"])

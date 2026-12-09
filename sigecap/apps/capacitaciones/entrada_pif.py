@@ -1,0 +1,212 @@
+"""Validación de la entrada de la Consola PIF (guardar_capacitacion_pif_api).
+
+Todo el payload se valida antes de escribir: un error lanza ValidationError con un mensaje
+para el usuario y la vista responde 400 sin modificar nada. Sin dependencias nuevas.
+
+Se conservan los formatos válidos que envía la interfaz (sistema_gestion.html): JSON con
+números o texto, o un cuerpo de formulario; `asistentes` como lista o como texto JSON;
+`unidades` como lista o texto con saltos de línea.
+"""
+import json
+import uuid
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
+from django.utils import timezone
+
+from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, TipoModalidad
+from apps.core.montos import maximo_gasto, validar_monto
+from apps.personas.models import Persona
+
+from .models import Capacitacion
+
+# Campos de montos que puede enviar el formulario PIF (total_invertido es derivado).
+CAMPOS_MONTOS_ENTRADA_PIF = (
+    'costo_publicado', 'inv_honorarios', 'inv_materiales',
+    'viaticos_alimentacion', 'gastos_transporte', 'gastos_alojamiento',
+)
+ESTADOS = {clave.casefold(): clave for clave, _ in Capacitacion.ESTADOS}
+
+
+def _max(model, campo):
+    return model._meta.get_field(campo).max_length
+
+
+def leer_cuerpo(request):
+    """JSON (los decimales como Decimal, sin pasar por float) o cuerpo de formulario."""
+    try:
+        return json.loads(request.body, parse_float=Decimal)
+    except ValueError:  # JSONDecodeError y UnicodeDecodeError: cuerpo de formulario.
+        return request.POST.dict()
+
+
+def texto(data, campo, defecto='', *, max_length=None, etiqueta=None):
+    valor = data.get(campo, defecto)
+    etiqueta = etiqueta or f'El campo «{campo}»'
+    if not isinstance(valor, str):
+        raise ValidationError(f'{etiqueta} debe ser texto.')
+    valor = valor.strip()
+    if max_length is not None and len(valor) > max_length:
+        raise ValidationError(f'{etiqueta} admite como máximo {max_length} caracteres.')
+    return valor
+
+
+def uuid_texto(valor, etiqueta):
+    if not isinstance(valor, str):
+        raise ValidationError(f'{etiqueta} no es válido.')
+    try:
+        return str(uuid.UUID(valor))
+    except ValueError:
+        raise ValidationError(f'{etiqueta} no es válido.') from None
+
+
+def fecha(data, campo):
+    valor = data.get(campo)
+    if valor in (None, ''):
+        return timezone.localdate()
+    if not isinstance(valor, str):
+        raise ValidationError('La fecha debe tener el formato AAAA-MM-DD.')
+    try:
+        return date.fromisoformat(valor.strip()[:10])
+    except ValueError:
+        raise ValidationError('La fecha no es válida (formato AAAA-MM-DD).') from None
+
+
+def horas(data, defecto):
+    """Contrato existente: un valor no numérico conserva el valor por defecto; se acota a 1-1000."""
+    valor = data.get('horas_totales', defecto)
+    if isinstance(valor, bool):
+        return defecto
+    try:
+        return max(1, min(1000, int(float(valor))))
+    except (ValueError, TypeError, OverflowError):  # OverflowError: Infinity
+        return defecto
+
+
+def estado(data, defecto):
+    valor = data.get('estado', defecto)
+    if not isinstance(valor, str) or valor.strip().casefold() not in ESTADOS:
+        raise ValidationError('El estado de la capacitación no es válido.')
+    return ESTADOS[valor.strip().casefold()]
+
+
+def unidades(data):
+    valor = data.get('unidades', [])
+    if isinstance(valor, str):
+        valor = valor.split('\n')
+    if not isinstance(valor, list) or not all(isinstance(u, str) for u in valor):
+        raise ValidationError('Las unidades deben ser una lista de textos.')
+    limpias = [u.strip() for u in valor if u.strip()]
+    largo = _max(Facultad, 'nombre')
+    if any(len(u) > largo for u in limpias):
+        raise ValidationError(f'El nombre de una unidad admite como máximo {largo} caracteres.')
+    return limpias
+
+
+@dataclass
+class Asistente:
+    nombre: str
+    puesto: str
+    nombres: str
+    apellidos: str
+    persona_id: str | None = None
+
+
+def asistentes(data):
+    valor = data.get('asistentes', [])
+    if isinstance(valor, str):
+        try:
+            valor = json.loads(valor)
+        except ValueError:
+            valor = []  # contrato existente: texto que no es JSON = sin asistentes
+    if not isinstance(valor, list):
+        return []  # contrato existente
+    resultado = []
+    for item in valor:
+        if not isinstance(item, dict):
+            raise ValidationError('Cada asistente debe ser un objeto con nombre y puesto.')
+        nombre = texto(item, 'nombre', etiqueta='El nombre del asistente')
+        if not nombre:
+            continue
+        puesto = texto(item, 'puesto', 'Docente', max_length=_max(Persona, 'cargo_actual'),
+                       etiqueta='El puesto del asistente')
+        partes = nombre.split(' ', 1)
+        nombres, apellidos = partes[0], partes[1] if len(partes) > 1 else ''
+        if len(nombres) > _max(Persona, 'nombres') or len(apellidos) > _max(Persona, 'apellidos'):
+            raise ValidationError('El nombre del asistente es demasiado largo.')
+        persona_id = item.get('persona_id')
+        if persona_id in (None, ''):
+            persona_id = None
+        else:
+            persona_id = uuid_texto(persona_id, 'El identificador del asistente')
+        resultado.append(Asistente(nombre, puesto, nombres, apellidos, persona_id))
+    return resultado
+
+
+def montos(data):
+    """None si el payload no trae montos; si trae alguno, exige los seis y los valida (D1-D3)."""
+    presentes = [campo for campo in CAMPOS_MONTOS_ENTRADA_PIF if campo in data]
+    if not presentes:
+        return None
+    faltan = [campo for campo in CAMPOS_MONTOS_ENTRADA_PIF if campo not in data]
+    if faltan:
+        raise ValidationError('Para modificar los gastos se deben enviar los seis rubros: falta '
+                              + ', '.join(faltan) + '.')
+    return {
+        campo: validar_monto(data[campo], maximo=maximo_gasto(), etiqueta=f'El monto «{campo}»')
+        for campo in CAMPOS_MONTOS_ENTRADA_PIF
+    }
+
+
+@dataclass
+class EntradaPif:
+    nombre: str
+    tipo: str
+    modalidad: str
+    area: str
+    codigo_proyecto: str
+    proveedor: str
+    contacto: str
+    localidad: str
+    fecha_inicio: date
+    horario: str
+    comentarios: str
+    lugar: str | None
+    estado: str | None
+    unidades: list = field(default_factory=list)
+    asistentes: list = field(default_factory=list)
+    montos: dict | None = None
+
+
+def validar_entrada_pif(data):
+    """Valida el payload completo; los valores por defecto replican el contrato anterior."""
+    nombre = texto(data, 'nombre_evento', max_length=_max(Capacitacion, 'nombre'),
+                   etiqueta='El nombre del evento')
+    if not nombre:
+        raise ValidationError('El nombre del evento es obligatorio.')
+    lugar = texto(data, 'lugar', max_length=_max(Capacitacion, 'lugar_o_enlace'), etiqueta='El lugar') \
+        if 'lugar' in data else None
+    return EntradaPif(
+        nombre=nombre,
+        tipo=texto(data, 'tipo', 'Taller', max_length=_max(TipoModalidad, 'tipo'), etiqueta='El tipo'),
+        modalidad=texto(data, 'modalidad', 'Virtual', max_length=_max(TipoModalidad, 'modalidad'),
+                        etiqueta='La modalidad'),
+        area=texto(data, 'area_pif', 'Especialidad', max_length=_max(AreaFormacion, 'nombre'),
+                   etiqueta='El área PIF'),
+        codigo_proyecto=texto(data, 'codigo_proyecto', 'IGA004', max_length=_max(Proyecto, 'codigo'),
+                              etiqueta='El código de proyecto').upper(),
+        proveedor=texto(data, 'proveedor', 'No especificado', max_length=_max(Proveedor, 'nombre'),
+                        etiqueta='El proveedor'),
+        contacto=texto(data, 'contacto', max_length=_max(Proveedor, 'contacto_nombre'), etiqueta='El contacto'),
+        localidad=texto(data, 'localidad', 'Nacional', max_length=_max(Proveedor, 'pais'), etiqueta='La localidad'),
+        fecha_inicio=fecha(data, 'fecha_inicio'),
+        horario=texto(data, 'horario', etiqueta='El horario'),
+        comentarios=texto(data, 'comentarios', etiqueta='Los comentarios'),
+        lugar=lugar,
+        estado=estado(data, 'Finalizada') if 'estado' in data else None,
+        unidades=unidades(data),
+        asistentes=asistentes(data),
+        montos=montos(data),
+    )

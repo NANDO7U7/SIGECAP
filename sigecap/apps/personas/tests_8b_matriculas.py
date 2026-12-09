@@ -1,0 +1,123 @@
+"""Tarea 8b: matrículas de la Matriz Docente (hallazgo F y decisión D8).
+
+Alta con add_matriculamatrizdocente, actualización con change_; validación de entradas
+y redirección solo interna.
+"""
+from unittest import mock
+
+from django.contrib.auth.models import Group, Permission, User
+from django.test import TestCase
+from django.urls import reverse
+
+from .models import CompetenciaMatriz, MatriculaMatrizDocente, Persona
+
+
+def usuario(nombre, *codenames):
+    user = User.objects.create_user(nombre)
+    for codename in codenames:
+        user.user_permissions.add(Permission.objects.get(content_type__app_label='personas', codename=codename))
+    return user
+
+
+class MatriculaTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.persona = Persona.objects.create(codigo_empleado='MAT-1', nombres='Doc', apellidos='Ente')
+        cls.comp = CompetenciaMatriz.objects.create(codigo='C-8B', nombre='Competencia 8b')
+        cls.solo_change = usuario('mt_change', 'change_matriculamatrizdocente')
+        cls.solo_add = usuario('mt_add', 'add_matriculamatrizdocente')
+        cls.ambos = usuario('mt_ambos', 'add_matriculamatrizdocente', 'change_matriculamatrizdocente')
+        cls.coord = User.objects.create_user('mt_coord')
+        cls.coord.groups.add(Group.objects.get(name='Coordinador de capacitación'))
+        cls.url = reverse('personas:matricular_docente_matriz')
+
+    def setUp(self):
+        self.client.raise_request_exception = False
+
+    def matricular(self, user, **extra):
+        self.client.force_login(user)
+        datos = {'persona_id': self.persona.pk, 'competencia_id': self.comp.pk, 'estado': 'Aprobado'}
+        datos.update(extra)
+        return self.client.post(self.url, datos)
+
+    def test_alta_exige_permiso_de_alta(self):
+        self.assertEqual(self.matricular(self.solo_change).status_code, 403)
+        self.assertFalse(MatriculaMatrizDocente.objects.exists())
+        self.assertEqual(self.matricular(self.solo_add).status_code, 302)
+        self.assertEqual(MatriculaMatrizDocente.objects.get().estado, 'Aprobado')
+
+    def test_actualizacion_exige_permiso_de_modificacion(self):
+        MatriculaMatrizDocente.objects.create(persona=self.persona, competencia=self.comp, estado='Pendiente')
+        self.assertEqual(self.matricular(self.solo_add).status_code, 403)
+        self.assertEqual(MatriculaMatrizDocente.objects.get().estado, 'Pendiente')
+        self.assertEqual(self.matricular(self.solo_change).status_code, 302)
+        self.assertEqual(MatriculaMatrizDocente.objects.get().estado, 'Aprobado')
+
+    def test_coordinador_conserva_el_flujo_de_alta_y_actualizacion(self):
+        self.assertEqual(self.matricular(self.coord).status_code, 302)
+        self.assertEqual(self.matricular(self.coord, estado='En Curso').status_code, 302)
+        self.assertEqual(MatriculaMatrizDocente.objects.get().estado, 'En Curso')
+
+    def test_sin_permisos_403(self):
+        self.client.force_login(User.objects.create_user('mt_nadie'))
+        self.assertEqual(self.client.post(self.url, {}).status_code, 403)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_carrera_en_el_alta_no_crea_sin_permiso_de_alta(self):
+        """Si otro proceso crea la matrícula entre la consulta y el alta, se trata como actualización."""
+        MatriculaMatrizDocente.objects.create(persona=self.persona, competencia=self.comp, estado='Pendiente')
+        original = MatriculaMatrizDocente.objects.select_for_update
+        llamadas = []
+
+        def select_for_update(*args, **kwargs):
+            llamadas.append(1)
+            if len(llamadas) == 1:  # la primera consulta no ve la fila creada «en paralelo»
+                return MatriculaMatrizDocente.objects.none()
+            return original(*args, **kwargs)
+
+        with mock.patch.object(MatriculaMatrizDocente.objects, 'select_for_update', side_effect=select_for_update):
+            self.assertEqual(self.matricular(self.solo_add).status_code, 403)
+        self.assertEqual(MatriculaMatrizDocente.objects.get().estado, 'Pendiente')
+        llamadas.clear()
+        with mock.patch.object(MatriculaMatrizDocente.objects, 'select_for_update', side_effect=select_for_update):
+            self.assertEqual(self.matricular(self.ambos).status_code, 302)
+        self.assertEqual(MatriculaMatrizDocente.objects.count(), 1)
+        self.assertEqual(MatriculaMatrizDocente.objects.get().estado, 'Aprobado')
+
+    def test_entradas_no_validas_no_producen_500_ni_cambios(self):
+        casos = (
+            {'persona_id': 'no-uuid'}, {'competencia_id': 'xx'},
+            {'persona_id': '00000000-0000-0000-0000-000000000000'},
+            {'estado': 'Inventado'}, {'fecha_completado': '2026-99-99'}, {'fecha_completado': 'mañana'},
+            {'nombre_curso_especialidad': 'x' * 251}, {'persona_id': ''},
+        )
+        for extra in casos:
+            with self.subTest(extra=extra):
+                self.assertEqual(self.matricular(self.ambos, **extra).status_code, 302)
+        self.assertFalse(MatriculaMatrizDocente.objects.exists())
+
+    def test_redireccion_solo_interna(self):
+        self.client.force_login(self.ambos)
+        matriz = reverse('personas:matriz_docente')
+        datos = {'persona_id': self.persona.pk, 'competencia_id': self.comp.pk}
+        externas = ('https://evil.example/phish', '//evil.example', 'javascript:alert(1)',
+                    'http://evil.example', '\\\\evil.example', 'https:///evil.example', 'mailto:x@evil.example',
+                    'data:text/html,x', ' https://evil.example')
+        for referer in externas:
+            with self.subTest(referer=referer):
+                self.assertRedirects(self.client.post(self.url, datos, HTTP_REFERER=referer), matriz,
+                                     fetch_redirect_response=False)
+                self.assertRedirects(self.client.post(self.url, {**datos, 'next': referer}), matriz,
+                                     fetch_redirect_response=False)
+        self.assertRedirects(self.client.post(self.url, datos), matriz, fetch_redirect_response=False)
+        interna = reverse('personas:ficha', args=[self.persona.pk])
+        self.assertRedirects(self.client.post(self.url, datos, HTTP_REFERER=f'http://testserver{interna}'),
+                             f'http://testserver{interna}', fetch_redirect_response=False)
+        self.assertRedirects(self.client.post(self.url, {**datos, 'next': interna}), interna,
+                             fetch_redirect_response=False)
+
+    def test_en_https_no_acepta_retorno_http(self):
+        self.client.force_login(self.ambos)
+        datos = {'persona_id': self.persona.pk, 'competencia_id': self.comp.pk}
+        response = self.client.post(self.url, datos, HTTP_REFERER='http://testserver/personas/', secure=True)
+        self.assertRedirects(response, reverse('personas:matriz_docente'), fetch_redirect_response=False)

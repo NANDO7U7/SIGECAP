@@ -2,9 +2,12 @@ from django.contrib.auth.decorators import permission_required
 import os
 import io
 import re
-from datetime import datetime
+from datetime import date, datetime
 from xml.sax.saxutils import escape
 from django.shortcuts import render, get_object_or_404, redirect
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum, Avg
@@ -559,31 +562,98 @@ def matriz_docente_view(request):
     return render(request, 'personas/matriz_docente.html', context)
 
 
-@permission_required('personas.change_matriculamatrizdocente', raise_exception=True)
+def destino_interno(request, candidato, respaldo):
+    """URL de retorno solo si es del propio sitio; si no, el respaldo (evita open redirect)."""
+    if candidato and url_has_allowed_host_and_scheme(
+        candidato, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+    ):
+        return candidato
+    return reverse(respaldo)
+
+
+ESTADOS_MATRICULA = {clave for clave, _ in MatriculaMatrizDocente.ESTADOS}
+
+
+def _datos_matricula(post):
+    """Valida el POST de la matrícula. Devuelve (persona, competencia, defaults) o lanza ValidationError."""
+    persona_id = post.get('persona_id')
+    competencia_id = post.get('competencia_id')
+    if not persona_id or not competencia_id:
+        raise ValidationError('Seleccione el docente y la competencia.')
+    try:
+        persona = Persona.objects.filter(pk=persona_id).first()
+        competencia = CompetenciaMatriz.objects.filter(pk=competencia_id).first()
+    except ValidationError:  # identificador mal formado
+        persona = competencia = None
+    if persona is None or competencia is None:
+        raise ValidationError('El docente o la competencia no existen.')
+    estado = post.get('estado', 'Pendiente')
+    if estado not in ESTADOS_MATRICULA:
+        raise ValidationError('El estado de la matrícula no es válido.')
+    fecha = (post.get('fecha_completado') or '').strip() or None
+    if fecha is not None:
+        try:
+            fecha = date.fromisoformat(fecha)
+        except ValueError:
+            raise ValidationError('La fecha de finalización no es válida (AAAA-MM-DD).') from None
+    especialidad = post.get('nombre_curso_especialidad', '').strip()
+    largo = MatriculaMatrizDocente._meta.get_field('nombre_curso_especialidad').max_length
+    if len(especialidad) > largo:
+        raise ValidationError(f'El nombre del curso admite como máximo {largo} caracteres.')
+    return persona, competencia, {
+        'estado': estado,
+        'fecha_completado': fecha,
+        'nombre_curso_especialidad': especialidad,
+        'observaciones': post.get('observaciones', ''),
+    }
+
+
+def _guardar_matricula(user, persona, competencia, defaults):
+    """Alta con add_matriculamatrizdocente; actualización con change_ (D8).
+
+    La fila existente se bloquea. Si otro proceso crea la matrícula entre la consulta y el
+    alta, la restricción única lo detecta y la operación pasa a ser una actualización, que
+    exige el permiso de modificación: un usuario sin permiso de alta nunca crea una matrícula.
+    """
+    with transaction.atomic():
+        mat = MatriculaMatrizDocente.objects.select_for_update().filter(
+            persona=persona, competencia=competencia).first()
+        if mat is None:
+            if not user.has_perm('personas.add_matriculamatrizdocente'):
+                raise PermissionDenied
+            try:
+                with transaction.atomic():
+                    return MatriculaMatrizDocente.objects.create(
+                        persona=persona, competencia=competencia, **defaults)
+            except IntegrityError:
+                mat = MatriculaMatrizDocente.objects.select_for_update().get(
+                    persona=persona, competencia=competencia)
+        if not user.has_perm('personas.change_matriculamatrizdocente'):
+            raise PermissionDenied
+        for campo, valor in defaults.items():
+            setattr(mat, campo, valor)
+        mat.save()
+        return mat
+
+
 def matricular_docente_matriz(request):
     """
     Registra o actualiza el estado de un docente en una competencia específica de la Matriz.
     """
+    if not (request.user.has_perm('personas.add_matriculamatrizdocente')
+            or request.user.has_perm('personas.change_matriculamatrizdocente')):
+        raise PermissionDenied
+    destino = destino_interno(
+        request, request.POST.get('next') or request.META.get('HTTP_REFERER'), 'personas:matriz_docente',
+    )
 
     if request.method == 'POST':
-        persona_id = request.POST.get('persona_id')
-        competencia_id = request.POST.get('competencia_id')
-        estado = request.POST.get('estado', 'Pendiente')
-        fecha = request.POST.get('fecha_completado') or None
-        especialidad = request.POST.get('nombre_curso_especialidad', '')
-        observaciones = request.POST.get('observaciones', '')
+        try:
+            persona, competencia, defaults = _datos_matricula(request.POST)
+            mat = _guardar_matricula(request.user, persona, competencia, defaults)
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+        else:
+            messages.success(request, f"Matrícula actualizada para {persona.nombre_completo}: {competencia.nombre} [{mat.estado}].")
 
-        if persona_id and competencia_id:
-            mat, created = MatriculaMatrizDocente.objects.update_or_create(
-                persona_id=persona_id,
-                competencia_id=competencia_id,
-                defaults={
-                    'estado': estado,
-                    'fecha_completado': fecha if fecha else None,
-                    'nombre_curso_especialidad': especialidad,
-                    'observaciones': observaciones,
-                }
-            )
-            messages.success(request, f"Matrícula actualizada para {mat.persona.nombre_completo}: {mat.competencia.nombre} [{estado}].")
-
-    return redirect(request.META.get('HTTP_REFERER', 'personas:matriz_docente'))
+    return redirect(destino)
