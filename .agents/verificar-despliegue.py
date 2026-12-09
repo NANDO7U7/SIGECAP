@@ -26,6 +26,8 @@ def main():
             USE_POSTGRES="False",
             DB_ENGINE="django.db.backends.sqlite3",
             DB_NAME=":memory:",
+            TRUSTED_PROXY_IPS="",
+            CSRF_TRUSTED_ORIGINS="",
             SIGECAP_LOG_DIR=log_dir,
         )
         try:
