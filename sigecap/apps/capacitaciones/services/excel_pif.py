@@ -96,6 +96,10 @@ ENCABEZADOS_PARTICIPANTES = [
     "Horas completadas", "Horas acreditadas", "Estado de aprobación",
 ]
 
+# Prefijos con los que Excel o LibreOffice interpretan un texto como fórmula
+# (OWASP «CSV/Formula Injection»): p. ej. =HYPERLINK(...) o @SUM(...) en un nombre.
+PREFIJOS_FORMULA = ('=', '+', '-', '@', '\t', '\r')
+
 # Rubro de GastoCapacitacion por columna de monto de la plantilla (índice 0).
 RUBROS_IMPORTACION = (
     (16, 'Inscripción / Honorarios', 'Ejecutado'),
@@ -322,18 +326,35 @@ def _importar_hoja_registro(request, wb):
     return ResultadoImportacion(importadas=importadas, notas_omitidas=notas_omitidas)
 
 
+def sanitizar_celda(valor):
+    """Neutraliza la inyección de fórmulas en un valor que se escribe en una celda.
+
+    Antepone un apóstrofo a los textos que empiezan por = + - @ tabulador o retorno de
+    carro, para que la hoja los muestre como texto y openpyxl no los guarde como fórmula.
+    Números, fechas, None y el resto de textos se devuelven sin cambios.
+    """
+    if isinstance(valor, str) and valor.startswith(PREFIJOS_FORMULA):
+        return "'" + valor
+    return valor
+
+
+def _fila_segura(valores):
+    return [sanitizar_celda(valor) for valor in valores]
+
+
 def construir_libro_pif(user):
     """Libro con las hojas «Registro» (24 columnas) y «Participantes Normalizados».
 
     Sin permiso de montos, las 7 columnas de costos quedan vacías: se conserva el formato
     de la plantilla (posiciones fijas que usa la importación) sin calcular ni enviar cifras.
+    Toda fila pasa por sanitizar_celda(): ningún dato del usuario llega como fórmula.
     """
     from apps.capacitaciones.views import CAMPOS_MONTOS_PIF, serialize_capacitacion_pif
 
     wb = openpyxl.Workbook()
     ws_reg = wb.active
     ws_reg.title = "Registro"
-    ws_reg.append(ENCABEZADOS_REGISTRO)
+    ws_reg.append(_fila_segura(ENCABEZADOS_REGISTRO))
 
     ver_montos = puede_ver_montos(user)
     caps = Capacitacion.objects.select_related(
@@ -344,7 +365,7 @@ def construir_libro_pif(user):
 
     for c in caps:
         data = serialize_capacitacion_pif(c, incluir_montos=ver_montos)
-        ws_reg.append([
+        ws_reg.append(_fila_segura([
             data['tipo'],
             data['proveedor'],
             data['contacto'],
@@ -363,18 +384,18 @@ def construir_libro_pif(user):
             *(data.get(campo) for campo in CAMPOS_MONTOS_PIF),
             data['comentarios'],
             data['estado'],
-        ])
+        ]))
 
     for row in ws_reg.iter_rows(min_row=2, min_col=PRIMERA_COLUMNA_MONTOS, max_col=ULTIMA_COLUMNA_MONTOS):
         for cell in row:
             cell.number_format = USD_EXCEL_FORMAT
 
     ws_asist = wb.create_sheet(title="Participantes Normalizados")
-    ws_asist.append(ENCABEZADOS_PARTICIPANTES)
+    ws_asist.append(_fila_segura(ENCABEZADOS_PARTICIPANTES))
     for c in caps:
         data = serialize_capacitacion_pif(c, incluir_montos=False)  # esta hoja no lleva montos
         for a in data['asistentes']:
-            ws_asist.append([
+            ws_asist.append(_fila_segura([
                 data['id'],
                 data['codigo'],
                 data['nombre_evento'],
@@ -388,7 +409,7 @@ def construir_libro_pif(user):
                 a['horas_completadas'],
                 a['horas_acreditadas'],
                 a['estado_horas'],
-            ])
+            ]))
 
     header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
     header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
