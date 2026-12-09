@@ -16,7 +16,7 @@ from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyec
 from apps.costos.models import GastoCapacitacion
 from apps.core.models import AuditLog
 from django.core.exceptions import PermissionDenied, ValidationError
-from .montos import maximo_presupuesto, validar_monto
+from .montos import validar_monto
 from .permissions import (
     CATALOG_MODELS, CATALOG_ACTIONS, admin_panel_tabs, proyectos_sin_montos, puede_editar_montos,
     puede_ver_montos, visible_catalog, require_administrative_permission,
@@ -186,7 +186,7 @@ def eliminar_con_bitacora(request, obj, tabla, detalles):
         registrar_log(request, 'DELETE', tabla, registro_id, detalles)
 
 
-def presupuesto_proyecto(request):
+def presupuesto_proyecto(request, actual=None):
     """Presupuesto enviado al crear o editar un proyecto, o None si no viene.
 
     Es un monto: modificarlo exige permiso de escritura de costos (puede_editar_montos),
@@ -197,7 +197,7 @@ def presupuesto_proyecto(request):
         return None
     if not puede_editar_montos(request.user):
         raise PermissionDenied
-    return validar_monto(valor, maximo=maximo_presupuesto(), etiqueta='El presupuesto asignado')
+    return validar_monto(valor, etiqueta='El presupuesto asignado', actual=actual)
 
 
 def catalogo_crud_view(request, modelo, accion):
@@ -360,7 +360,7 @@ def catalogo_crud_view(request, modelo, accion):
                 obj.codigo = request.POST.get('codigo', obj.codigo).strip()
                 obj.nombre = request.POST.get('nombre', obj.nombre).strip()
                 obj.fuente_financiamiento = request.POST.get('fuente_financiamiento', '').strip()
-                presupuesto = presupuesto_proyecto(request)
+                presupuesto = presupuesto_proyecto(request, actual=obj.presupuesto_asignado)
                 if presupuesto is not None:
                     obj.presupuesto_asignado = presupuesto
                 obj.activo = request.POST.get('activo') == 'on'

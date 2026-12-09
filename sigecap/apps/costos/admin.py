@@ -2,7 +2,7 @@ from django import forms
 from django.contrib import admin
 
 from apps.core.money import format_usd
-from apps.core.montos import maximo_gasto, maximo_presupuesto, validar_monto
+from apps.core.montos import monto_guardado, validar_monto
 
 from .models import PresupuestoAnual, GastoCapacitacion
 
@@ -14,8 +14,8 @@ class PresupuestoAnualForm(forms.ModelForm):
         labels = {'monto_total_asignado': 'Monto Total Asignado (USD)'}
 
     def clean_monto_total_asignado(self):
-        return validar_monto(self.cleaned_data['monto_total_asignado'], maximo=maximo_presupuesto(),
-                             etiqueta='El monto asignado')
+        return validar_monto(self.cleaned_data['monto_total_asignado'], etiqueta='El monto asignado',
+                             actual=monto_guardado(self, 'monto_total_asignado'))
 
 
 class GastoCapacitacionForm(forms.ModelForm):
@@ -28,12 +28,12 @@ class GastoCapacitacionForm(forms.ModelForm):
         }
 
     def clean_monto_planificado(self):
-        return validar_monto(self.cleaned_data['monto_planificado'], maximo=maximo_gasto(),
-                             etiqueta='El monto planificado')
+        return validar_monto(self.cleaned_data['monto_planificado'], etiqueta='El monto planificado',
+                             actual=monto_guardado(self, 'monto_planificado'))
 
     def clean_monto_ejecutado(self):
-        return validar_monto(self.cleaned_data['monto_ejecutado'], maximo=maximo_gasto(),
-                             etiqueta='El monto ejecutado')
+        return validar_monto(self.cleaned_data['monto_ejecutado'], etiqueta='El monto ejecutado',
+                             actual=monto_guardado(self, 'monto_ejecutado'))
 
 
 @admin.register(PresupuestoAnual)

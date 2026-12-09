@@ -965,8 +965,9 @@ def guardar_capacitacion_pif_api(request):
     # Los gastos solo se reescriben si el payload trae montos; hacerlo exige permisos de costos.
     if any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF) and not puede_editar_montos(request.user):
         raise PermissionDenied
+    actuales = _montos_guardados_pif(cap_id) if cap_id and any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF) else None
     try:
-        entrada = validar_entrada_pif(data)
+        entrada = validar_entrada_pif(data, actuales)
     except ValidationError as error:
         return _respuesta_invalida(error)
 
@@ -985,6 +986,17 @@ def guardar_capacitacion_pif_api(request):
     except ValidationError as error:
         return _respuesta_invalida(error)
     return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user)), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
+
+
+def _montos_guardados_pif(cap_id):
+    """Importes PIF ya guardados de la capacitación, en Decimal (D4: un histórico superior
+    al límite que se reenvía sin cambios se admite). None si el ID no es válido o no existe:
+    ese error se notifica después, al bloquear la capacitación para editarla."""
+    try:
+        cap = bloquear_capacitacion(cap_id)
+    except (Capacitacion.DoesNotExist, ValidationError, TypeError, ValueError):
+        return None
+    return {campo: Decimal(str(valor)) for campo, valor in montos_capacitacion_pif(cap).items()}
 
 
 def _guardar_capacitacion_pif(request, data, entrada, cap):

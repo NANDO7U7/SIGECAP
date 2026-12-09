@@ -31,7 +31,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from apps.catalogos.models import Facultad, Proveedor, Proyecto, TipoModalidad
 from apps.core.codigos import anio_desde_fecha, siguiente_codigo_capacitacion
 from apps.core.money import USD_EXCEL_FORMAT
-from apps.core.montos import maximo_gasto, validar_monto
+from apps.core.montos import validar_monto
 from apps.core.permissions import catalog_get_or_create, puede_ver_montos, record_get_or_create
 from apps.costos.models import GastoCapacitacion
 
@@ -314,8 +314,7 @@ def _importar_hoja_registro(request, wb):
         montos = {}
         for columna, _, _ in RUBROS_IMPORTACION:
             valor = '' if row[columna] is None else row[columna]
-            montos[columna] = validar_monto(valor, maximo=maximo_gasto(),
-                                            etiqueta=f'Fila {numero_fila}, columna {columna + 1}: el monto')
+            montos[columna] = validar_monto(valor, etiqueta=f'Fila {numero_fila}, columna {columna + 1}: el monto')
         # Registrar gastos exige permiso de costos; la denegación revierte toda la importación.
         if any(monto > 0 for monto in montos.values()) \
                 and not request.user.has_perm('costos.add_gastocapacitacion'):

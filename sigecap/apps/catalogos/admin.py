@@ -2,7 +2,7 @@ from django import forms
 from django.contrib import admin
 
 from apps.core.money import format_usd
-from apps.core.montos import maximo_presupuesto, validar_monto
+from apps.core.montos import monto_guardado, validar_monto
 from apps.core.permissions import CAMPOS_MONTO_PROYECTO, proyectos_sin_montos, puede_editar_montos, puede_ver_montos
 
 from .models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
@@ -35,8 +35,8 @@ class ProyectoForm(forms.ModelForm):
 
     def clean_presupuesto_asignado(self):
         valor = self.cleaned_data.get('presupuesto_asignado')
-        return validar_monto(valor if valor is not None else '', maximo=maximo_presupuesto(),
-                             etiqueta='El presupuesto asignado')
+        return validar_monto(valor if valor is not None else '', etiqueta='El presupuesto asignado',
+                             actual=monto_guardado(self, 'presupuesto_asignado'))
 
 
 @admin.register(Proyecto)

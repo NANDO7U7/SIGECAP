@@ -17,7 +17,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, TipoModalidad
-from apps.core.montos import maximo_gasto, validar_monto
+from apps.core.montos import validar_monto
 from apps.personas.models import Persona
 
 from .models import Capacitacion
@@ -145,8 +145,12 @@ def asistentes(data):
     return resultado
 
 
-def montos(data):
-    """None si el payload no trae montos; si trae alguno, exige los seis y los valida (D1-D3)."""
+def montos(data, actuales=None):
+    """None si el payload no trae montos; si trae alguno, exige los seis y los valida (D1-D4).
+
+    `actuales` son los importes ya guardados por campo: un histórico superior al límite
+    institucional que se reenvía sin cambios no impide guardar la capacitación.
+    """
     presentes = [campo for campo in CAMPOS_MONTOS_ENTRADA_PIF if campo in data]
     if not presentes:
         return None
@@ -155,7 +159,8 @@ def montos(data):
         raise ValidationError('Para modificar los gastos se deben enviar los seis rubros: falta '
                               + ', '.join(faltan) + '.')
     return {
-        campo: validar_monto(data[campo], maximo=maximo_gasto(), etiqueta=f'El monto «{campo}»')
+        campo: validar_monto(data[campo], etiqueta=f'El monto «{campo}»',
+                             actual=(actuales or {}).get(campo))
         for campo in CAMPOS_MONTOS_ENTRADA_PIF
     }
 
@@ -180,7 +185,7 @@ class EntradaPif:
     montos: dict | None = None
 
 
-def validar_entrada_pif(data):
+def validar_entrada_pif(data, montos_actuales=None):
     """Valida el payload completo; los valores por defecto replican el contrato anterior."""
     nombre = texto(data, 'nombre_evento', max_length=_max(Capacitacion, 'nombre'),
                    etiqueta='El nombre del evento')
@@ -208,5 +213,5 @@ def validar_entrada_pif(data):
         estado=estado(data, 'Finalizada') if 'estado' in data else None,
         unidades=unidades(data),
         asistentes=asistentes(data),
-        montos=montos(data),
+        montos=montos(data, montos_actuales),
     )

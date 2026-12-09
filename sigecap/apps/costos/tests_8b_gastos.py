@@ -1,6 +1,6 @@
 """Tarea 8b: validación de montos y sustitución de gastos (hallazgos H, H2, H3; D1-D3).
 
-El límite institucional (D4) está pendiente: estas pruebas usan solo el máximo técnico.
+El límite institucional (D4) se prueba en tests_8b_limite.py.
 """
 import json
 from datetime import date
@@ -15,7 +15,7 @@ from django.urls import reverse
 from apps.capacitaciones.models import Capacitacion
 from apps.capacitaciones.tests_excel_pif import CONTENT_TYPE_XLSX, fila_registro, libro_registro
 from apps.catalogos.models import AreaFormacion, Proveedor, Proyecto, TipoModalidad
-from apps.core.montos import MAXIMO_TECNICO_GASTO, validar_monto
+from apps.core.montos import MAX_MONTO_INSTITUCIONAL, validar_monto
 
 from .models import GastoCapacitacion
 
@@ -29,17 +29,17 @@ class ValidarMontoTests(SimpleTestCase):
     def test_valores_aceptados(self):
         casos = {'10': '10.00', '10.5': '10.50', '1.230': '1.23', '': '0.00', ' 7 ': '7.00', 0: '0.00',
                  12: '12.00', Decimal('3.10'): '3.10', 10.15: '10.15', '1e2': '100.00',
-                 str(MAXIMO_TECNICO_GASTO): str(MAXIMO_TECNICO_GASTO)}
+                 '1000000.00': '1000000.00'}
         for valor, esperado in casos.items():
             with self.subTest(valor=valor):
-                self.assertEqual(validar_monto(valor, maximo=MAXIMO_TECNICO_GASTO), Decimal(esperado))
+                self.assertEqual(validar_monto(valor), Decimal(esperado))
 
     def test_valores_rechazados(self):
         for valor in ('abc', '-5', -0.01, 'NaN', 'Infinity', '-Infinity', float('nan'), float('inf'), [1], {'a': 1},
-                      True, False, None, '1.239', '0.001', '1e30', MAXIMO_TECNICO_GASTO + Decimal('0.01'),
+                      True, False, None, '1.239', '0.001', '1e30', MAX_MONTO_INSTITUCIONAL + Decimal('0.01'),
                       '1,5', '$10'):
             with self.subTest(valor=valor), self.assertRaises(ValidationError):
-                validar_monto(valor, maximo=MAXIMO_TECNICO_GASTO)
+                validar_monto(valor)
 
 
 class GastosPifTests(TestCase):
