@@ -1,1 +1,1049 @@
-:root{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:#172b4d;background:#eef3fa;font-synthesis:none}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:32px}.login-layout{width:min(1050px,100%);display:grid;grid-template-columns:1fr 1fr;border-radius:24px;overflow:hidden;box-shadow:0 24px 70px #00236f1a;background:white}.brand{background:linear-gradient(145deg,#00236f,#0051d5);color:white;padding:64px 48px;display:flex;flex-direction:column;justify-content:center}.brand-mark{display:grid;place-items:center;width:56px;height:56px;background:#ffffff20;border:1px solid #ffffff40;border-radius:16px;font-size:32px;font-weight:800;margin-bottom:36px}.eyebrow{font-size:11px;font-weight:750;letter-spacing:2px}.brand h1{font-size:42px;letter-spacing:-1px;margin:8px 0}.brand .intro{font-size:29px;line-height:1.3;font-weight:600;margin:24px 0}.brand>p:last-child{color:#d2e3ff;line-height:1.7;font-size:14px;max-width:320px}.login-card{padding:64px 48px}.login-card .eyebrow{color:#0051d5}h2{font-size:29px;margin:14px 0}.muted,.help,footer{color:#64748b;font-size:14px;line-height:1.6}form{margin-top:32px}label{display:block;font-size:14px;font-weight:650;margin:20px 0 8px}input{width:100%;padding:13px 14px;border:1px solid #cbd5e1;border-radius:9px;font:inherit;background:#fbfdff}input:focus-visible,button:focus-visible{outline:3px solid #93c5fd;outline-offset:3px}button{width:100%;display:flex;justify-content:space-between;margin-top:28px;padding:14px 18px;border:0;border-radius:9px;background:#0051d5;color:white;font:inherit;font-weight:650;cursor:pointer}button:hover{background:#002f91}.help{margin-top:28px;font-size:13px}footer{border-top:1px solid #e2e8f0;margin-top:28px;padding-top:20px;font-size:12px}.error{background:#fff1f2;border:1px solid #fecdd3;color:#9f1239;border-radius:8px;padding:12px;font-size:14px;line-height:1.5}@media(max-width:700px){body{padding:16px}.login-layout{grid-template-columns:1fr}.brand{padding:28px}.brand-mark{margin-bottom:14px;width:42px;height:42px;font-size:24px}.brand h1{font-size:30px}.brand .intro,.brand>p:last-child{display:none}.login-card{padding:30px 28px}}
+/* ==========================================================================
+   SIGECAP — Interfaz Institucional de Inicio de Sesión
+   Aislado exclusivamente para registration/login.html
+   ========================================================================== */
+
+:root {
+  --sigecap-navy: #00236F;
+  --sigecap-deep: #061A42;
+  --sigecap-secondary: #0051D5;
+  --sigecap-electric: #007BFF;
+  --sigecap-cyan: #00D4FF;
+  --sigecap-blue-light: #B8D0F5;
+  --sigecap-bg-light: #F8F9FF;
+  --sigecap-white: #FFFFFF;
+
+  --sigecap-ink: #0F1D36;
+  --sigecap-ink-muted: #51627E;
+  --sigecap-ink-subtle: #64748B;
+  --sigecap-border: #C8D9F4;
+  --sigecap-border-hover: #9BBBF0;
+
+  --sigecap-error-bg: #FFF1F2;
+  --sigecap-error-border: #FDA4AF;
+  --sigecap-error-text: #9F1239;
+
+  --card-radius: 24px;
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--sigecap-ink);
+  background-color: #6B9CE8;
+  min-height: 100vh;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ==========================================================================
+   1. Fondo Institucional con Ondas, Curvas y Destellos
+   ========================================================================== */
+
+.login-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.backdrop-base {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 48%, #EBF3FF 0%, #BED6FA 38%, #6D9EEB 74%, #1A4EAB 100%);
+}
+
+.backdrop-glow-center {
+  position: absolute;
+  inset: 8% 12%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.65) 0%, rgba(184, 208, 245, 0.25) 48%, transparent 75%);
+  filter: blur(28px);
+}
+
+.backdrop-waves {
+  position: absolute;
+  pointer-events: none;
+}
+
+.backdrop-waves--top-left {
+  top: -2%;
+  left: -2%;
+  width: min(56vw, 660px);
+  height: min(52vh, 480px);
+  animation: waveDriftTL 24s ease-in-out infinite alternate;
+}
+
+.backdrop-waves--bottom-right {
+  right: -2%;
+  bottom: -2%;
+  width: min(60vw, 720px);
+  height: min(56vh, 520px);
+  animation: waveDriftBR 26s ease-in-out infinite alternate;
+}
+
+.backdrop-arc {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.9;
+}
+
+.sparkle {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle, #FFFFFF 0%, rgba(0, 212, 255, 0.72) 40%, transparent 72%);
+  filter: blur(1px);
+  animation: sparkleBreathe 6s ease-in-out infinite alternate;
+}
+
+.sparkle--1 {
+  width: 14px;
+  height: 14px;
+  top: 15%;
+  left: 24%;
+}
+
+.sparkle--2 {
+  width: 10px;
+  height: 10px;
+  top: 76%;
+  left: 16%;
+  animation-delay: -2.2s;
+}
+
+.sparkle--3 {
+  width: 16px;
+  height: 16px;
+  top: 22%;
+  right: 14%;
+  animation-delay: -3.8s;
+}
+
+.sparkle--4 {
+  width: 12px;
+  height: 12px;
+  bottom: 14%;
+  right: 22%;
+  animation-delay: -1.4s;
+}
+
+/* ==========================================================================
+   2. Escenario Principal y Contenedor Flotante con Iluminación LED/Neón
+   ========================================================================== */
+
+.login-viewport {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 36px 28px;
+}
+
+/* Contenedor exterior: NO usa overflow: hidden para no recortar el resplandor LED */
+.login-stage {
+  position: relative;
+  width: min(1100px, 100%);
+  min-width: 0;
+  animation:
+    stageFadeIn 0.75s var(--ease-smooth) both,
+    cardFloat 6s ease-in-out 0.75s infinite;
+  will-change: transform;
+}
+
+/* Pausa suave de la flotación cuando el usuario interactúa con el formulario */
+.login-stage:focus-within {
+  animation-play-state: running, paused;
+}
+
+/* Iluminación ambiental LED/Neón detrás de las 4 esquinas y bordes */
+.login-ambient-glow {
+  position: absolute;
+  inset: -10px;
+  z-index: 0;
+  border-radius: calc(var(--card-radius) + 10px);
+  pointer-events: none;
+  animation:
+    glowReveal 0.9s var(--ease-smooth) both,
+    ambientNeonPulse 5s ease-in-out 0.9s infinite alternate;
+}
+
+.login-ambient-glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 4% 4%, rgba(0, 212, 255, 0.9) 0%, rgba(0, 123, 255, 0.45) 28%, transparent 55%),
+    radial-gradient(circle at 96% 4%, rgba(0, 212, 255, 0.72) 0%, rgba(0, 81, 213, 0.4) 30%, transparent 56%),
+    radial-gradient(circle at 4% 96%, rgba(0, 123, 255, 0.85) 0%, rgba(0, 212, 255, 0.48) 30%, transparent 58%),
+    radial-gradient(circle at 96% 96%, rgba(0, 212, 255, 0.8) 0%, rgba(0, 81, 213, 0.42) 30%, transparent 58%),
+    linear-gradient(135deg, rgba(0, 212, 255, 0.55) 0%, rgba(0, 123, 255, 0.48) 50%, rgba(0, 35, 111, 0.55) 100%);
+  filter: blur(18px);
+  opacity: 0.88;
+}
+
+.login-ambient-glow::after {
+  content: "";
+  position: absolute;
+  inset: -16px;
+  border-radius: calc(var(--card-radius) + 22px);
+  background:
+    radial-gradient(ellipse at 18% 50%, rgba(0, 212, 255, 0.36) 0%, transparent 55%),
+    radial-gradient(ellipse at 82% 50%, rgba(0, 123, 255, 0.32) 0%, transparent 55%),
+    linear-gradient(90deg, rgba(0, 212, 255, 0.3), rgba(0, 81, 213, 0.25), rgba(0, 212, 255, 0.3));
+  filter: blur(36px);
+  opacity: 0.75;
+}
+
+/* Contenedor interior: recorta ambos paneles dentro de los bordes redondeados */
+.login-card-frame {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 49% 51%;
+  min-height: 600px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--card-radius);
+  overflow: hidden;
+  background: var(--sigecap-white);
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  box-shadow:
+    0 0 0 1px rgba(0, 212, 255, 0.35),
+    0 0 26px rgba(0, 212, 255, 0.34),
+    0 0 58px rgba(0, 123, 255, 0.26),
+    0 24px 60px -12px rgba(6, 26, 66, 0.42);
+}
+
+/* ==========================================================================
+   3. Panel Institucional Izquierdo
+   ========================================================================== */
+
+.brand-panel {
+  position: relative;
+  min-width: 0;
+  background:
+    radial-gradient(circle at 22% 18%, rgba(0, 81, 213, 0.42) 0%, transparent 48%),
+    linear-gradient(155deg, #041336 0%, var(--sigecap-deep) 28%, var(--sigecap-navy) 65%, #06389B 100%);
+  color: var(--sigecap-white);
+  padding: 48px 72px 48px 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+
+/* Formas geométricas decorativas en azul dentro del panel izquierdo */
+.brand-facets {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.facet {
+  position: absolute;
+}
+
+.facet--top-right {
+  top: -32px;
+  right: 12px;
+  width: 240px;
+  height: 220px;
+  background: linear-gradient(145deg, rgba(0, 155, 255, 0.72) 0%, rgba(0, 81, 213, 0.18) 78%);
+  clip-path: polygon(22% 0%, 100% 0%, 84% 100%, 0% 34%);
+}
+
+.facet--mid-right {
+  top: 0;
+  right: -20px;
+  width: 170px;
+  height: 260px;
+  background: linear-gradient(180deg, rgba(0, 212, 255, 0.34) 0%, rgba(0, 81, 213, 0.05) 85%);
+  clip-path: polygon(45% 0%, 100% 0%, 100% 100%, 10% 60%);
+}
+
+.facet--bottom-left {
+  left: -30px;
+  bottom: -24px;
+  width: 230px;
+  height: 210px;
+  background: linear-gradient(35deg, rgba(0, 123, 255, 0.56) 0%, rgba(0, 35, 111, 0.15) 75%);
+  clip-path: polygon(0% 18%, 88% 100%, 0% 100%);
+}
+
+/* Arquitectura institucional inferior con superposición azul para lectura clara */
+.brand-architecture {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 56%;
+  z-index: 1;
+  pointer-events: none;
+  /*
+   * Ubicación preparada para fotografía oficial del campus UGB:
+   * Colocar imagen en sigecap/static/img/ugb-campus.jpg y activar background-image
+   * sobre .brand-architecture manteniendo el degradado azul de contraste.
+   */
+}
+
+.architecture-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0.92;
+}
+
+.brand-content {
+  position: relative;
+  z-index: 2;
+  max-width: 350px;
+}
+
+.brand-logo-box {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #1E63EC 0%, #093BA8 100%);
+  border: 1px solid rgba(184, 208, 245, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 12px 26px rgba(2, 12, 42, 0.45);
+  display: grid;
+  place-items: center;
+  margin-bottom: 34px;
+}
+
+.brand-logo-letter {
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--sigecap-white);
+  letter-spacing: -0.03em;
+}
+
+.brand-eyebrow {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(219, 234, 254, 0.92);
+}
+
+.brand-title {
+  margin: 0;
+  font-size: clamp(36px, 3.8vw, 44px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  color: var(--sigecap-white);
+}
+
+/* Línea decorativa con degradado azul y cian debajo de SIGECAP */
+.brand-accent-line {
+  width: 68px;
+  height: 4px;
+  margin: 18px 0 28px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--sigecap-cyan) 0%, var(--sigecap-electric) 62%, rgba(0, 81, 213, 0.4) 100%);
+  box-shadow: 0 0 14px rgba(0, 212, 255, 0.55);
+}
+
+.brand-tagline {
+  margin: 0 0 22px;
+  font-size: clamp(23px, 2.3vw, 27px);
+  font-weight: 700;
+  line-height: 1.24;
+  letter-spacing: -0.015em;
+  color: var(--sigecap-white);
+}
+
+.brand-description {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: rgba(219, 234, 254, 0.88);
+}
+
+/* ==========================================================================
+   4. Panel Derecho del Formulario y Separación Curva
+   ========================================================================== */
+
+.auth-panel {
+  position: relative;
+  min-width: 0;
+  background: linear-gradient(180deg, #FFFFFF 0%, #FAFBFD 55%, #F4F8FF 100%);
+  padding: 46px 52px 40px 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
+/* Curva elegante que se superpone sobre el borde derecho del panel izquierdo */
+.panel-curve-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -64px;
+  width: 65px;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.auth-inner {
+  position: relative;
+  z-index: 4;
+  width: 100%;
+  min-width: 0;
+  max-width: 380px;
+}
+
+.auth-header {
+  margin-bottom: 24px;
+}
+
+.auth-eyebrow {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--sigecap-secondary);
+}
+
+.auth-header h2 {
+  margin: 0 0 8px;
+  font-size: 31px;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--sigecap-ink);
+}
+
+.auth-subtitle {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--sigecap-ink-muted);
+}
+
+/* Estado de error visible */
+.auth-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: var(--sigecap-error-bg);
+  border: 1px solid var(--sigecap-error-border);
+  border-left: 4px solid #E11D48;
+  color: var(--sigecap-error-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.48;
+}
+
+.auth-error-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.auth-error-icon svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+/* Formulario */
+.auth-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 17px;
+  min-width: 0;
+}
+
+.field-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  min-width: 0;
+}
+
+.field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sigecap-ink);
+}
+
+.label-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--sigecap-navy);
+  flex-shrink: 0;
+}
+
+.input-shell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.input-leading-icon {
+  position: absolute;
+  left: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #6B7E9D;
+  pointer-events: none;
+  transition: color 0.2s var(--ease-smooth);
+}
+
+.input-leading-icon svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.input-shell input {
+  width: 100%;
+  min-width: 0;
+  height: 46px;
+  padding: 10px 14px 10px 42px;
+  border: 1.25px solid var(--sigecap-border);
+  border-radius: 11px;
+  background: rgba(248, 250, 255, 0.85);
+  color: var(--sigecap-ink);
+  font-family: inherit;
+  font-size: 14.5px;
+  line-height: 1.4;
+  transition:
+    border-color 0.2s var(--ease-smooth),
+    background-color 0.2s var(--ease-smooth),
+    box-shadow 0.2s var(--ease-smooth);
+}
+
+.input-shell input#id_password {
+  padding-right: 44px;
+}
+
+.input-shell input::placeholder {
+  color: #94A3B8;
+  font-size: 13.5px;
+}
+
+.input-shell input:hover {
+  border-color: var(--sigecap-border-hover);
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.input-shell input:focus {
+  outline: none;
+  background: var(--sigecap-white);
+  border-color: var(--sigecap-electric);
+  box-shadow:
+    0 0 0 3.5px rgba(0, 123, 255, 0.14),
+    0 4px 14px rgba(0, 81, 213, 0.08);
+}
+
+.input-shell:focus-within .input-leading-icon {
+  color: var(--sigecap-secondary);
+}
+
+.field-group.is-invalid .input-shell input {
+  border-color: #FDA4AF;
+  background: rgba(255, 241, 242, 0.45);
+}
+
+.field-group.is-invalid .input-shell input:focus {
+  border-color: #E11D48;
+  box-shadow: 0 0 0 3.5px rgba(225, 29, 72, 0.12);
+}
+
+/* Toggle mostrar / ocultar contraseña */
+.password-toggle {
+  position: absolute;
+  right: 8px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #6B7E9D;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.password-toggle:hover {
+  background: #EAF1FD;
+  color: var(--sigecap-navy);
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid var(--sigecap-electric);
+  outline-offset: 2px;
+}
+
+.password-toggle svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+
+.password-toggle .icon-eye-off {
+  display: none;
+}
+
+.password-toggle.is-visible .icon-eye {
+  display: none;
+}
+
+.password-toggle.is-visible .icon-eye-off {
+  display: block;
+}
+
+/* Botón de inicio de sesión */
+.auth-submit {
+  position: relative;
+  margin-top: 6px;
+  width: 100%;
+  height: 48px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 11px;
+  background: linear-gradient(90deg, #0070F3 0%, var(--sigecap-secondary) 52%, #00359E 100%);
+  color: var(--sigecap-white);
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow:
+    0 10px 22px -8px rgba(0, 81, 213, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  transition:
+    filter 0.2s var(--ease-smooth),
+    transform 0.16s var(--ease-smooth),
+    box-shadow 0.2s var(--ease-smooth);
+}
+
+.auth-submit:hover {
+  filter: brightness(1.08);
+  box-shadow:
+    0 14px 28px -8px rgba(0, 123, 255, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.auth-submit:active {
+  transform: scale(0.985) translateY(1px);
+  filter: brightness(0.98);
+}
+
+.auth-submit:focus-visible {
+  outline: 3px solid rgba(0, 212, 255, 0.65);
+  outline-offset: 3px;
+}
+
+.submit-icon {
+  position: absolute;
+  right: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.2s var(--ease-smooth);
+}
+
+.submit-icon svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+
+.auth-submit:hover .submit-icon {
+  transform: translateX(3px);
+}
+
+.submit-icon .icon-spinner,
+.submit-loading-label {
+  display: none;
+}
+
+.auth-submit.is-loading {
+  cursor: wait;
+  filter: brightness(0.96);
+}
+
+.auth-submit.is-loading .submit-label,
+.auth-submit.is-loading .submit-icon .icon-arrow {
+  display: none;
+}
+
+.auth-submit.is-loading .submit-loading-label {
+  display: inline-block;
+}
+
+.auth-submit.is-loading .submit-icon .icon-spinner {
+  display: block;
+  animation: spinLoader 0.85s linear infinite;
+}
+
+/* Ayuda y aviso inferior */
+.auth-help {
+  margin: 22px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--sigecap-ink-muted);
+}
+
+.auth-footer {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid #E3ECF8;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sigecap-ink-subtle);
+}
+
+.footer-lock {
+  width: 15px;
+  height: 15px;
+  color: var(--sigecap-navy);
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   5. Animaciones Suaves
+   ========================================================================== */
+
+@keyframes stageFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes glowReveal {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cardFloat {
+
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes ambientNeonPulse {
+  0% {
+    opacity: 0.78;
+    filter: saturate(1);
+  }
+
+  50% {
+    opacity: 0.96;
+    filter: saturate(1.12);
+  }
+
+  100% {
+    opacity: 0.84;
+    filter: saturate(1.04);
+  }
+}
+
+@keyframes waveDriftTL {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+
+  100% {
+    transform: translate3d(10px, 8px, 0) scale(1.03);
+  }
+}
+
+@keyframes waveDriftBR {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+
+  100% {
+    transform: translate3d(-10px, -8px, 0) scale(1.03);
+  }
+}
+
+@keyframes sparkleBreathe {
+  0% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+
+  100% {
+    opacity: 0.95;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes spinLoader {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ==========================================================================
+   6. Diseño Adaptable (Laptops, Tablets y Teléfonos Móviles)
+   ========================================================================== */
+
+@media (max-width: 1024px) {
+  .login-viewport {
+    padding: 28px 20px;
+  }
+
+  .brand-panel {
+    padding: 40px 58px 40px 36px;
+  }
+
+  .auth-panel {
+    padding: 40px 36px 36px 32px;
+  }
+}
+
+@media (max-width: 880px) {
+  .login-stage {
+    width: min(560px, 100%);
+    max-width: 100%;
+    animation: stageFadeIn 0.65s var(--ease-smooth) both;
+  }
+
+  .login-card-frame {
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    min-height: auto;
+  }
+
+  .brand-panel {
+    padding: 32px 32px 46px;
+  }
+
+  .brand-logo-box {
+    width: 48px;
+    height: 48px;
+    margin-bottom: 20px;
+  }
+
+  .brand-logo-letter {
+    font-size: 26px;
+  }
+
+  .brand-title {
+    font-size: 34px;
+  }
+
+  .brand-accent-line {
+    margin: 14px 0 18px;
+  }
+
+  .brand-tagline {
+    font-size: 22px;
+    margin-bottom: 12px;
+  }
+
+  .brand-architecture {
+    height: 75%;
+    opacity: 0.55;
+  }
+
+  /* La curva horizontal superior separa ambos paneles en vertical */
+  .panel-curve-divider {
+    display: none;
+  }
+
+  .auth-panel {
+    padding: 34px 32px 32px;
+    border-top-left-radius: 26px;
+    border-top-right-radius: 26px;
+    margin-top: -22px;
+    box-shadow: 0 -10px 24px rgba(4, 19, 54, 0.22);
+  }
+
+  .auth-inner {
+    max-width: none;
+  }
+}
+
+@media (max-width: 540px) {
+  .login-viewport {
+    padding: 16px 14px 24px;
+    justify-content: flex-start;
+  }
+
+  .login-stage {
+    width: 100%;
+  }
+
+  .brand-content {
+    max-width: 100%;
+  }
+
+  .auth-panel {
+    width: 100%;
+  }
+
+  .login-card-frame {
+    border-radius: 20px;
+  }
+
+  .login-ambient-glow {
+    inset: -7px;
+    border-radius: 26px;
+  }
+
+  .login-ambient-glow::before {
+    filter: blur(14px);
+    opacity: 0.72;
+  }
+
+  .login-ambient-glow::after {
+    display: none;
+  }
+
+  .brand-panel {
+    padding: 24px 22px 38px;
+  }
+
+  .brand-logo-box {
+    width: 42px;
+    height: 42px;
+    border-radius: 11px;
+    margin-bottom: 14px;
+  }
+
+  .brand-logo-letter {
+    font-size: 22px;
+  }
+
+  .brand-eyebrow {
+    font-size: 10px;
+    margin-bottom: 6px;
+  }
+
+  .brand-title {
+    font-size: 28px;
+  }
+
+  .brand-accent-line {
+    width: 54px;
+    height: 3px;
+    margin: 10px 0 14px;
+  }
+
+  .brand-tagline {
+    font-size: 19px;
+    margin-bottom: 8px;
+  }
+
+  .brand-description {
+    font-size: 12.5px;
+  }
+
+  .auth-panel {
+    padding: 26px 22px 24px;
+    border-top-left-radius: 22px;
+    border-top-right-radius: 22px;
+    margin-top: -18px;
+  }
+
+  .auth-header {
+    margin-bottom: 18px;
+  }
+
+  .auth-header h2 {
+    font-size: 26px;
+  }
+
+  /* Evita auto-zoom en iOS al enfocar los campos */
+  .input-shell input {
+    font-size: 16px;
+    height: 48px;
+  }
+
+  .auth-footer {
+    justify-content: flex-start;
+    text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .login-stage,
+  .login-ambient-glow,
+  .backdrop-waves--top-left,
+  .backdrop-waves--bottom-right,
+  .sparkle,
+  .auth-submit.is-loading .icon-spinner {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}

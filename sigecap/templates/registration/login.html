@@ -5,36 +5,335 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Iniciar sesión | SIGECAP</title>
-    <link rel="stylesheet" href="{% static 'css/login.css' %}">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{% static 'css/login.css' %}?v=20261209b">
 </head>
 <body>
-    <main class="login-layout">
-        <section class="brand" aria-label="SIGECAP">
-            <span class="brand-mark" aria-hidden="true">S</span>
-            <p class="eyebrow">GESTIÓN INSTITUCIONAL</p>
-            <h1>SIGECAP</h1>
-            <p class="intro">Formación que impulsa<br>nuestro futuro.</p>
-            <p>Sistema de Gestión de Capacitaciones Docentes y Administrativas</p>
-        </section>
-        <section class="login-card" aria-labelledby="login-title">
-            <p class="eyebrow">BIENVENIDO A SIGECAP</p>
-            <h2 id="login-title">Iniciar sesión</h2>
-            <p class="muted">Ingresa con tu cuenta institucional para continuar.</p>
-            {% if form.errors %}
-            <div class="error" role="alert">No se pudo iniciar sesión. Verifica tu nombre de usuario y contraseña e inténtalo de nuevo.</div>
-            {% endif %}
-            <form method="post" action="{% url 'login' %}">
-                {% csrf_token %}
-                <input type="hidden" name="next" value="{{ next }}">
-                <label for="id_username">Nombre de usuario</label>
-                <input id="id_username" name="username" type="text" autocomplete="username" maxlength="150" value="{{ form.username.value|default:'' }}" required autofocus>
-                <label for="id_password">Contraseña</label>
-                <input id="id_password" name="password" type="password" autocomplete="current-password" required>
-                <button type="submit">Iniciar sesión <span aria-hidden="true">→</span></button>
-            </form>
-            <p class="help">¿Necesitas acceso? Contacta al personal autorizado de tu institución.</p>
-            <footer>Acceso exclusivo para usuarios autorizados.</footer>
-        </section>
+    <!-- Fondo institucional con capas de ondas, curvas luminosas y destellos -->
+    <div class="login-backdrop" aria-hidden="true">
+        <div class="backdrop-base"></div>
+        <div class="backdrop-glow-center"></div>
+
+        <svg class="backdrop-waves backdrop-waves--top-left" viewBox="0 0 640 520" fill="none" preserveAspectRatio="none">
+            <defs>
+                <linearGradient id="tl-grad-1" x1="0" y1="0" x2="540" y2="420" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#04194A" stop-opacity="0.95"/>
+                    <stop offset="55%" stop-color="#003EB3" stop-opacity="0.72"/>
+                    <stop offset="100%" stop-color="#007BFF" stop-opacity="0"/>
+                </linearGradient>
+                <linearGradient id="tl-grad-2" x1="40" y1="0" x2="480" y2="340" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#0051D5" stop-opacity="0.78"/>
+                    <stop offset="100%" stop-color="#00D4FF" stop-opacity="0"/>
+                </linearGradient>
+                <linearGradient id="tl-stroke" x1="0" y1="300" x2="500" y2="0" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.75"/>
+                    <stop offset="55%" stop-color="#00D4FF" stop-opacity="0.65"/>
+                    <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+                </linearGradient>
+            </defs>
+            <path d="M0 0H560C440 120 310 215 160 295C95 330 40 375 0 430V0Z" fill="url(#tl-grad-1)"/>
+            <path d="M0 0H420C325 110 215 190 95 260C55 282 22 308 0 338V0Z" fill="url(#tl-grad-2)"/>
+            <path d="M-20 385C110 265 265 170 480 25" stroke="url(#tl-stroke)" stroke-width="1.6"/>
+            <path d="M-10 315C130 220 270 135 410 -10" stroke="#B8D0F5" stroke-opacity="0.45" stroke-width="1"/>
+        </svg>
+
+        <svg class="backdrop-waves backdrop-waves--bottom-right" viewBox="0 0 700 540" fill="none" preserveAspectRatio="none">
+            <defs>
+                <linearGradient id="br-grad-1" x1="700" y1="540" x2="120" y2="140" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#04194A" stop-opacity="0.94"/>
+                    <stop offset="55%" stop-color="#0044BD" stop-opacity="0.74"/>
+                    <stop offset="100%" stop-color="#007BFF" stop-opacity="0"/>
+                </linearGradient>
+                <linearGradient id="br-grad-2" x1="680" y1="520" x2="220" y2="240" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#0051D5" stop-opacity="0.82"/>
+                    <stop offset="100%" stop-color="#00D4FF" stop-opacity="0.06"/>
+                </linearGradient>
+                <linearGradient id="br-stroke" x1="700" y1="160" x2="180" y2="540" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#00D4FF" stop-opacity="0.65"/>
+                    <stop offset="60%" stop-color="#FFFFFF" stop-opacity="0.5"/>
+                    <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+                </linearGradient>
+            </defs>
+            <path d="M700 540H120C250 430 410 340 555 225C615 178 662 128 700 72V540Z" fill="url(#br-grad-1)"/>
+            <path d="M700 540H260C380 455 510 370 635 260C662 236 682 214 700 190V540Z" fill="url(#br-grad-2)"/>
+            <path d="M210 550C380 445 535 320 710 135" stroke="url(#br-stroke)" stroke-width="1.6"/>
+            <path d="M310 555C460 465 590 355 715 215" stroke="#B8D0F5" stroke-opacity="0.4" stroke-width="1"/>
+        </svg>
+
+        <svg class="backdrop-arc" viewBox="0 0 1440 900" fill="none" preserveAspectRatio="none">
+            <path d="M-40 650C120 770 300 845 520 885" stroke="#FFFFFF" stroke-opacity="0.48" stroke-width="1.4"/>
+            <path d="M980 20C1150 55 1300 135 1470 265" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="1.2"/>
+        </svg>
+
+        <span class="sparkle sparkle--1"></span>
+        <span class="sparkle sparkle--2"></span>
+        <span class="sparkle sparkle--3"></span>
+        <span class="sparkle sparkle--4"></span>
+    </div>
+
+    <main class="login-viewport">
+        <!-- Contenedor flotante exterior: gestiona entrada, flotación e iluminación LED posterior sin recortar -->
+        <div class="login-stage" id="login-stage">
+            <div class="login-ambient-glow" aria-hidden="true"></div>
+
+            <!-- Contenedor interior: recorta ambos paneles dentro de los bordes redondeados -->
+            <div class="login-card-frame">
+                <!-- Panel izquierdo institucional -->
+                <section class="brand-panel" aria-label="Identidad institucional de SIGECAP">
+                    <div class="brand-facets" aria-hidden="true">
+                        <span class="facet facet--top-right"></span>
+                        <span class="facet facet--mid-right"></span>
+                        <span class="facet facet--bottom-left"></span>
+                    </div>
+
+                    <!-- Silueta arquitectónica institucional integrada (preparada para fotografía UGB en static/img/ugb-campus.jpg) -->
+                    <div class="brand-architecture" aria-hidden="true">
+                        <svg class="architecture-svg" viewBox="0 0 560 320" fill="none" preserveAspectRatio="xMaxYMax slice">
+                            <defs>
+                                <linearGradient id="arch-wall" x1="180" y1="60" x2="540" y2="320" gradientUnits="userSpaceOnUse">
+                                    <stop offset="0%" stop-color="#9AC2FF" stop-opacity="0.32"/>
+                                    <stop offset="100%" stop-color="#0B2E7A" stop-opacity="0.08"/>
+                                </linearGradient>
+                                <linearGradient id="arch-shade" x1="0" y1="0" x2="0" y2="320" gradientUnits="userSpaceOnUse">
+                                    <stop offset="0%" stop-color="#061A42" stop-opacity="0.95"/>
+                                    <stop offset="45%" stop-color="#061A42" stop-opacity="0.35"/>
+                                    <stop offset="100%" stop-color="#00236F" stop-opacity="0.15"/>
+                                </linearGradient>
+                            </defs>
+                            <!-- Cuerpo principal del edificio universitario -->
+                            <polygon points="150,150 560,35 560,320 150,320" fill="url(#arch-wall)"/>
+                            <polygon points="150,150 560,35 560,55 150,168" fill="#CBE1FF" fill-opacity="0.22"/>
+                            <!-- Ventanales superiores -->
+                            <g fill="#04153B" fill-opacity="0.52">
+                                <polygon points="185,172 225,161 225,204 185,213"/>
+                                <polygon points="240,157 282,145 282,190 240,200"/>
+                                <polygon points="298,141 344,128 344,175 298,186"/>
+                                <polygon points="362,123 412,109 412,158 362,170"/>
+                                <polygon points="432,104 486,89 486,140 432,153"/>
+                                <polygon points="506,83 552,70 552,124 506,136"/>
+                            </g>
+                            <!-- Ventanales intermedios -->
+                            <g fill="#04153B" fill-opacity="0.48">
+                                <polygon points="185,226 225,217 225,258 185,266"/>
+                                <polygon points="240,214 282,204 282,247 240,255"/>
+                                <polygon points="298,200 344,189 344,234 298,243"/>
+                                <polygon points="362,186 412,174 412,221 362,231"/>
+                                <polygon points="432,169 486,156 486,206 432,217"/>
+                                <polygon points="506,152 552,141 552,193 506,203"/>
+                            </g>
+                            <!-- Pórtico / marquesina de acceso -->
+                            <polygon points="265,256 460,226 520,246 315,274" fill="#B8D0F5" fill-opacity="0.28"/>
+                            <polygon points="265,256 315,274 315,286 265,268" fill="#E2EEFF" fill-opacity="0.28"/>
+                            <polygon points="315,274 520,246 520,258 315,286" fill="#0A2866" fill-opacity="0.45"/>
+                            <!-- Columnas del pórtico -->
+                            <rect x="318" y="280" width="12" height="40" fill="#B8D0F5" fill-opacity="0.26"/>
+                            <rect x="386" y="270" width="12" height="50" fill="#B8D0F5" fill-opacity="0.26"/>
+                            <rect x="458" y="260" width="12" height="60" fill="#B8D0F5" fill-opacity="0.24"/>
+                            <!-- Velo de integración azul institucional -->
+                            <rect x="0" y="0" width="560" height="320" fill="url(#arch-shade)"/>
+                        </svg>
+                    </div>
+
+                    <div class="brand-content">
+                        <div class="brand-logo-box" aria-hidden="true">
+                            <span class="brand-logo-letter">S</span>
+                        </div>
+
+                        <p class="brand-eyebrow">GESTIÓN INSTITUCIONAL</p>
+                        <h1 class="brand-title">SIGECAP</h1>
+                        <div class="brand-accent-line" aria-hidden="true"></div>
+
+                        <p class="brand-tagline">Formación que impulsa<br>nuestro futuro.</p>
+                        <p class="brand-description">
+                            Sistema de Gestión de Capacitaciones<br>Docentes y Administrativas.
+                        </p>
+                    </div>
+                </section>
+
+                <!-- Panel derecho del formulario -->
+                <section class="auth-panel" aria-labelledby="login-title">
+                    <!-- Separación curva SVG entre el panel institucional y el formulario -->
+                    <svg class="panel-curve-divider" viewBox="0 0 90 600" preserveAspectRatio="none" aria-hidden="true">
+                        <defs>
+                            <linearGradient id="curve-fill" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="#FFFFFF"/>
+                                <stop offset="55%" stop-color="#FAFBFD"/>
+                                <stop offset="100%" stop-color="#F4F8FF"/>
+                            </linearGradient>
+                            <linearGradient id="curve-edge-shadow" x1="0" y1="0" x2="1" y2="0">
+                                <stop offset="0%" stop-color="#020B24" stop-opacity="0"/>
+                                <stop offset="65%" stop-color="#020B24" stop-opacity="0.22"/>
+                                <stop offset="100%" stop-color="#020B24" stop-opacity="0.34"/>
+                            </linearGradient>
+                        </defs>
+                        <path d="M40 0C10 105 6 195 24 300C42 405 22 505 -10 600H54C22 505 42 405 24 300C6 195 10 105 40 0Z" fill="url(#curve-edge-shadow)"/>
+                        <path d="M52 0C22 105 18 195 36 300C54 405 34 505 0 600H90V0H52Z" fill="url(#curve-fill)"/>
+                    </svg>
+
+                    <div class="auth-inner">
+                        <header class="auth-header">
+                            <p class="auth-eyebrow">BIENVENIDO A SIGECAP</p>
+                            <h2 id="login-title">Iniciar sesión</h2>
+                            <p class="auth-subtitle">Ingresa con tu cuenta institucional para continuar.</p>
+                        </header>
+
+                        {% if form.errors %}
+                        <div class="auth-error" role="alert">
+                            <span class="auth-error-icon" aria-hidden="true">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <circle cx="12" cy="12" r="10"/>
+                                    <line x1="12" y1="8" x2="12" y2="12"/>
+                                    <line x1="12" y1="16" x2="12.01" y2="16"/>
+                                </svg>
+                            </span>
+                            <span>No se pudo iniciar sesión. Verifica tu nombre de usuario y contraseña e inténtalo de nuevo.</span>
+                        </div>
+                        {% endif %}
+
+                        <form class="auth-form" id="login-form" method="post" action="{% url 'login' %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="next" value="{{ next }}">
+
+                            <div class="field-group{% if form.errors %} is-invalid{% endif %}">
+                                <label class="field-label" for="id_username">
+                                    <svg class="label-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
+                                        <circle cx="12" cy="7" r="4"/>
+                                    </svg>
+                                    <span>Nombre de usuario</span>
+                                </label>
+                                <div class="input-shell">
+                                    <span class="input-leading-icon" aria-hidden="true">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                                            <circle cx="12" cy="7" r="4"/>
+                                        </svg>
+                                    </span>
+                                    <input
+                                        id="id_username"
+                                        name="username"
+                                        type="text"
+                                        autocomplete="username"
+                                        maxlength="150"
+                                        placeholder="Ingresa tu usuario institucional"
+                                        value="{{ form.username.value|default:'' }}"
+                                        required
+                                        autofocus
+                                    >
+                                </div>
+                            </div>
+
+                            <div class="field-group{% if form.errors %} is-invalid{% endif %}">
+                                <label class="field-label" for="id_password">
+                                    <svg class="label-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                                        <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                                    </svg>
+                                    <span>Contraseña</span>
+                                </label>
+                                <div class="input-shell">
+                                    <span class="input-leading-icon" aria-hidden="true">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                                            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                                        </svg>
+                                    </span>
+                                    <input
+                                        id="id_password"
+                                        name="password"
+                                        type="password"
+                                        autocomplete="current-password"
+                                        placeholder="Ingresa tu contraseña"
+                                        required
+                                    >
+                                    <button
+                                        type="button"
+                                        class="password-toggle"
+                                        id="toggle-password-btn"
+                                        aria-label="Mostrar contraseña"
+                                        aria-pressed="false"
+                                        title="Mostrar u ocultar contraseña"
+                                    >
+                                        <svg class="icon-eye" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                                            <circle cx="12" cy="12" r="3"/>
+                                        </svg>
+                                        <svg class="icon-eye-off" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
+                                            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>
+                                            <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+                                            <line x1="1" y1="1" x2="23" y2="23"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <button type="submit" class="auth-submit" id="login-submit-btn">
+                                <span class="submit-label">Iniciar sesión</span>
+                                <span class="submit-loading-label" aria-hidden="true">Iniciando sesión...</span>
+                                <span class="submit-icon" aria-hidden="true">
+                                    <svg class="icon-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <line x1="5" y1="12" x2="19" y2="12"/>
+                                        <polyline points="12 5 19 12 12 19"/>
+                                    </svg>
+                                    <svg class="icon-spinner" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                                        <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
+                                    </svg>
+                                </span>
+                            </button>
+                        </form>
+
+                        <p class="auth-help">
+                            ¿Necesitas acceso? Contacta al personal autorizado de tu institución.
+                        </p>
+
+                        <footer class="auth-footer">
+                            <svg class="footer-lock" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                            </svg>
+                            <span>Acceso exclusivo para usuarios autorizados.</span>
+                        </footer>
+                    </div>
+                </section>
+            </div>
+        </div>
     </main>
+
+    <script>
+        (function () {
+            var passwordInput = document.getElementById('id_password');
+            var toggleBtn = document.getElementById('toggle-password-btn');
+            var loginForm = document.getElementById('login-form');
+            var submitBtn = document.getElementById('login-submit-btn');
+
+            if (passwordInput && toggleBtn) {
+                toggleBtn.addEventListener('click', function () {
+                    var reveal = passwordInput.type === 'password';
+                    passwordInput.type = reveal ? 'text' : 'password';
+                    toggleBtn.setAttribute('aria-pressed', String(reveal));
+                    toggleBtn.setAttribute('aria-label', reveal ? 'Ocultar contraseña' : 'Mostrar contraseña');
+                    toggleBtn.classList.toggle('is-visible', reveal);
+                });
+            }
+
+            if (loginForm && submitBtn) {
+                loginForm.addEventListener('submit', function () {
+                    if (typeof loginForm.checkValidity === 'function' && !loginForm.checkValidity()) {
+                        return;
+                    }
+                    submitBtn.classList.add('is-loading');
+                    submitBtn.setAttribute('aria-busy', 'true');
+                });
+
+                window.addEventListener('pageshow', function () {
+                    submitBtn.classList.remove('is-loading');
+                    submitBtn.removeAttribute('aria-busy');
+                });
+            }
+        })();
+    </script>
 </body>
 </html>
