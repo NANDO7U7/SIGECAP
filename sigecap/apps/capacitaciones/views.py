@@ -9,7 +9,7 @@ from decimal import Decimal
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
-from django.db.models import Q, Avg, Exists, OuterRef, Prefetch, Sum, ProtectedError
+from django.db.models import Q, Avg, Count, Exists, F, OuterRef, Prefetch, Sum, ProtectedError
 from django.db import IntegrityError, connection, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -129,9 +129,13 @@ def calendario_view(request):
     facultad_filtro, area_filtro = ids['facultad'], ids['area']
     estado_filtro = request.GET.get('estado', '')
 
+    # Inscritos como subconsulta por fila (antes, cap.total_inscritos: una consulta por evento).
+    # Las facultades no se leen en el bucle: no se precargan.
     capacitaciones = Capacitacion.objects.select_related(
         'area_formacion', 'tipo_modalidad'
-    ).prefetch_related('facultades').all()
+    ).annotate(
+        inscritos=contar(Participacion, 'capacitacion', ~Q(estado_asistencia='Cancelado')),
+    )
 
     if facultad_filtro:
         capacitaciones = capacitaciones.filter(facultades__id=facultad_filtro).distinct()
@@ -165,7 +169,7 @@ def calendario_view(request):
                 'estado': cap.estado,
                 'horas': cap.horas_duracion,
                 'lugar': cap.lugar_o_enlace or 'Campus Central',
-                'inscritos': cap.total_inscritos,
+                'inscritos': cap.inscritos,
             }
         })
 
@@ -182,6 +186,24 @@ def calendario_view(request):
         'total_eventos': len(eventos),
     }
     return render(request, 'capacitaciones/calendario.html', context)
+
+
+def resumen_encuestas(encuestas):
+    """Conteo, medias por criterio y promedio global en una sola consulta.
+
+    `promedio` equivale a Capacitacion.promedio_satisfaccion (media de los puntaje_general,
+    redondeada a un decimal; None sin encuestas): la suma entera de los cuatro criterios
+    entre 4·n da el mismo valor sin cargar cada encuesta.
+    """
+    resumen = encuestas.aggregate(
+        total=Count('pk'),
+        claridad=Avg('claridad_facilitador'), dominio=Avg('dominio_tema'),
+        utilidad=Avg('utilidad_practica'), materiales=Avg('materiales_recursos'),
+        suma=Sum(F('claridad_facilitador') + F('dominio_tema') + F('utilidad_practica') + F('materiales_recursos')),
+    )
+    total = resumen['total']
+    resumen['promedio'] = round(resumen['suma'] / (4 * total), 1) if total else None
+    return resumen
 
 
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
@@ -209,14 +231,15 @@ def detalle_capacitacion(request, pk):
     
     # Encuestas de Satisfacción
     encuestas = capacitacion.encuestas.select_related('participante').all()
-    total_encuestas = encuestas.count()
-    
-    avg_claridad = encuestas.aggregate(avg=Avg('claridad_facilitador'))['avg'] or 0
-    avg_dominio = encuestas.aggregate(avg=Avg('dominio_tema'))['avg'] or 0
-    avg_utilidad = encuestas.aggregate(avg=Avg('utilidad_practica'))['avg'] or 0
-    avg_materiales = encuestas.aggregate(avg=Avg('materiales_recursos'))['avg'] or 0
-    
-    promedio_global = capacitacion.promedio_satisfaccion or 0
+    resumen = resumen_encuestas(capacitacion.encuestas.all())
+    total_encuestas = resumen['total']
+
+    avg_claridad = resumen['claridad'] or 0
+    avg_dominio = resumen['dominio'] or 0
+    avg_utilidad = resumen['utilidad'] or 0
+    avg_materiales = resumen['materiales'] or 0
+
+    promedio_global = resumen['promedio'] or 0
     pct_satisfaccion = int((promedio_global / 5.0) * 100) if promedio_global else 0
 
     # Generar QR para asistencia en formato base64

@@ -499,12 +499,7 @@ def matriz_docente_view(request):
     contrato_filtro = request.GET.get('contrato', '')
     query = request.GET.get('q', '')
 
-    docentes = Persona.objects.filter(tipo_personal__in=['Docente', 'Ambos']).select_related('facultad').annotate(
-        horas_acreditadas_anio=Sum('participaciones__horas_acreditadas', filter=(
-            Participacion.acreditadas('participaciones__')
-            & Q(participaciones__capacitacion__fecha_inicio__year=timezone.now().year)
-        ), default=0),
-    )
+    docentes = Persona.objects.filter(tipo_personal__in=['Docente', 'Ambos']).select_related('facultad')
 
     if query:
         docentes = docentes.filter(
@@ -516,9 +511,21 @@ def matriz_docente_view(request):
         docentes = docentes.filter(facultad_id=facultad_filtro)
     if contrato_filtro:
         docentes = docentes.filter(tipo_contrato=contrato_filtro)
+    # Los filtros no tocan participaciones: anotar después da el mismo resultado y deja una
+    # subconsulta de ids sin agregados para limitar las matrículas.
+    ids_docentes = docentes.order_by().values('pk')
+    docentes = docentes.annotate(
+        horas_acreditadas_anio=Sum('participaciones__horas_acreditadas', filter=(
+            Participacion.acreditadas('participaciones__')
+            & Q(participaciones__capacitacion__fecha_inicio__year=timezone.now().year)
+        ), default=0),
+    )
 
     competencias = CompetenciaMatriz.objects.filter(activo=True).order_by('orden')
-    matriculas = MatriculaMatrizDocente.objects.select_related('competencia').all()
+    # Solo las matrículas de los docentes listados y de competencias activas (antes: todas).
+    matriculas = MatriculaMatrizDocente.objects.select_related('competencia').filter(
+        persona__in=ids_docentes, competencia__activo=True,
+    )
     matriculas_map = {(m.persona_id, m.competencia_id): m for m in matriculas}
 
     matriz_filas = []
