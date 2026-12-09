@@ -9,11 +9,12 @@ from decimal import Decimal, InvalidOperation
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
-from django.db.models import Q, Avg, Count, Sum, ProtectedError
+from django.db.models import Q, Avg, Exists, OuterRef, Prefetch, Sum, ProtectedError
 from django.db import IntegrityError, connection, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
+from apps.core.consultas import contar
 from apps.core.permissions import (
     catalog_get_or_create, pif_user_profile, puede_editar_montos, puede_ver_montos,
     require_administrative_permission,
@@ -61,9 +62,17 @@ def lista_capacitaciones(request):
     facultad_filtro = request.GET.get('facultad', '')
     solo_evidencias_pendientes = request.GET.get('evidencias_pendientes', '')
 
+    # Inscritos y evidencias van en la misma consulta (antes: un COUNT por fila en la plantilla),
+    # como subconsultas que PostgreSQL evalúa solo para las filas de la página (apps/core/consultas.py).
     capacitaciones = Capacitacion.objects.select_related(
         'area_formacion', 'tipo_modalidad', 'proveedor'
-    ).prefetch_related('facultades', 'evidencias').all()
+    ).annotate(
+        num_inscritos=contar(Participacion, 'capacitacion', ~Q(estado_asistencia='Cancelado')),
+        num_evidencias=contar(Evidencia, 'capacitacion'),
+    ).order_by('-fecha_inicio', 'id')
+    # Finalizada y sin ninguna evidencia: NOT EXISTS (anti join), sin contar evidencias.
+    evidencias_pendientes = Q(estado='Finalizada') & ~Exists(
+        Evidencia.objects.filter(capacitacion=OuterRef('pk')))
 
     if query:
         capacitaciones = capacitaciones.filter(
@@ -78,15 +87,17 @@ def lista_capacitaciones(request):
     if modalidad_filtro:
         capacitaciones = capacitaciones.filter(tipo_modalidad__modalidad=modalidad_filtro)
     if facultad_filtro:
-        capacitaciones = capacitaciones.filter(facultades__id=facultad_filtro).distinct()
+        # Sin distinct(): (capacitación, facultad) es única, así que el filtro no duplica filas,
+        # y DISTINCT obligaría a calcular las subconsultas de todas las filas.
+        capacitaciones = capacitaciones.filter(facultades__id=facultad_filtro)
     if solo_evidencias_pendientes == '1':
-        capacitaciones = capacitaciones.filter(estado='Finalizada').annotate(num_ev=Count('evidencias')).filter(num_ev=0)
+        capacitaciones = capacitaciones.filter(evidencias_pendientes)
 
     areas = AreaFormacion.objects.filter(activo=True)
     facultades = Facultad.objects.filter(activo=True)
 
     # Conteo de capacitaciones con evidencias pendientes
-    total_evidencias_pendientes = Capacitacion.objects.filter(estado='Finalizada').annotate(num_ev=Count('evidencias')).filter(num_ev=0).count()
+    total_evidencias_pendientes = Capacitacion.objects.filter(evidencias_pendientes).count()
 
     context = {
         'capacitaciones': capacitaciones,
@@ -616,6 +627,23 @@ def montos_capacitacion_pif(c):
     }
 
 
+def consulta_capacitaciones_pif(*, incluir_montos):
+    """Consulta de la Consola PIF y del Excel, preparada para serialize_capacitacion_pif.
+
+    Precarga todo lo que lee el serializador, así el número de consultas no depende del
+    número de capacitaciones. Los gastos solo se cargan si se van a mostrar montos.
+    """
+    caps = Capacitacion.objects.select_related(
+        'area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'
+    ).prefetch_related(
+        'facultades',
+        Prefetch('participaciones', queryset=Participacion.objects.select_related('persona')),
+    ).order_by('-fecha_inicio', 'id')
+    if incluir_montos:
+        caps = caps.prefetch_related('gastos')
+    return caps
+
+
 def serialize_capacitacion_pif(c, *, incluir_montos):
     """Serializa una capacitación para la Consola PIF y el Excel.
 
@@ -684,11 +712,7 @@ def sistema_gestion_view(request):
     Directorio Docente y Control Presupuestario.
     """
     ver_montos = puede_ver_montos(request.user)
-    caps = Capacitacion.objects.select_related(
-        'area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'
-    ).prefetch_related('facultades', 'participaciones__persona').all().order_by('-fecha_inicio')
-    if ver_montos:
-        caps = caps.prefetch_related('gastos')
+    caps = consulta_capacitaciones_pif(incluir_montos=ver_montos)
 
     serialized_caps = [serialize_capacitacion_pif(c, incluir_montos=ver_montos) for c in caps]
 

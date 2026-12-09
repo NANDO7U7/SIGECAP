@@ -7,7 +7,7 @@ from xml.sax.saxutils import escape
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.db import IntegrityError, transaction
-from django.db.models import Q, Sum, Count, Avg
+from django.db.models import Q, Sum, Avg
 from django.http import HttpResponse
 from django.utils import timezone
 from django.conf import settings
@@ -23,6 +23,7 @@ from .registro import registrar_persona, siguiente_codigo
 from .forms import PersonaForm
 from .models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
 from apps.catalogos.models import Facultad
+from apps.core.consultas import contar, sumar
 from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSatisfaccion
 
 @permission_required('personas.view_persona', raise_exception=True)
@@ -34,11 +35,14 @@ def lista_personas(request):
     tipo_filtro = request.GET.get('tipo', '')
     facultad_filtro = request.GET.get('facultad', '')
 
+    # Subconsultas por fila en lugar de Count/Sum con JOIN + GROUP BY sobre todo el padrón:
+    # PostgreSQL solo las calcula para las 25 personas de la página (apps/core/consultas.py).
+    acreditadas = Participacion.acreditadas()
     personas = Persona.objects.select_related('facultad').annotate(
-        total_cursos=Count('participaciones'),
-        total_aprobados=Count('participaciones', filter=Participacion.acreditadas('participaciones__')),
-        total_horas_acumuladas=Sum('participaciones__horas_acreditadas', filter=Participacion.acreditadas('participaciones__'))
-    ).all()
+        total_cursos=contar(Participacion, 'persona'),
+        total_aprobados=contar(Participacion, 'persona', acreditadas),
+        total_horas_acumuladas=sumar(Participacion, 'persona', 'horas_acreditadas', acreditadas),
+    ).order_by('apellidos', 'nombres', 'id')  # orden estable: el id desempata homónimos
 
     if query:
         personas = personas.filter(
