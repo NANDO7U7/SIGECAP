@@ -64,7 +64,13 @@ Si el hash anunciado en el PR difiere de `auditado`, aclara cuál se va a revisa
 
 **Secretos e higiene**
 - [ ] El diff no contiene `.env`, claves, contraseñas reales, `db.sqlite3`, `media/` ni `__pycache__`.
-- [ ] Si hay variables de entorno nuevas, están documentadas en `.env.example` sin valores reales.
+- [ ] Si hay variables de entorno nuevas, están documentadas en `sigecap/.env.example` sin valores reales.
+
+**Instaladores** (cuando se modifiquen)
+- [ ] En un directorio temporal, repite la [matriz de compatibilidad](../../../docs/compatibilidad-skills.md).
+      Registra por separado la configuración exacta de `MSYS`, el código de salida y el tipo y destino de los enlaces.
+- [ ] Comprueba que los instaladores se detienen ante directorios ocupados o enlaces ajenos y conservan
+      su contenido. Verifica que una edición del `SKILL.md` original se puede leer desde el enlace.
 
 ## 2. Verifica el commit auditado
 

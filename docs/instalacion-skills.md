@@ -19,7 +19,7 @@ skills se descubren en `.agents/skills/`. En una sesión nueva, escribe `$` y bu
 la raíz. [Instrucciones de Claude Code](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools) ·
 [Skills de Claude Code](https://code.claude.com/docs/en/skills).
 
-**Windows**, desde PowerShell en un volumen que admita junctions, como NTFS.
+**Windows.** Usa PowerShell en un volumen que admita junctions, como NTFS.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .agents/enlazar-claude.ps1
@@ -31,6 +31,19 @@ destinos desde su ubicación actual. Si una junction está rota, apunta a otro c
 nombre está ocupado, inspecciona el elemento indicado antes de sustituirlo. Si moviste el
 checkout, retira únicamente la junction del destino anterior y vuelve a ejecutar el script.
 
+Si prefieres **Git Bash**, ejecuta este comando en un volumen y con una cuenta que permitan
+crear enlaces simbólicos nativos.
+
+```bash
+MSYS=winsymlinks:nativestrict bash .agents/enlazar-claude.sh
+```
+
+Git Bash con la configuración predeterminada puede copiar el directorio al ejecutar `ln -s`.
+Por eso el instalador exige un modo nativo. Si recibe `MSYS=winsymlinks:native`, usa
+`winsymlinks:nativestrict` al crear los enlaces para impedir que MSYS use un mecanismo alternativo.
+Comprueba el tipo y el destino antes de confirmar cada instalación. Si Windows rechaza la
+creación de enlaces nativos, usa el instalador PowerShell. [Modos de enlaces de MSYS2](https://www.msys2.org/docs/symlinks/).
+
 **Linux y macOS**, desde una terminal con Bash y un filesystem que admita enlaces simbólicos.
 
 ```bash
@@ -38,9 +51,11 @@ bash .agents/enlazar-claude.sh
 ls -l .claude/skills
 ```
 
-Los destinos de Bash son relativos. El script repara los enlaces rotos de las skills que
-instala. Si encuentra un directorio o un enlace válido ajeno, avisa y conserva ese elemento.
-Al volver a ejecutar cualquiera de los instaladores, los enlaces correctos se reutilizan.
+Los destinos de Bash son relativos. El script repara enlaces rotos que apuntan a una skill
+`sigecap-*` de `.agents/skills/` en el mismo checkout. Ambos instaladores se detienen ante
+directorios ocupados o enlaces ajenos para preservar el contenido existente. Si una versión
+anterior dejó copias de las skills, examínalas y conserva cualquier cambio local antes de
+liberar el destino. Al ejecutar de nuevo el mismo instalador, los enlaces correctos se reutilizan.
 
 Abre una sesión nueva de Claude Code desde la raíz. Usa `/context all` para comprobar la
 carga de `CLAUDE.md` y busca `/sigecap-verificacion` entre los comandos disponibles.
