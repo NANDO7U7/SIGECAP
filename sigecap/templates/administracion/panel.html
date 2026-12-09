@@ -457,7 +457,7 @@
             <input type="text" name="codigo" required placeholder="Código (ej. PRY-01)" class="form-control" style="font-weight: 700;">
             <input type="text" name="nombre" required placeholder="Nombre del Proyecto..." class="form-control">
             <input type="text" name="fuente_financiamiento" placeholder="Fuente (ej. Fondos Propios)" class="form-control">
-            <input type="number" step="0.01" name="presupuesto_asignado" placeholder="Presupuesto Asignado (USD)" class="form-control">
+            {% if puede_editar_montos %}<input type="number" step="0.01" name="presupuesto_asignado" placeholder="Presupuesto Asignado (USD)" class="form-control">{% else %}<span></span>{% endif %}
             <button type="submit" class="btn btn-primary" style="padding: 8px 16px;">
                 <span class="material-symbols-outlined" style="font-size: 16px;">add</span>
                 <span>Agregar</span>
@@ -471,7 +471,7 @@
                         <th style="width: 120px;">Código</th>
                         <th>Nombre del Proyecto</th>
                         <th>Fuente de Financiamiento</th>
-                        <th>Presupuesto Asignado</th>
+                        {% if puede_ver_montos %}<th>Presupuesto Asignado</th>{% endif %}
                         <th style="width: 100px;">Estado</th>
                         <th style="width: 150px; text-align: right;">Acciones Web</th>
                     </tr>
@@ -482,7 +482,7 @@
                         <td><strong>{{ p.codigo }}</strong></td>
                         <td style="font-weight: 700; color: var(--color-primary);">{{ p.nombre }}</td>
                         <td>{{ p.fuente_financiamiento|default:"Fondos Institucionales" }}</td>
-                        <td style="font-weight: 600; color: var(--color-secondary);">{{ p.presupuesto_asignado|usd }}</td>
+                        {% if puede_ver_montos %}<td style="font-weight: 600; color: var(--color-secondary);">{{ p.presupuesto_asignado|usd }}</td>{% endif %}
                         <td>
                             {% if p.activo %}
                             <span class="badge badge-finalizada">Activo</span>
@@ -491,7 +491,7 @@
                             {% endif %}
                         </td>
                         <td style="text-align: right;">
-                            <button type="button" class="action-btn-sm" onclick="openEditarProyecto('{{ p.id }}', '{{ p.codigo|escapejs }}', '{{ p.nombre|escapejs }}', '{{ p.fuente_financiamiento|default:''|escapejs }}', '{{ p.presupuesto_asignado|unlocalize }}', {{ p.activo|yesno:'true,false' }})">
+                            <button type="button" class="action-btn-sm" onclick="openEditarProyecto('{{ p.id }}', '{{ p.codigo|escapejs }}', '{{ p.nombre|escapejs }}', '{{ p.fuente_financiamiento|default:''|escapejs }}', '{% if puede_editar_montos %}{{ p.presupuesto_asignado|unlocalize }}{% endif %}', {{ p.activo|yesno:'true,false' }})">
                                 <span class="material-symbols-outlined" style="font-size: 14px;">edit</span>
                                 <span>Editar</span>
                             </button>
@@ -912,10 +912,12 @@
                     <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">Fuente de Financiamiento</label>
                     <input type="text" name="fuente_financiamiento" id="editPryFuente" class="form-control">
                 </div>
+                {% if puede_editar_montos %}
                 <div>
                     <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">Presupuesto Asignado (USD)</label>
                     <input type="number" step="0.01" name="presupuesto_asignado" id="editPryMonto" class="form-control">
                 </div>
+                {% endif %}
                 <div style="display: flex; align-items: center; gap: 8px;">
                     <input type="checkbox" name="activo" id="editPryActivo" style="accent-color: var(--color-primary);">
                     <label for="editPryActivo" style="font-size: 13px; font-weight: 600;">Estado Activo</label>
@@ -1122,7 +1124,8 @@
         document.getElementById('editPryCodigo').value = cod;
         document.getElementById('editPryNombre').value = nom;
         document.getElementById('editPryFuente').value = fuente;
-        document.getElementById('editPryMonto').value = monto;
+        const campoMonto = document.getElementById('editPryMonto');  // solo existe con permiso de montos
+        if (campoMonto) campoMonto.value = monto;
         document.getElementById('editPryActivo').checked = act;
         document.getElementById('modalEditarProyecto').style.display = 'flex';
     }

@@ -18,8 +18,8 @@ from apps.core.consultas import contar
 from apps.core.filtros import filtros_por_id
 from apps.core.paginacion import paginar
 from apps.core.permissions import (
-    catalog_get_or_create, pif_user_profile, puede_editar_montos, puede_ver_montos,
-    require_administrative_permission,
+    CAMPOS_MONTO_PROYECTO, catalog_get_or_create, pif_user_profile, proyectos_sin_montos, puede_editar_montos,
+    puede_ver_montos, record_get_or_create, require_administrative_permission,
 )
 from django.http import Http404, JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
@@ -190,7 +190,10 @@ def detalle_capacitacion(request, pk):
     Ficha de detalle integral de una capacitación: participantes, evidencias, finanzas, QR y encuestas.
     """
     capacitacion = get_object_or_404(
-        Capacitacion.objects.select_related('area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'),
+        proyectos_sin_montos(
+            Capacitacion.objects.select_related('area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'),
+            request.user, 'proyecto__',
+        ),
         pk=pk
     )
     participaciones = list(capacitacion.participaciones.select_related('persona', 'persona__facultad', 'revision_por'))
@@ -256,6 +259,13 @@ def detalle_capacitacion(request, pk):
     return render(request, 'capacitaciones/detalle.html', context)
 
 
+def _formulario_sin_montos(form, user):
+    """Sin permiso de montos, el selector de proyecto no consulta su presupuesto."""
+    if 'proyecto' in form.fields:
+        form.fields['proyecto'].queryset = proyectos_sin_montos(form.fields['proyecto'].queryset, user)
+    return form
+
+
 def _contexto_formulario_capacitacion(form, accion, next_code, capacitacion=None):
     """Construye el contexto compartido de crear y editar capacitaciones."""
     facultades_raw = form['facultades'].value() or []
@@ -303,11 +313,11 @@ def crear_capacitacion(request):
     """
     Formulario de registro de una nueva capacitación.
     """
-    form = CapacitacionForm(
+    form = _formulario_sin_montos(CapacitacionForm(
         initial={'horas_duracion': 20, 'cupo_maximo': 35, 'estado': 'Planificada'}
-    )
+    ), request.user)
     if request.method == 'POST':
-        form = CapacitacionForm(request.POST)
+        form = _formulario_sin_montos(CapacitacionForm(request.POST), request.user)
         respuesta = _procesar_formulario_capacitacion(
             request,
             form,
@@ -330,12 +340,15 @@ def editar_capacitacion(request, pk):
     Permite modificar todos los campos generales, fechas, horas, cupo y facultades asociadas.
     """
     cap = get_object_or_404(
-        Capacitacion.objects.select_related('area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'),
+        proyectos_sin_montos(
+            Capacitacion.objects.select_related('area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'),
+            request.user, 'proyecto__',
+        ),
         pk=pk,
     )
-    form = CapacitacionForm(instance=cap)
+    form = _formulario_sin_montos(CapacitacionForm(instance=cap), request.user)
     if request.method == 'POST':
-        form = CapacitacionForm(request.POST, instance=cap)
+        form = _formulario_sin_montos(CapacitacionForm(request.POST, instance=cap), request.user)
         respuesta = _procesar_formulario_capacitacion(
             request,
             form,
@@ -370,7 +383,7 @@ def duplicar_capacitacion(request, pk):
             area_formacion=original.area_formacion,
             tipo_modalidad=original.tipo_modalidad,
             proveedor=original.proveedor,
-            proyecto=original.proyecto,
+            proyecto_id=original.proyecto_id,  # sin cargar el proyecto (y su presupuesto)
             horas_duracion=original.horas_duracion,
             estado='Planificada',
             lugar_o_enlace=original.lugar_o_enlace,
@@ -647,6 +660,9 @@ def consulta_capacitaciones_pif(*, incluir_montos):
     ).order_by('-fecha_inicio', 'id')
     if incluir_montos:
         caps = caps.prefetch_related('gastos')
+    else:
+        # El serializador solo lee el código del proyecto: su presupuesto no se consulta.
+        caps = caps.defer(*(f'proyecto__{campo}' for campo in CAMPOS_MONTO_PROYECTO))
     return caps
 
 
@@ -768,17 +784,12 @@ def sistema_gestion_view(request):
             'aprobado': float(p.presupuesto_asignado)
         }
 
-    if ver_montos and not proyectos_dict:
-        proyectos_dict = {
-            "IGA004": {"nombre": "Innovación y Gestión Académica - Especialidad y Pedagogía", "aprobado": 2500.00},
-            "IGA005": {"nombre": "Innovación y Gestión Académica - Enfoque Socioformativo", "aprobado": 1500.00},
-            "FOR002": {"nombre": "Plan Integral de Formación Docente (Hoja Presupuesto)", "aprobado": 2000.00}
-        }
+    # Sin proyectos registrados no se inventan presupuestos (D13): el diccionario va vacío.
 
     areas = AreaFormacion.objects.filter(activo=True)
     facultades = Facultad.objects.filter(activo=True)
     tipos_modalidad = TipoModalidad.objects.filter(activo=True)
-    proyectos = Proyecto.objects.filter(activo=True)
+    proyectos = proyectos_sin_montos(Proyecto.objects.filter(activo=True), request.user)
     proveedores = Proveedor.objects.filter(activo=True)
 
     safe_caps_json = json.dumps(serialized_caps).replace('<', '\\u003c').replace('>', '\\u003e')
@@ -1035,7 +1046,8 @@ def guardar_capacitacion_pif_api(request):
             persona.cargo_actual = puesto
             persona.save()
 
-        Participacion.objects.get_or_create(capacitacion=cap, persona=persona)
+        # Inscribir a alguien nuevo exige add_participacion; una inscripción existente se deja igual.
+        record_get_or_create(request, Participacion, capacitacion=cap, persona=persona)
 
     if not trae_montos:
         # Sin montos en el payload, los gastos registrados se conservan intactos.

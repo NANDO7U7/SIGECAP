@@ -16,9 +16,11 @@ from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyec
 from apps.costos.models import GastoCapacitacion
 from apps.core.models import AuditLog
 from django.core.exceptions import PermissionDenied, ValidationError
+from .montos import maximo_presupuesto, validar_monto
 from .permissions import (
-    CATALOG_MODELS, CATALOG_ACTIONS, admin_panel_tabs, puede_ver_montos, visible_catalog,
-    require_administrative_permission, administrative_permission_required,
+    CATALOG_MODELS, CATALOG_ACTIONS, admin_panel_tabs, proyectos_sin_montos, puede_editar_montos,
+    puede_ver_montos, visible_catalog, require_administrative_permission,
+    administrative_permission_required,
 )
 
 logger = logging.getLogger(__name__)
@@ -138,7 +140,8 @@ def panel_administracion_view(request):
     areas = visible_catalog(request.user, AreaFormacion).order_by('codigo')
     tipos_modalidad = visible_catalog(request.user, TipoModalidad).order_by('tipo', 'modalidad')
     proveedores = visible_catalog(request.user, Proveedor).order_by('nombre')
-    proyectos = visible_catalog(request.user, Proyecto).order_by('codigo')
+    # Sin permiso de montos el presupuesto del proyecto no se consulta ni llega a la plantilla.
+    proyectos = proyectos_sin_montos(visible_catalog(request.user, Proyecto), request.user).order_by('codigo')
     usuarios = (User.objects.all() if allowed_tabs['usuarios'] else User.objects.none()).order_by('-is_superuser', 'username')
     capacitaciones = Capacitacion.objects.select_related(
         'area_formacion', 'tipo_modalidad', 'proveedor'
@@ -159,6 +162,8 @@ def panel_administracion_view(request):
         'usuarios': usuarios,
         'capacitaciones': capacitaciones,
         'auditorias': auditorias,
+        'puede_ver_montos': puede_ver_montos(request.user),
+        'puede_editar_montos': puede_editar_montos(request.user),
         'total_facultades': facultades.count(),
         'total_areas': areas.count(),
         'total_modalidades': tipos_modalidad.count(),
@@ -168,6 +173,20 @@ def panel_administracion_view(request):
         'total_capacitaciones': capacitaciones.count(),
     }
     return render(request, 'administracion/panel.html', context)
+
+
+def presupuesto_proyecto(request):
+    """Presupuesto enviado al crear o editar un proyecto, o None si no viene.
+
+    Es un monto: modificarlo exige permiso de escritura de costos (puede_editar_montos),
+    además del permiso del catálogo. Un valor no válido lanza ValidationError.
+    """
+    valor = request.POST.get('presupuesto_asignado', '').strip()
+    if not valor:
+        return None
+    if not puede_editar_montos(request.user):
+        raise PermissionDenied
+    return validar_monto(valor, maximo=maximo_presupuesto(), etiqueta='El presupuesto asignado')
 
 
 def catalogo_crud_view(request, modelo, accion):
@@ -318,7 +337,9 @@ def catalogo_crud_view(request, modelo, accion):
                 codigo = request.POST.get('codigo', '').strip()
                 nombre = request.POST.get('nombre', '').strip()
                 fuente = request.POST.get('fuente_financiamiento', '').strip()
-                presupuesto = request.POST.get('presupuesto_asignado') or 0
+                presupuesto = presupuesto_proyecto(request)
+                if presupuesto is None:
+                    presupuesto = 0
                 if codigo and nombre:
                     obj = Proyecto.objects.create(
                         codigo=codigo, nombre=nombre, fuente_financiamiento=fuente,
@@ -332,7 +353,9 @@ def catalogo_crud_view(request, modelo, accion):
                 obj.codigo = request.POST.get('codigo', obj.codigo).strip()
                 obj.nombre = request.POST.get('nombre', obj.nombre).strip()
                 obj.fuente_financiamiento = request.POST.get('fuente_financiamiento', '').strip()
-                obj.presupuesto_asignado = request.POST.get('presupuesto_asignado') or obj.presupuesto_asignado
+                presupuesto = presupuesto_proyecto(request)
+                if presupuesto is not None:
+                    obj.presupuesto_asignado = presupuesto
                 obj.activo = request.POST.get('activo') == 'on'
                 obj.save()
                 registrar_log(request, 'UPDATE', 'proyectos', obj.id, {'codigo': obj.codigo, 'nombre': obj.nombre})

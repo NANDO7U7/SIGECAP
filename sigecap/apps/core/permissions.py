@@ -62,6 +62,11 @@ def catalog_get_or_create(request, model, **kwargs):
 
 
 def record_get_or_create(request, model, **kwargs):
+    """get_or_create que exige el permiso de alta solo cuando el registro es nuevo.
+
+    Si otro proceso lo crea entre la lectura y la escritura, get_or_create devuelve el
+    existente (restricción única): el usuario sin permiso de alta no llega a crear nada.
+    """
     lookup = {key: value for key, value in kwargs.items() if key != 'defaults'}
     try:
         return model.objects.get(**lookup), False
@@ -104,3 +109,19 @@ PERMISOS_EDITAR_MONTOS = (
 def puede_editar_montos(user):
     """Reescribir los rubros de gasto de un evento (borra y crea) exige los tres permisos."""
     return user.has_perms(PERMISOS_EDITAR_MONTOS)
+
+
+# Columnas de Proyecto que son montos (docs/seguridad.md, «Montos y costos»).
+CAMPOS_MONTO_PROYECTO = ('presupuesto_asignado',)
+
+
+def proyectos_sin_montos(queryset, user, ruta=''):
+    """Excluye del SELECT el presupuesto del proyecto si el usuario no puede ver montos.
+
+    `ruta` es el prefijo de la relación (por ejemplo 'proyecto__') cuando el proyecto llega
+    por select_related. Quien llame no debe leer el campo diferido: Django lo cargaría con
+    una consulta extra; las pruebas con SQL capturado lo comprueban.
+    """
+    if puede_ver_montos(user):
+        return queryset
+    return queryset.defer(*(f'{ruta}{campo}' for campo in CAMPOS_MONTO_PROYECTO))

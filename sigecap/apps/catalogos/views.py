@@ -2,7 +2,9 @@ from django.shortcuts import render, redirect
 from django.contrib import messages
 from .models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
 from django.core.exceptions import PermissionDenied
-from apps.core.permissions import can_view_catalogs, visible_catalog, require_administrative_permission
+from apps.core.permissions import (
+    can_view_catalogs, proyectos_sin_montos, require_administrative_permission, visible_catalog,
+)
 
 def administracion_catalogos(request):
     """
@@ -39,7 +41,7 @@ def administracion_catalogos(request):
     facultades = visible_catalog(request.user, Facultad).order_by('codigo')
     areas = visible_catalog(request.user, AreaFormacion).order_by('codigo')
     tipos_modalidad = visible_catalog(request.user, TipoModalidad).order_by('tipo', 'modalidad')
-    proyectos = visible_catalog(request.user, Proyecto).order_by('codigo')
+    proyectos = proyectos_sin_montos(visible_catalog(request.user, Proyecto), request.user).order_by('codigo')
     proveedores = visible_catalog(request.user, Proveedor).order_by('nombre')
 
     context = {

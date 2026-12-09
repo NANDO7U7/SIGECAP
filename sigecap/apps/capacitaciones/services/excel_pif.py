@@ -31,7 +31,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from apps.catalogos.models import Facultad, Proveedor, Proyecto, TipoModalidad
 from apps.core.codigos import anio_desde_fecha, siguiente_codigo_capacitacion
 from apps.core.money import USD_EXCEL_FORMAT
-from apps.core.permissions import catalog_get_or_create, puede_ver_montos
+from apps.core.permissions import catalog_get_or_create, puede_ver_montos, record_get_or_create
 from apps.costos.models import GastoCapacitacion
 
 from ..models import Capacitacion, Participacion
@@ -305,7 +305,8 @@ def _importar_hoja_registro(request, wb):
                 partes[1] if len(partes) > 1 else '',
                 cargo_actual=puesto,
             )
-            Participacion.objects.get_or_create(capacitacion=cap, persona=persona)
+            # Alta de inscripción: exige add_participacion; la denegación revierte la importación.
+            record_get_or_create(request, Participacion, capacitacion=cap, persona=persona)
 
         montos = {columna: Decimal(str(row[columna] or 0)) for columna, _, _ in RUBROS_IMPORTACION}
         # Registrar gastos exige permiso de costos; la denegación revierte toda la importación.
