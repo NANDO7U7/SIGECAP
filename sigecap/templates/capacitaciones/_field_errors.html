@@ -1,0 +1,7 @@
+{% if errors %}
+<div class="field-errors" role="alert" style="color: var(--color-danger); font-size: 12px; font-weight: 500; margin-top: 2px;">
+    {% for error in errors %}
+    <div>{{ error }}</div>
+    {% endfor %}
+</div>
+{% endif %}

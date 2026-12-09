@@ -490,3 +490,96 @@ class CapacitacionFormUnitTests(TestCase):
         actualizada = form_edicion_post.save()
         self.assertEqual(actualizada.codigo, 'CAP-EDIT-INACT')
 
+
+class PlantillasErroresCapacitacionTests(TestCase):
+    """Comprueba que crear_editar.html y duplicar.html muestran form.errors junto a cada campo."""
+
+    @classmethod
+    def setUpTestData(cls):
+        User = get_user_model()
+        cls.usuario = User.objects.create_user('tpl_cap_user')
+        cls.usuario.user_permissions.add(
+            Permission.objects.get(content_type__app_label='capacitaciones', codename='add_capacitacion'),
+            Permission.objects.get(content_type__app_label='capacitaciones', codename='change_capacitacion'),
+        )
+        cls.area = AreaFormacion.objects.create(codigo='TPL-A', nombre='Área Plantilla')
+        cls.modalidad = TipoModalidad.objects.create(tipo='Curso', modalidad='Híbrida')
+        cls.facultad = Facultad.objects.create(codigo='TPL-F', nombre='Facultad Plantilla')
+        cls.base = Capacitacion.objects.create(
+            codigo='CAP-TPL-1',
+            nombre='Curso Plantilla',
+            area_formacion=cls.area,
+            tipo_modalidad=cls.modalidad,
+            horas_duracion=10,
+            fecha_inicio=date(2026, 5, 1),
+            fecha_fin=date(2026, 5, 2),
+        )
+
+    def setUp(self):
+        self.client.force_login(self.usuario)
+
+    def test_crear_editar_muestra_errores_por_campo_y_conserva_valores(self):
+        resp_crear = self.client.post(
+            reverse('capacitaciones:crear'),
+            {
+                'nombre': 'Taller Conservado',
+                'area_formacion': str(self.area.pk),
+                'tipo_modalidad': str(self.modalidad.pk),
+                'horas_duracion': '0',
+                'fecha_inicio': '2026-06-10',
+                'fecha_fin': '2026-06-05',
+                'estado': 'Planificada',
+                'facultades': [str(self.facultad.pk)],
+            },
+        )
+        self.assertEqual(resp_crear.status_code, 200)
+        self.assertContains(resp_crear, 'csrfmiddlewaretoken')
+        self.assertContains(resp_crear, 'class="field-errors"')
+        self.assertContains(resp_crear, 'La duración debe ser de al menos 1 hora.')
+        self.assertContains(resp_crear, 'La fecha de finalización no puede ser anterior a la fecha de inicio.')
+        self.assertContains(resp_crear, 'value="Taller Conservado"')
+        self.assertContains(resp_crear, f'<option value="{self.facultad.pk}" selected>')
+
+        persona = Persona.objects.create(codigo_empleado='DOC-TPL-1', nombres='Luis', apellidos='Paz')
+        part = Participacion.objects.create(capacitacion=self.base, persona=persona)
+        part.estado_asistencia = 'Aprobó'
+        part.estado_revision = Participacion.Revision.APROBADO
+        part.horas_completadas = 8
+        part.horas_acreditadas = 8
+        part.revision_en = timezone.now()
+        part.revision_por = self.usuario
+        part.save()
+
+        resp_editar = self.client.post(
+            reverse('capacitaciones:editar', args=[self.base.pk]),
+            {
+                'nombre': 'Curso Editado',
+                'area_formacion': str(self.area.pk),
+                'tipo_modalidad': str(self.modalidad.pk),
+                'horas_duracion': '4',
+                'fecha_inicio': '2026-05-01',
+                'fecha_fin': '2026-05-02',
+                'estado': 'Planificada',
+            },
+        )
+        self.assertEqual(resp_editar.status_code, 200)
+        self.assertContains(resp_editar, 'La duración no puede ser menor')
+        self.assertContains(resp_editar, 'value="Curso Editado"')
+
+    def test_duplicar_muestra_errores_junto_a_campos_y_conserva_entrada(self):
+        response = self.client.post(
+            reverse('capacitaciones:duplicar', args=[self.base.pk]),
+            {
+                'nombre': 'Edición Conservada',
+                'fecha_inicio': '2026-11-10',
+                'fecha_fin': '2026-11-05',
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'csrfmiddlewaretoken')
+        self.assertContains(response, 'class="field-errors"')
+        self.assertContains(response, 'La fecha de finalización no puede ser anterior a la fecha de inicio.')
+        self.assertContains(response, 'value="Edición Conservada"')
+        self.assertContains(response, 'value="2026-11-10"')
+
+
