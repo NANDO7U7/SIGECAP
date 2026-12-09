@@ -62,7 +62,8 @@ en loopback. No se ejecutó Docker ni se modificaron sus volúmenes existentes.
 ## Política mínima de permisos
 
 Se usan permisos nativos de Django (`view`, `add`, `change`, `delete`) asignados
-directamente o mediante grupos. No se crean permisos ni migraciones nuevas.
+directamente o, preferiblemente, mediante los grupos de roles descritos en la
+sección siguiente.
 
 | Operación | Requisito |
 | --- | --- |
@@ -95,6 +96,43 @@ operaciones normales, sin exigir staff indiscriminadamente.
 No se asignaron permisos ni se actualizaron cuentas existentes. El personal
 autorizado deberá revisar sus grupos y permisos deliberadamente para dar acceso
 a cada operación. La política no concede privilegios por nombres de usuario.
+
+## Roles y asignación de permisos
+
+La migración `core/0005_grupos_roles` crea cinco grupos con permisos nativos. Es
+idempotente: al reaplicarla, cada grupo queda exactamente con su lista (corrige
+grupos editados a mano). Es reversible: `migrate core 0004` elimina solo estos
+cinco grupos y sus asignaciones de usuarios. Las listas están congeladas en la
+migración; cambiar un rol exige una migración nueva.
+
+| Grupo | Permisos nativos | Vistas |
+| --- | --- | --- |
+| Administrador | Todos los de `capacitaciones`, `personas`, `catalogos` y `costos`, más `core.view_auditlog`. | Todas, con montos. Catálogos, panel, auditoría y aprobación de horas exigen además `is_staff`. |
+| Coordinador de capacitación | `capacitaciones`: view/add/change de capacitación, participación y evidencia; view/add de encuesta; `aprobar_horas`. `personas`: view/add/change de persona; view/change de matrícula; view de competencia. `catalogos`: view de los cinco. | Dashboard, Consola PIF, fichas, calendario, detalle, QR, crear/editar/duplicar, inscribir, evidencias, encuestas, exportar, Padrón, Matriz, Portal. Sin montos ni borrado de cursos. Aprobar horas exige además `is_staff`. |
+| Registro de asistencia | `capacitaciones`: view de capacitación, view/add de participación, add de encuesta. | Dashboard, Consola PIF (lectura), fichas, calendario, detalle, póster QR y registro QR (escribiendo el código), encuesta. Sin montos ni padrón. |
+| Consulta | `capacitaciones`: view de capacitación, participación, evidencia y encuesta. `personas`: view de persona y de matrícula. | Dashboard, Consola PIF (lectura), fichas, calendario, detalle, exportar, Padrón, Matriz, Portal, constancia PDF. Sin montos. |
+| Consulta financiera | `costos.view_gastocapacitacion`, `costos.view_presupuestoanual`. | Costos y Presupuesto. Opcional: se suma a otro rol para que vea montos. Sola no abre las vistas de capacitaciones. |
+
+Permiso exigido por las vistas de consulta:
+
+| Vista | Permiso |
+| --- | --- |
+| Dashboard, Consola PIF, fichas de cursos, calendario, detalle | `capacitaciones.view_capacitacion` |
+| Póster QR de asistencia | `capacitaciones.add_participacion` (el mismo que el registro QR) |
+
+Asignación:
+
+1. Superusuario en Django Admin → Usuarios → *usuario* → Grupos. Un usuario puede
+   tener varios grupos; los permisos se suman (p. ej. Consulta + Consulta financiera).
+2. Marcar `is_staff` solo a quien deba administrar catálogos, ver el panel o la
+   auditoría, o aprobar horas (Administrador y, si aprueba horas, Coordinador).
+   `is_staff` también abre Django Admin, limitado a los modelos con permiso.
+3. Un usuario sin grupo ni permisos recibe 403 al entrar (el inicio es el
+   dashboard). Asigne un grupo al crear cada cuenta.
+
+El menú de `base.html` y los botones «Nueva Capacitación» solo se muestran si la
+vista destino los autorizaría; para Catálogos y Panel se usa la misma regla que
+la vista (`admin_panel_tabs`, `can_view_catalogs`), que incluye `is_staff`.
 
 ## seed_users retirado
 

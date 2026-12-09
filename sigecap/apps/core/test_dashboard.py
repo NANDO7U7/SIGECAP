@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.utils import timezone
 
@@ -15,7 +16,10 @@ from apps.personas.models import Persona
 
 class DashboardTests(TestCase):
     def setUp(self):
-        self.client.force_login(get_user_model().objects.create_user('dashboard_reader'))
+        reader = get_user_model().objects.create_user('dashboard_reader')
+        # Permiso mínimo del dashboard.
+        reader.user_permissions.add(Permission.objects.get(codename='view_capacitacion'))
+        self.client.force_login(reader)
         self.year = timezone.localdate().year
 
     def area(self, codigo='AREA', nombre='Área real'):

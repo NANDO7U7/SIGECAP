@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.test import Client, TestCase
 from django.urls import URLPattern, get_resolver, reverse
 
@@ -13,6 +14,8 @@ class AuthenticationTests(TestCase):
     def setUpTestData(cls):
         cls.password = secrets.token_urlsafe(24)
         cls.user = get_user_model().objects.create_user('usuario_prueba', password=cls.password)
+        # Permiso mínimo para abrir el dashboard (destino tras el login) y las fichas.
+        cls.user.user_permissions.add(Permission.objects.get(codename='view_capacitacion'))
 
     def sign_in(self, **extra):
         return self.client.post('/login/', {

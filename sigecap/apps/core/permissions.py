@@ -37,6 +37,16 @@ def can_view_catalogs(user):
     )
 
 
+def admin_panel_tabs(user):
+    """Pestañas del panel de administración que el usuario puede abrir (vista y menú)."""
+    return {
+        'catalogos': can_view_catalogs(user),
+        'usuarios': user.is_active and user.is_superuser,
+        'capacitaciones': is_administrator(user) and user.has_perm('capacitaciones.view_capacitacion'),
+        'auditoria': is_administrator(user) and user.has_perm('core.view_auditlog'),
+    }
+
+
 def visible_catalog(user, model):
     query = model.objects.all()
     return query if user.has_perm(f'catalogos.view_{model._meta.model_name}') else query.none()

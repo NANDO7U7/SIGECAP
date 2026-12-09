@@ -2,7 +2,7 @@ import logging
 
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
-from django.contrib.auth.decorators import user_passes_test
+from django.contrib.auth.decorators import permission_required, user_passes_test
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.db import DatabaseError, DataError, IntegrityError, transaction
@@ -17,12 +17,13 @@ from apps.costos.models import GastoCapacitacion
 from apps.core.models import AuditLog
 from django.core.exceptions import PermissionDenied, ValidationError
 from .permissions import (
-    CATALOG_MODELS, CATALOG_ACTIONS, can_view_catalogs, visible_catalog,
-    is_administrator, require_administrative_permission, administrative_permission_required,
+    CATALOG_MODELS, CATALOG_ACTIONS, admin_panel_tabs, visible_catalog,
+    require_administrative_permission, administrative_permission_required,
 )
 
 logger = logging.getLogger(__name__)
 
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def dashboard_view(request):
     """Historical indicators and current-calendar-year trends from stored records."""
     formaciones = Capacitacion.objects.filter(estado__in=['En Curso', 'Finalizada'])
@@ -122,12 +123,7 @@ def panel_administracion_view(request):
     Permite gestionar catálogos maestros, usuarios, roles, capacitaciones
     y bitácora de auditoría sin necesidad de acceder al panel externo de Django Admin.
     """
-    allowed_tabs = {
-        'catalogos': can_view_catalogs(request.user),
-        'usuarios': request.user.is_active and request.user.is_superuser,
-        'capacitaciones': is_administrator(request.user) and request.user.has_perm('capacitaciones.view_capacitacion'),
-        'auditoria': is_administrator(request.user) and request.user.has_perm('core.view_auditlog'),
-    }
+    allowed_tabs = admin_panel_tabs(request.user)
     tab_activa = request.GET.get('tab') or next((tab for tab, allowed in allowed_tabs.items() if allowed), None)
     if not allowed_tabs.get(tab_activa):
         raise PermissionDenied

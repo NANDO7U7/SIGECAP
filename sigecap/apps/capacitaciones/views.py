@@ -45,6 +45,7 @@ def mensaje_validacion(error):
     return ' '.join(error.messages)
 
 
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def lista_capacitaciones(request):
     """
     Vista de listado maestro de capacitaciones con filtros avanzados, búsqueda y estado de evidencias.
@@ -98,6 +99,7 @@ def lista_capacitaciones(request):
     return render(request, 'capacitaciones/lista.html', context)
 
 
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def calendario_view(request):
     """
     Calendario interactivo de capacitaciones con vista mensual y filtros por facultad y área.
@@ -161,6 +163,7 @@ def calendario_view(request):
     return render(request, 'capacitaciones/calendario.html', context)
 
 
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def detalle_capacitacion(request, pk):
     """
     Ficha de detalle integral de una capacitación: participantes, evidencias, finanzas, QR y encuestas.
@@ -447,6 +450,7 @@ def duplicar_capacitacion(request, pk):
     return render(request, 'capacitaciones/duplicar.html', context)
 
 
+@permission_required('capacitaciones.add_participacion', raise_exception=True)
 def qr_asistencia_view(request, pk):
     """
     Póster / Proyector de Pantalla con Código QR para registro de asistencia sin listas en papel.
@@ -721,6 +725,7 @@ def serialize_capacitacion_pif(c):
     }
 
 
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def sistema_gestion_view(request):
     """
     Consola Integral UGB · PIF para la Gestión del Plan Integral de Formación Docente.
