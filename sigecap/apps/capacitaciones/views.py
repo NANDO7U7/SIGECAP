@@ -1,15 +1,18 @@
 import io
 import json
 import base64
+import logging
+import zipfile
 from pathlib import Path
 import qrcode
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from openpyxl.utils.exceptions import InvalidFileException
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
 from django.db.models import Q, Avg, Count, Sum, ProtectedError
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
@@ -18,11 +21,11 @@ from apps.core.permissions import catalog_get_or_create, require_administrative_
 from django.http import Http404, JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
-from .codigos import (
+from apps.core.codigos import (
     anio_desde_fecha,
-    crear_capacitacion_con_codigo,
-    obtener_o_crear_docente,
+    previsualizar_codigo_capacitacion,
     siguiente_codigo_capacitacion,
+    siguiente_codigo_persona,
 )
 from .forms import EvidenciaForm
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
@@ -30,6 +33,17 @@ from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
+
+logger = logging.getLogger(__name__)
+
+MENSAJE_ERROR_DATOS = 'Revise los datos ingresados: hay valores no válidos o duplicados.'
+MENSAJE_ERROR_NUMERICO = 'Las horas y el cupo deben ser números enteros.'
+
+
+def mensaje_validacion(error):
+    """Mensajes de ValidationError: son textos de validación pensados para el usuario."""
+    return ' '.join(error.messages)
+
 
 def lista_capacitaciones(request):
     """
@@ -253,17 +267,20 @@ def crear_capacitacion(request):
                     'lugar_o_enlace': lugar,
                     'cupo_maximo': int(cupo),
                 }
-                if codigo:
-                    cap = Capacitacion.objects.create(codigo=codigo, **datos_cap)
-                else:
-                    cap = crear_capacitacion_con_codigo(year=anio_desde_fecha(fecha_inicio), **datos_cap)
+                codigo_final = codigo or siguiente_codigo_capacitacion(anio_desde_fecha(fecha_inicio))
+                cap = Capacitacion.objects.create(codigo=codigo_final, **datos_cap)
                 if facultades_ids:
                     cap.facultades.set(facultades_ids)
 
             messages.success(request, f"Capacitación '{nombre}' registrada exitosamente.")
             return redirect('capacitaciones:detalle', pk=cap.id)
-        except Exception as e:
-            messages.error(request, f"Error al guardar la capacitación: {str(e)}")
+        except ValueError:
+            messages.error(request, MENSAJE_ERROR_NUMERICO)
+        except ValidationError as error:
+            messages.error(request, mensaje_validacion(error))
+        except IntegrityError:
+            logger.warning('Conflicto de integridad al crear capacitación (código=%r).', codigo, exc_info=True)
+            messages.error(request, MENSAJE_ERROR_DATOS)
 
     areas = AreaFormacion.objects.filter(activo=True)
     tipos_modalidad = TipoModalidad.objects.filter(activo=True)
@@ -271,8 +288,8 @@ def crear_capacitacion(request):
     proyectos = Proyecto.objects.filter(activo=True)
     facultades = Facultad.objects.filter(activo=True)
 
-    # Sugerir siguiente código
-    next_code = siguiente_codigo_capacitacion()
+    # Sugerir siguiente código sin consumir el contador
+    next_code = previsualizar_codigo_capacitacion()
 
     context = {
         'areas': areas,
@@ -315,28 +332,35 @@ def editar_capacitacion(request, pk):
         facultades_ids = request.POST.getlist('facultades')
 
         try:
-            cap.codigo = codigo
-            cap.nombre = nombre
-            cap.descripcion = descripcion
-            cap.area_formacion_id = area_id
-            cap.tipo_modalidad_id = tipo_mod_id
-            cap.proveedor_id = proveedor_id if proveedor_id else None
-            cap.proyecto_id = proyecto_id if proyecto_id else None
-            cap.horas_duracion = int(horas)
-            cap.fecha_inicio = fecha_inicio
-            cap.fecha_fin = fecha_fin
-            cap.estado = estado
-            cap.lugar_o_enlace = lugar
-            cap.cupo_maximo = int(cupo)
-            cap.save()
+            # Atómico: los datos generales y las facultades se guardan juntos o nada.
+            with transaction.atomic():
+                cap.codigo = codigo
+                cap.nombre = nombre
+                cap.descripcion = descripcion
+                cap.area_formacion_id = area_id
+                cap.tipo_modalidad_id = tipo_mod_id
+                cap.proveedor_id = proveedor_id if proveedor_id else None
+                cap.proyecto_id = proyecto_id if proyecto_id else None
+                cap.horas_duracion = int(horas)
+                cap.fecha_inicio = fecha_inicio
+                cap.fecha_fin = fecha_fin
+                cap.estado = estado
+                cap.lugar_o_enlace = lugar
+                cap.cupo_maximo = int(cupo)
+                cap.save()
 
-            if facultades_ids:
-                cap.facultades.set(facultades_ids)
+                if facultades_ids:
+                    cap.facultades.set(facultades_ids)
 
             messages.success(request, f"Capacitación '{nombre}' actualizada exitosamente.")
             return redirect('capacitaciones:detalle', pk=cap.id)
-        except Exception as e:
-            messages.error(request, f"Error al actualizar la capacitación: {str(e)}")
+        except ValueError:
+            messages.error(request, MENSAJE_ERROR_NUMERICO)
+        except ValidationError as error:
+            messages.error(request, mensaje_validacion(error))
+        except IntegrityError:
+            logger.warning('Conflicto de integridad al editar capacitación %s.', cap.pk, exc_info=True)
+            messages.error(request, MENSAJE_ERROR_DATOS)
 
     areas = AreaFormacion.objects.filter(activo=True)
     tipos_modalidad = TipoModalidad.objects.filter(activo=True)
@@ -367,8 +391,8 @@ def duplicar_capacitacion(request, pk):
 
     original = get_object_or_404(Capacitacion, pk=pk)
     
-    # Generar nuevo código para la réplica
-    nuevo_codigo = siguiente_codigo_capacitacion()
+    # Sugerir nuevo código para la réplica sin consumir el contador
+    nuevo_codigo = previsualizar_codigo_capacitacion()
 
     if request.method == 'POST':
         nuevo_nombre = request.POST.get('nombre', f"{original.nombre} (Nueva Edición)")
@@ -392,17 +416,18 @@ def duplicar_capacitacion(request, pk):
                     'lugar_o_enlace': original.lugar_o_enlace,
                     'cupo_maximo': original.cupo_maximo,
                 }
-                if codigo_enviado:
-                    nueva_cap = Capacitacion.objects.create(codigo=codigo_enviado, **datos_replica)
-                else:
-                    nueva_cap = crear_capacitacion_con_codigo(year=anio_desde_fecha(fecha_inicio), **datos_replica)
+                codigo_final = codigo_enviado or siguiente_codigo_capacitacion(anio_desde_fecha(fecha_inicio))
+                nueva_cap = Capacitacion.objects.create(codigo=codigo_final, **datos_replica)
                 # Copiar facultades destinatarias
                 nueva_cap.facultades.set(original.facultades.all())
 
             messages.success(request, f"¡Capacitación duplicada exitosamente! Se ha creado '{nueva_cap.nombre}'.")
             return redirect('capacitaciones:detalle', pk=nueva_cap.id)
-        except Exception as e:
-            messages.error(request, f"Error al duplicar capacitación: {str(e)}")
+        except ValidationError as error:
+            messages.error(request, mensaje_validacion(error))
+        except IntegrityError:
+            logger.warning('Conflicto de integridad al duplicar capacitación %s.', original.pk, exc_info=True)
+            messages.error(request, MENSAJE_ERROR_DATOS)
 
     areas = AreaFormacion.objects.filter(activo=True)
     tipos_modalidad = TipoModalidad.objects.filter(activo=True)
@@ -562,8 +587,11 @@ def inscribir_participante(request, pk):
                     messages.success(request, 'Participante inscrito correctamente.')
                 else:
                     messages.error(request, 'La persona ya tiene una inscripción en esta capacitación.')
-            except Exception as e:
-                messages.error(request, f"Error al inscribir: {str(e)}")
+            except ValidationError as error:
+                messages.error(request, mensaje_validacion(error))
+            except IntegrityError:
+                logger.warning('Conflicto al inscribir persona %r en capacitación %s.', persona_id, pk, exc_info=True)
+                messages.error(request, 'No se pudo inscribir: la persona no existe o ya está inscrita.')
                 
     return redirect('capacitaciones:detalle', pk=pk)
 
@@ -578,14 +606,14 @@ def responder_encuesta(request, pk):
     docente = Persona.objects.filter(pk=docente_id).first() if docente_id else None
 
     if request.method == 'POST':
-        claridad = int(request.POST.get('claridad_facilitador', 5))
-        dominio = int(request.POST.get('dominio_tema', 5))
-        utilidad = int(request.POST.get('utilidad_practica', 5))
-        materiales = int(request.POST.get('materiales_recursos', 5))
         aspectos_pos = request.POST.get('aspectos_positivos', '')
         aspectos_mej = request.POST.get('aspectos_mejora', '')
 
         try:
+            claridad = int(request.POST.get('claridad_facilitador', 5))
+            dominio = int(request.POST.get('dominio_tema', 5))
+            utilidad = int(request.POST.get('utilidad_practica', 5))
+            materiales = int(request.POST.get('materiales_recursos', 5))
             EncuestaSatisfaccion.objects.create(
                 capacitacion=capacitacion,
                 participante=docente,
@@ -601,8 +629,13 @@ def responder_encuesta(request, pk):
             if docente:
                 return redirect(f'/personas/portal/?docente={docente.id}')
             return redirect('capacitaciones:detalle', pk=capacitacion.id)
-        except Exception as e:
-            messages.error(request, f"Error al guardar la encuesta: {str(e)}")
+        except ValueError:
+            messages.error(request, 'Las calificaciones deben ser números enteros.')
+        except ValidationError as error:
+            messages.error(request, mensaje_validacion(error))
+        except IntegrityError:
+            logger.warning('Conflicto de integridad al guardar encuesta de %s.', pk, exc_info=True)
+            messages.error(request, 'No se pudo registrar la encuesta: revise los datos o si ya fue enviada.')
 
     context = {
         'capacitacion': capacitacion,
@@ -746,7 +779,7 @@ def auth_login_api(request):
     """
     try:
         data = json.loads(request.body)
-    except Exception:
+    except ValueError:  # JSONDecodeError y UnicodeDecodeError: cuerpo de formulario.
         data = request.POST.dict()
 
     if not isinstance(data, dict):
@@ -780,13 +813,40 @@ def resolver_area_pif(request, nombre):
     return area
 
 
+def _obtener_o_crear_docente(
+    request,
+    nombres,
+    apellidos,
+    cargo_actual='Docente',
+    facultad=None,
+    match_nombre_completo=None,
+):
+    persona = Persona.objects.filter(nombres=nombres, apellidos=apellidos).first()
+    if not persona and match_nombre_completo:
+        persona = Persona.objects.filter(nombres__iexact=match_nombre_completo).first()
+    if persona:
+        return persona, False
+    if not request.user.has_perm('personas.add_persona'):
+        raise PermissionDenied
+    kwargs = {
+        'codigo_empleado': siguiente_codigo_persona(),
+        'nombres': nombres,
+        'apellidos': apellidos,
+        'cargo_actual': cargo_actual,
+        'tipo_personal': 'Docente',
+    }
+    if facultad is not None:
+        kwargs['facultad'] = facultad
+    return Persona.objects.create(**kwargs), True
+
+
 @require_http_methods(["POST"])
 @transaction.atomic
 def guardar_capacitacion_pif_api(request):
     """API para registrar o actualizar capacitaciones directamente en PostgreSQL con validación estricta de permisos."""
     try:
         data = json.loads(request.body)
-    except Exception:
+    except ValueError:  # JSONDecodeError y UnicodeDecodeError: cuerpo de formulario.
         data = request.POST.dict()
 
     if not isinstance(data, dict):
@@ -854,8 +914,8 @@ def guardar_capacitacion_pif_api(request):
     observaciones = f"{comentarios} | Horario: {horario}".strip(" |")
 
     if not cap:
-        cap = crear_capacitacion_con_codigo(
-            year=anio_desde_fecha(fecha_inicio),
+        cap = Capacitacion.objects.create(
+            codigo=siguiente_codigo_capacitacion(anio_desde_fecha(fecha_inicio)),
             nombre=nombre,
             tipo_modalidad=tipo_mod,
             area_formacion=area,
@@ -903,8 +963,10 @@ def guardar_capacitacion_pif_api(request):
     if isinstance(asistentes, str):
         try:
             asistentes = json.loads(asistentes)
-        except Exception:
+        except ValueError:
             asistentes = []
+    if not isinstance(asistentes, list):
+        asistentes = []
 
     for a in asistentes:
         nom_part = a.get('nombre', '').strip()
@@ -918,7 +980,7 @@ def guardar_capacitacion_pif_api(request):
             persona = get_object_or_404(Persona, pk=a['persona_id'])
             creada = False
         else:
-            persona, creada = obtener_o_crear_docente(
+            persona, creada = _obtener_o_crear_docente(
                 request,
                 p_nombres,
                 p_apellidos,
@@ -938,9 +1000,11 @@ def guardar_capacitacion_pif_api(request):
     cap.gastos.all().delete()
     def parse_decimal(val):
         try:
-            return max(Decimal('0'), Decimal(str(val or 0)))
-        except Exception:
+            valor = Decimal(str(val or 0))
+        except InvalidOperation:
             return Decimal('0')
+        # NaN/Infinity no son montos válidos (y NaN no admite comparación).
+        return max(Decimal('0'), valor) if valor.is_finite() else Decimal('0')
 
     costo_pub = parse_decimal(data.get('costo_publicado'))
     inv_hon = parse_decimal(data.get('inv_honorarios'))
@@ -1037,11 +1101,11 @@ def importar_excel_pif_api(request):
 
             try:
                 horas = int(float(row[9] or 8))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 horas = 8
 
-            cap = crear_capacitacion_con_codigo(
-                year=anio_desde_fecha(fecha_str),
+            cap = Capacitacion.objects.create(
+                codigo=siguiente_codigo_capacitacion(anio_desde_fecha(fecha_str)),
                 nombre=nombre_evento,
                 tipo_modalidad=tm,
                 area_formacion=area,
@@ -1069,7 +1133,7 @@ def importar_excel_pif_api(request):
             for idx, p_name in enumerate(part_names):
                 puesto = part_puestos[idx] if idx < len(part_puestos) else (part_puestos[0] if part_puestos else "Docente")
                 part_split = p_name.split(' ', 1)
-                persona, _ = obtener_o_crear_docente(
+                persona, _ = _obtener_o_crear_docente(
                     request,
                     part_split[0],
                     part_split[1] if len(part_split) > 1 else '',
@@ -1106,14 +1170,27 @@ def importar_excel_pif_api(request):
             'skipped_notes': skipped_notes,
             'message': f'Se importaron {imported_count} capacitaciones a PostgreSQL exitosamente ({skipped_notes} notas administrativas omitidas).'
         })
-    except PermissionDenied:
+    except (PermissionDenied, Http404):
         raise
     except ValidationError as error:
         transaction.set_rollback(True)
-        return JsonResponse({'status': 'error', 'message': error.message}, status=400)
-    except Exception as e:
+        return JsonResponse({'status': 'error', 'message': mensaje_validacion(error)}, status=400)
+    except (InvalidFileException, zipfile.BadZipFile, InvalidOperation, IndexError, KeyError, TypeError, ValueError):
+        # Archivo dañado, columnas faltantes o celdas con valores no numéricos.
         transaction.set_rollback(True)
-        return JsonResponse({'status': 'error', 'message': f'Error al importar Excel: {str(e)}'}, status=500)
+        logger.warning('Plantilla Excel PIF no válida (%s).', file.name, exc_info=True)
+        return JsonResponse({
+            'status': 'error',
+            'message': 'El archivo no corresponde a la plantilla PIF o contiene valores no válidos.',
+        }, status=400)
+    except Exception:
+        # Frontera de la API JSON: el cliente espera JSON, nunca la página HTML de error 500.
+        transaction.set_rollback(True)
+        logger.exception('Error inesperado al importar Excel PIF (%s).', file.name)
+        return JsonResponse({
+            'status': 'error',
+            'message': 'No se pudo importar el archivo. El error quedó registrado; contacte al administrador.',
+        }, status=500)
 
 
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
@@ -1251,22 +1328,8 @@ def eliminar_capacitacion_view(request, pk):
         if cap.participaciones.exists():
             messages.error(request, 'La capacitación conserva inscripciones y su historial.')
             return redirect('capacitaciones:detalle', pk=pk)
-        try:
-            from apps.core.models import AuditLog
-            ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '127.0.0.1'))
-            if ip and ',' in ip:
-                ip = ip.split(',')[0].strip()
-            AuditLog.objects.create(
-                usuario=request.user if request.user.is_authenticated else None,
-                tabla_afectada='capacitaciones',
-                registro_id=str(pk),
-                accion='DELETE',
-                detalles={'codigo': codigo, 'nombre': nombre},
-                ip_origen=ip[:45] if ip else '127.0.0.1',
-                user_agent=request.META.get('HTTP_USER_AGENT', '')[:250]
-            )
-        except Exception:
-            pass
+        from apps.core.views import registrar_log
+        registrar_log(request, 'DELETE', 'capacitaciones', pk, {'codigo': codigo, 'nombre': nombre})
 
         try:
             cap.delete()
@@ -1314,8 +1377,9 @@ def eliminar_evidencia_view(request, pk, evidencia_id):
         if evidencia.archivo:
             try:
                 evidencia.archivo.delete(save=False)
-            except Exception:
-                pass
+            except OSError:
+                # Se elimina el registro igualmente; el archivo huérfano queda trazado en el log.
+                logger.exception('No se pudo borrar el archivo de la evidencia %s.', evidencia.pk)
         evidencia.delete()
         messages.success(request, f"Evidencia digital '{nombre}' eliminada exitosamente.")
     return redirect('capacitaciones:detalle', pk=pk)

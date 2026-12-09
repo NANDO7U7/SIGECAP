@@ -1,27 +1,24 @@
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import io
 import json
-import threading
-from threading import Barrier
-from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError, close_old_connections, connection, transaction
-from django.test import TestCase, TransactionTestCase
+from django.db import connection
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from apps.catalogos.models import AreaFormacion, TipoModalidad
+from apps.core.codigos import previsualizar_codigo_capacitacion, siguiente_codigo_capacitacion
+from apps.core.models import ContadorCodigo
 from apps.personas.models import Persona
 
-from . import codigos
 from .models import Capacitacion
 
 
 class CodigosCapacitacionTests(TestCase):
-    """Pruebas de generación secuencial, savepoints y manejo de colisiones."""
+    """Pruebas de integración de las vistas de capacitaciones con apps.core.codigos."""
 
     @classmethod
     def setUpTestData(cls):
@@ -42,16 +39,16 @@ class CodigosCapacitacionTests(TestCase):
             fecha_fin=fecha,
         )
 
-    def test_siguiente_codigo_capacitacion_ignora_huecos_y_otros_anios(self):
+    def test_formularios_sugieren_codigo_sin_consumirlo_e_ignoran_huecos(self):
         anio_actual = timezone.now().year
-        c1 = self._crear_curso(f'CAP-{anio_actual}-001')
-        c2 = self._crear_curso(f'CAP-{anio_actual}-002')
-        self._crear_curso(f'CAP-{anio_actual}-003')
-        self._crear_curso('MANUAL-99')
-        self._crear_curso(f'CAP-{anio_actual - 2}-050')
+        c1 = self._crear_curso(f'CAP-{anio_actual}-001', fecha=date(anio_actual, 6, 1))
+        c2 = self._crear_curso(f'CAP-{anio_actual}-002', fecha=date(anio_actual, 6, 1))
+        self._crear_curso(f'CAP-{anio_actual}-003', fecha=date(anio_actual, 6, 1))
+        self._crear_curso('MANUAL-99', fecha=date(anio_actual, 6, 1))
+        self._crear_curso(f'CAP-{anio_actual - 2}-050', fecha=date(anio_actual - 2, 6, 1))
         c2.delete()
 
-        self.assertEqual(codigos.siguiente_codigo_capacitacion(anio_actual), f'CAP-{anio_actual}-004')
+        self.assertEqual(previsualizar_codigo_capacitacion(anio_actual), f'CAP-{anio_actual}-004')
 
         resp_crear = self.client.get(reverse('capacitaciones:crear'))
         self.assertEqual(resp_crear.status_code, 200)
@@ -60,6 +57,10 @@ class CodigosCapacitacionTests(TestCase):
         resp_duplicar = self.client.get(reverse('capacitaciones:duplicar', args=[c1.pk]))
         self.assertEqual(resp_duplicar.status_code, 200)
         self.assertEqual(resp_duplicar.context['nuevo_codigo'], f'CAP-{anio_actual}-004')
+
+        self.assertFalse(ContadorCodigo.objects.filter(prefijo='CAP', anio=anio_actual).exists())
+        self.assertEqual(siguiente_codigo_capacitacion(anio_actual), f'CAP-{anio_actual}-004')
+        self.assertEqual(ContadorCodigo.objects.get(prefijo='CAP', anio=anio_actual).ultimo_valor, 4)
 
     def test_guardar_pif_e_importar_excel_evitan_colision_tras_eliminaciones(self):
         for codigo in ('CAP-2026-001', 'CAP-2026-002', 'CAP-2026-003'):
@@ -81,7 +82,9 @@ class CodigosCapacitacionTests(TestCase):
         )
         self.assertEqual(resp_save.status_code, 200)
         self.assertEqual(resp_save.json()['data']['codigo'], 'CAP-2026-004')
-        self.assertTrue(Persona.objects.filter(codigo_empleado='DOC-0004', nombres='Lucía', apellidos='Morales').exists())
+        self.assertTrue(
+            Persona.objects.filter(codigo_empleado='DOC-0004', nombres='Lucía', apellidos='Morales').exists()
+        )
 
         import openpyxl
 
@@ -98,6 +101,13 @@ class CodigosCapacitacionTests(TestCase):
             row[10] = 'Mario Vega'
             row[11] = 'Docente Titular'
             ws.append(row)
+        row_2027 = [''] * 23
+        row_2027[0] = 'Curso'
+        row_2027[4] = 'Virtual'
+        row_2027[5] = 'Curso Anio Nuevo'
+        row_2027[7] = '2027-01-15'
+        row_2027[9] = 8
+        ws.append(row_2027)
 
         excel_bytes = io.BytesIO()
         wb.save(excel_bytes)
@@ -107,9 +117,10 @@ class CodigosCapacitacionTests(TestCase):
             {'excel_file': SimpleUploadedFile('lote.xlsx', excel_bytes.getvalue())},
         )
         self.assertEqual(resp_import.status_code, 200)
-        self.assertEqual(resp_import.json()['imported_count'], 2)
+        self.assertEqual(resp_import.json()['imported_count'], 3)
         self.assertTrue(Capacitacion.objects.filter(codigo='CAP-2026-005').exists())
         self.assertTrue(Capacitacion.objects.filter(codigo='CAP-2026-006').exists())
+        self.assertTrue(Capacitacion.objects.filter(codigo='CAP-2027-001').exists())
         self.assertEqual(Persona.objects.filter(nombres='Mario', apellidos='Vega').count(), 1)
         self.assertTrue(Persona.objects.filter(codigo_empleado='DOC-0005', nombres='Mario').exists())
 
@@ -134,127 +145,6 @@ class CodigosCapacitacionTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Persona.objects.filter(nombres='Laura', apellidos='Gómez').count(), 2)
-
-    def test_savepoint_mantiene_sana_transaccion_externa_tras_conflicto_codigo(self):
-        crear_real = Capacitacion.objects.create
-        intentos = []
-
-        def crear_con_colision(**kwargs):
-            intentos.append(kwargs['codigo'])
-            if len(intentos) == 1:
-                raise IntegrityError('UNIQUE constraint failed: capacitaciones.codigo')
-            return crear_real(**kwargs)
-
-        with transaction.atomic():
-            extra_area = AreaFormacion.objects.create(codigo='SP-AREA', nombre='Área Savepoint')
-            with patch.object(Capacitacion.objects, 'create', side_effect=crear_con_colision):
-                cap = codigos.crear_capacitacion_con_codigo(
-                    year=2026,
-                    nombre='Curso con Savepoint',
-                    area_formacion=extra_area,
-                    tipo_modalidad=self.modalidad,
-                    fecha_inicio=date(2026, 10, 1),
-                    fecha_fin=date(2026, 10, 1),
-                )
-
-        self.assertEqual(intentos, ['CAP-2026-001', 'CAP-2026-002'])
-        self.assertEqual(cap.codigo, 'CAP-2026-002')
-        self.assertTrue(AreaFormacion.objects.filter(codigo='SP-AREA').exists())
-        self.assertTrue(Capacitacion.objects.filter(codigo='CAP-2026-002').exists())
-
-    def test_integrity_error_ajeno_al_codigo_no_reintenta(self):
-        original = codigos.siguiente_codigo_capacitacion
-        llamadas = []
-
-        def contar(**kwargs):
-            llamadas.append(True)
-            return original(**kwargs)
-
-        with patch('apps.capacitaciones.codigos.siguiente_codigo_capacitacion', contar):
-            with self.assertRaises(IntegrityError):
-                codigos.crear_capacitacion_con_codigo(
-                    year=2026,
-                    nombre=None,
-                    area_formacion=self.area,
-                    tipo_modalidad=self.modalidad,
-                    fecha_inicio=date(2026, 10, 1),
-                    fecha_fin=date(2026, 10, 1),
-                )
-
-        self.assertEqual(len(llamadas), 1)
-
-
-class ConcurrenciaCodigosCapacitacionTests(TransactionTestCase):
-    """Pruebas multihilo de colisiones concurrentes para códigos CAP- y DOC-."""
-
-    def setUp(self):
-        self.area = AreaFormacion.objects.create(codigo='CONC-AREA', nombre='Área Concurrencia')
-        self.modalidad = TipoModalidad.objects.create(tipo='Taller', modalidad='Presencial')
-
-    def test_dos_capacitaciones_simultaneas_obtienen_codigos_distintos(self):
-        barrera = Barrier(2)
-        generar = codigos.siguiente_codigo_capacitacion
-        local = threading.local()
-
-        def candidato_con_barrera(**kwargs):
-            codigo = generar(**kwargs)
-            if not getattr(local, 'leyo', False):
-                local.leyo = True
-                barrera.wait(timeout=10)
-            return codigo
-
-        def crear(indice):
-            close_old_connections()
-            try:
-                cap = codigos.crear_capacitacion_con_codigo(
-                    year=2026,
-                    nombre=f'Concurrente {indice}',
-                    area_formacion=self.area,
-                    tipo_modalidad=self.modalidad,
-                    fecha_inicio=date(2026, 11, 1),
-                    fecha_fin=date(2026, 11, 1),
-                )
-                return cap.codigo
-            finally:
-                close_old_connections()
-
-        with patch('apps.capacitaciones.codigos.siguiente_codigo_capacitacion', candidato_con_barrera):
-            with ThreadPoolExecutor(max_workers=2) as executor:
-                resultados = list(executor.map(crear, range(2)))
-
-        self.assertEqual(set(resultados), {'CAP-2026-001', 'CAP-2026-002'})
-        self.assertEqual(Capacitacion.objects.count(), 2)
-
-    def test_dos_docentes_simultaneos_obtienen_codigos_distintos(self):
-        barrera = Barrier(2)
-        generar = codigos.siguiente_codigo_docente
-        local = threading.local()
-
-        def candidato_con_barrera(**kwargs):
-            codigo = generar(**kwargs)
-            if not getattr(local, 'leyo', False):
-                local.leyo = True
-                barrera.wait(timeout=10)
-            return codigo
-
-        def crear(indice):
-            close_old_connections()
-            try:
-                persona = codigos.crear_docente_con_codigo(
-                    nombres=f'Docente{indice}',
-                    apellidos='Concurrente',
-                    tipo_personal='Docente',
-                )
-                return persona.codigo_empleado
-            finally:
-                close_old_connections()
-
-        with patch('apps.capacitaciones.codigos.siguiente_codigo_docente', candidato_con_barrera):
-            with ThreadPoolExecutor(max_workers=2) as executor:
-                resultados = list(executor.map(crear, range(2)))
-
-        self.assertEqual(set(resultados), {'DOC-0001', 'DOC-0002'})
-        self.assertEqual(Persona.objects.count(), 2)
 
 
 class IndicesModelosTests(TestCase):
