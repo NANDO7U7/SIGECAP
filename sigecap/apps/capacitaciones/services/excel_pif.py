@@ -234,7 +234,7 @@ def _importar_hoja_registro(request, wb):
     for row in ws.iter_rows(min_row=2, values_only=True):
         if not row or not any(row):
             continue
-        row = completar_fila(row, len(ENCABEZADOS_REGISTRO))
+        row = tuple(desanitizar_celda(valor) for valor in completar_fila(row, len(ENCABEZADOS_REGISTRO)))
         tipo = _texto(row[0])
         nombre_evento = _texto(row[5])
 
@@ -335,6 +335,19 @@ def sanitizar_celda(valor):
     """
     if isinstance(valor, str) and valor.startswith(PREFIJOS_FORMULA):
         return "'" + valor
+    return valor
+
+
+def desanitizar_celda(valor):
+    """Inversa de sanitizar_celda() para la importación de un Excel exportado.
+
+    Quita SOLO el primer apóstrofo y solo si va seguido de = + - @ tabulador o retorno de
+    carro, de modo que '=HYPERLINK(...) vuelve a ser =HYPERLINK(...) en la base de datos
+    (la exportación lo volverá a proteger). Cualquier otro texto que empiece por apóstrofo,
+    como 'Taller', se conserva tal cual.
+    """
+    if isinstance(valor, str) and valor.startswith("'") and valor[1:].startswith(PREFIJOS_FORMULA):
+        return valor[1:]
     return valor
 
 

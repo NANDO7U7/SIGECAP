@@ -199,8 +199,10 @@ en el log (`WARNING`). La regla de montos no cambia: importar importes exige
 En la exportación, `sanitizar_celda()` antepone `'` a todo texto que empiece por
 `=`, `+`, `-`, `@`, tabulador o retorno de carro (inyección de fórmulas). Números
 y fechas no se tocan. Las 7 columnas de montos (16-22) conservan su posición y
-quedan vacías sin `costos.view_gastocapacitacion`. Si un archivo exportado se
-vuelve a importar, el apóstrofo se conserva como texto en el dato importado.
+quedan vacías sin `costos.view_gastocapacitacion`. Al reimportar un archivo
+exportado, `desanitizar_celda()` quita solo ese primer apóstrofo cuando va seguido
+de uno de esos caracteres, así el dato vuelve exacto a la base (y se protege de
+nuevo al exportarlo). Un texto como `'Taller'` no cambia.
 
 ## seed_users retirado
 
