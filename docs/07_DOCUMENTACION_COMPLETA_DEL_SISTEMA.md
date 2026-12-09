@@ -233,7 +233,7 @@ python manage.py check
 ## 6. Guía de Instalación y Puesta en Marcha
 
 ### 6.1 Requisitos Previos
-* **Python 3.11+** instalado.
+* **Python 3.12 o posterior** instalado.
 * **Git** (opcional para control de versiones).
 * **Docker Desktop** (opcional para despliegue con base de datos PostgreSQL).
 
@@ -245,7 +245,8 @@ python manage.py check
 
 2. **Instalar dependencias necesarias:**
    ```powershell
-   python -m pip install -r requirements.txt
+   python -m pip install --require-hashes -r requirements.lock
+   python -m pip check
    ```
 
 3. **Ejecutar migraciones de base de datos:**

@@ -19,11 +19,10 @@ concurrency:
 
 env:
   PYTHON_VERSION: '3.12'
+  UV_VERSION: '0.13.13'
   # Usuario y base de CI: variables de repositorio opcionales, con valores por defecto no sensibles.
-  DB_NAME: ${{ vars.CI_DB_NAME || 'sigecap_ci' }}
-  DB_USER: ${{ vars.CI_DB_USER || 'sigecap_ci' }}
-  DB_HOST: localhost
-  DB_PORT: '5432'
+  SIGECAP_CI_DB_NAME: ${{ vars.CI_DB_NAME || 'sigecap_ci' }}
+  SIGECAP_CI_DB_USER: ${{ vars.CI_DB_USER || 'sigecap_ci' }}
   PIP_DISABLE_PIP_VERSION_CHECK: '1'
 
 jobs:
@@ -56,7 +55,7 @@ jobs:
           --health-retries 10
 
     env:
-      DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+      SIGECAP_CI_DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
       DJANGO_SETTINGS_MODULE: sigecap.ci_settings
 
     steps:
@@ -66,16 +65,24 @@ jobs:
         with:
           persist-credentials: false
 
-      # 2) Python 3.12 con caché de pip indexada por el archivo de requisitos.
+      # 2) Python 3.12 con caché de pip indexada por el lock.
       - name: Instalar Python ${{ env.PYTHON_VERSION }}
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: sigecap/requirements.txt
+          cache-dependency-path: sigecap/requirements.lock
+
+      - name: Validar consistencia del lock
+        run: |
+          python -m pip install "uv==$UV_VERSION"
+          uv --no-config pip compile --universal --python-version "$PYTHON_VERSION" --generate-hashes --no-header --output-file requirements.lock requirements.txt --quiet
+          git diff --exit-code -- requirements.lock
 
       - name: Instalar dependencias
-        run: python -m pip install -r requirements.txt
+        run: |
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip check
 
       # 3a) Comprobaciones del sistema de Django con la configuración de CI (PostgreSQL).
       - name: manage.py check
@@ -101,28 +108,9 @@ jobs:
       - name: Pruebas
         run: python manage.py test --noinput -v 2
 
-      # 5) check --deploy con un entorno de producción simulado. SECRET_KEY (y DB_PASSWORD, si el
-      #    servicio va sin contraseña) se generan al vuelo, se enmascaran y no se guardan: el
-      #    perfil de producción los exige, pero check --deploy no abre la base de datos.
-      #    Los avisos se muestran; solo los errores hacen fallar el paso.
+      # 5) Verificador compartido. Solo admite los dos avisos HSTS acordados.
       - name: check --deploy (producción simulada)
-        env:
-          DJANGO_SETTINGS_MODULE: sigecap.settings
-          SIGECAP_ENV: production
-          DEBUG: 'False'
-          ALLOWED_HOSTS: sigecap.example.org
-          USE_POSTGRES: 'True'
-          SIGECAP_LOG_DIR: ${{ runner.temp }}/sigecap-logs
-        run: |
-          SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(64))')"
-          echo "::add-mask::$SECRET_KEY"
-          export SECRET_KEY
-          if [ -z "$DB_PASSWORD" ]; then
-            DB_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
-            echo "::add-mask::$DB_PASSWORD"
-            export DB_PASSWORD
-          fi
-          python manage.py check --deploy --fail-level ERROR
+        run: python ../.agents/verificar-despliegue.py
 
   # 6) Análisis de seguridad informativo: informa en el resumen del job, nunca lo hace fallar.
   seguridad:
@@ -143,23 +131,25 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: sigecap/requirements.txt
+          cache-dependency-path: sigecap/requirements.lock
 
       - name: Instalar herramientas
-        run: python -m pip install pip-audit bandit
+        run: python -m pip install pip-audit==2.10.1 bandit==1.9.4
 
-      # Vulnerabilidades conocidas (CVE/OSV) en las dependencias declaradas.
+      # Vulnerabilidades conocidas (CVE/OSV) en las versiones del lock.
       - name: pip-audit
+        shell: bash
         continue-on-error: true
         run: |
           { echo '## pip-audit'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           status=0
-          python -m pip_audit -r requirements.txt --progress-spinner off 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          python -m pip_audit --require-hashes -r requirements.lock --progress-spinner off 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
       # Análisis estático del código de la aplicación (sin pruebas ni migraciones generadas).
       - name: bandit
+        shell: bash
         continue-on-error: true
         run: |
           { echo '## bandit'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
