@@ -27,7 +27,12 @@ from apps.core.codigos import (
     siguiente_codigo_capacitacion,
     siguiente_codigo_persona,
 )
-from .forms import EvidenciaForm
+from .forms import (
+    CapacitacionForm,
+    DuplicarCapacitacionForm,
+    EvidenciaForm,
+    primer_mensaje_error,
+)
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
@@ -37,7 +42,6 @@ from apps.costos.models import GastoCapacitacion
 logger = logging.getLogger(__name__)
 
 MENSAJE_ERROR_DATOS = 'Revise los datos ingresados: hay valores no válidos o duplicados.'
-MENSAJE_ERROR_NUMERICO = 'Las horas y el cupo deben ser números enteros.'
 
 
 def mensaje_validacion(error):
@@ -235,77 +239,70 @@ def detalle_capacitacion(request, pk):
     return render(request, 'capacitaciones/detalle.html', context)
 
 
+def _contexto_formulario_capacitacion(form, accion, next_code, capacitacion=None):
+    """Construye el contexto compartido de crear y editar capacitaciones."""
+    facultades_raw = form['facultades'].value() or []
+    context = {
+        'form': form,
+        'areas': form.fields['area_formacion'].queryset,
+        'tipos_modalidad': form.fields['tipo_modalidad'].queryset,
+        'proveedores': form.fields['proveedor'].queryset,
+        'proyectos': form.fields['proyecto'].queryset,
+        'facultades': form.fields['facultades'].queryset,
+        'facultades_seleccionadas': list(facultades_raw),
+        'next_code': next_code,
+        'accion': accion,
+    }
+    if capacitacion is not None:
+        context['capacitacion'] = capacitacion
+    return context
+
+
+def _procesar_formulario_capacitacion(request, form, mensaje_exito, contexto_log, al_guardar=None):
+    """Valida, guarda y reporta errores uniformemente en formularios de Capacitacion."""
+    if not form.is_valid():
+        messages.error(request, primer_mensaje_error(form))
+        return None
+    try:
+        with transaction.atomic():
+            cap = form.save()
+            if al_guardar is not None:
+                al_guardar(cap)
+        messages.success(request, mensaje_exito.format(nombre=cap.nombre))
+        return redirect('capacitaciones:detalle', pk=cap.id)
+    except ValidationError as error:
+        mensaje = mensaje_validacion(error)
+        form.add_error(None, mensaje)
+        messages.error(request, mensaje)
+    except IntegrityError:
+        logger.warning('Conflicto de integridad al %s.', contexto_log, exc_info=True)
+        form.add_error(None, MENSAJE_ERROR_DATOS)
+        messages.error(request, MENSAJE_ERROR_DATOS)
+    return None
+
+
 @permission_required('capacitaciones.add_capacitacion', raise_exception=True)
 def crear_capacitacion(request):
     """
     Formulario de registro de una nueva capacitación.
     """
-
+    form = CapacitacionForm(
+        initial={'horas_duracion': 20, 'cupo_maximo': 35, 'estado': 'Planificada'}
+    )
     if request.method == 'POST':
-        codigo = (request.POST.get('codigo') or '').strip()
-        nombre = request.POST.get('nombre')
-        descripcion = request.POST.get('descripcion')
-        area_id = request.POST.get('area_formacion')
-        tipo_mod_id = request.POST.get('tipo_modalidad')
-        proveedor_id = request.POST.get('proveedor')
-        proyecto_id = request.POST.get('proyecto')
-        horas = request.POST.get('horas_duracion') or 1
-        fecha_inicio = request.POST.get('fecha_inicio')
-        fecha_fin = request.POST.get('fecha_fin')
-        estado = request.POST.get('estado', 'Planificada')
-        lugar = request.POST.get('lugar_o_enlace')
-        cupo = request.POST.get('cupo_maximo') or 30
-        facultades_ids = request.POST.getlist('facultades')
-
-        try:
-            with transaction.atomic():
-                datos_cap = {
-                    'nombre': nombre,
-                    'descripcion': descripcion,
-                    'area_formacion_id': area_id,
-                    'tipo_modalidad_id': tipo_mod_id,
-                    'proveedor_id': proveedor_id if proveedor_id else None,
-                    'proyecto_id': proyecto_id if proyecto_id else None,
-                    'horas_duracion': int(horas),
-                    'fecha_inicio': fecha_inicio,
-                    'fecha_fin': fecha_fin,
-                    'estado': estado,
-                    'lugar_o_enlace': lugar,
-                    'cupo_maximo': int(cupo),
-                }
-                codigo_final = codigo or siguiente_codigo_capacitacion(anio_desde_fecha(fecha_inicio))
-                cap = Capacitacion.objects.create(codigo=codigo_final, **datos_cap)
-                if facultades_ids:
-                    cap.facultades.set(facultades_ids)
-
-            messages.success(request, f"Capacitación '{nombre}' registrada exitosamente.")
-            return redirect('capacitaciones:detalle', pk=cap.id)
-        except ValueError:
-            messages.error(request, MENSAJE_ERROR_NUMERICO)
-        except ValidationError as error:
-            messages.error(request, mensaje_validacion(error))
-        except IntegrityError:
-            logger.warning('Conflicto de integridad al crear capacitación (código=%r).', codigo, exc_info=True)
-            messages.error(request, MENSAJE_ERROR_DATOS)
-
-    areas = AreaFormacion.objects.filter(activo=True)
-    tipos_modalidad = TipoModalidad.objects.filter(activo=True)
-    proveedores = Proveedor.objects.filter(activo=True)
-    proyectos = Proyecto.objects.filter(activo=True)
-    facultades = Facultad.objects.filter(activo=True)
+        form = CapacitacionForm(request.POST)
+        respuesta = _procesar_formulario_capacitacion(
+            request,
+            form,
+            "Capacitación '{nombre}' registrada exitosamente.",
+            f"crear capacitación (nombre={form.data.get('nombre')!r})",
+        )
+        if respuesta is not None:
+            return respuesta
 
     # Sugerir siguiente código sin consumir el contador
     next_code = previsualizar_codigo_capacitacion()
-
-    context = {
-        'areas': areas,
-        'tipos_modalidad': tipos_modalidad,
-        'proveedores': proveedores,
-        'proyectos': proyectos,
-        'facultades': facultades,
-        'next_code': next_code,
-        'accion': 'Crear',
-    }
+    context = _contexto_formulario_capacitacion(form, 'Crear', next_code=next_code)
     return render(request, 'capacitaciones/crear_editar.html', context)
 
 
@@ -317,75 +314,26 @@ def editar_capacitacion(request, pk):
     """
     cap = get_object_or_404(
         Capacitacion.objects.select_related('area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'),
-        pk=pk
+        pk=pk,
     )
-
-
+    form = CapacitacionForm(instance=cap)
     if request.method == 'POST':
-        codigo = request.POST.get('codigo')
-        nombre = request.POST.get('nombre')
-        descripcion = request.POST.get('descripcion')
-        area_id = request.POST.get('area_formacion')
-        tipo_mod_id = request.POST.get('tipo_modalidad')
-        proveedor_id = request.POST.get('proveedor')
-        proyecto_id = request.POST.get('proyecto')
-        horas = request.POST.get('horas_duracion') or 1
-        fecha_inicio = request.POST.get('fecha_inicio')
-        fecha_fin = request.POST.get('fecha_fin')
-        estado = request.POST.get('estado', cap.estado)
-        lugar = request.POST.get('lugar_o_enlace')
-        cupo = request.POST.get('cupo_maximo') or 30
-        facultades_ids = request.POST.getlist('facultades')
+        form = CapacitacionForm(request.POST, instance=cap)
+        respuesta = _procesar_formulario_capacitacion(
+            request,
+            form,
+            "Capacitación '{nombre}' actualizada exitosamente.",
+            f'editar capacitación {cap.pk}',
+        )
+        if respuesta is not None:
+            return respuesta
 
-        try:
-            # Atómico: los datos generales y las facultades se guardan juntos o nada.
-            with transaction.atomic():
-                cap.codigo = codigo
-                cap.nombre = nombre
-                cap.descripcion = descripcion
-                cap.area_formacion_id = area_id
-                cap.tipo_modalidad_id = tipo_mod_id
-                cap.proveedor_id = proveedor_id if proveedor_id else None
-                cap.proyecto_id = proyecto_id if proyecto_id else None
-                cap.horas_duracion = int(horas)
-                cap.fecha_inicio = fecha_inicio
-                cap.fecha_fin = fecha_fin
-                cap.estado = estado
-                cap.lugar_o_enlace = lugar
-                cap.cupo_maximo = int(cupo)
-                cap.save()
-
-                if facultades_ids:
-                    cap.facultades.set(facultades_ids)
-
-            messages.success(request, f"Capacitación '{nombre}' actualizada exitosamente.")
-            return redirect('capacitaciones:detalle', pk=cap.id)
-        except ValueError:
-            messages.error(request, MENSAJE_ERROR_NUMERICO)
-        except ValidationError as error:
-            messages.error(request, mensaje_validacion(error))
-        except IntegrityError:
-            logger.warning('Conflicto de integridad al editar capacitación %s.', cap.pk, exc_info=True)
-            messages.error(request, MENSAJE_ERROR_DATOS)
-
-    areas = AreaFormacion.objects.filter(activo=True)
-    tipos_modalidad = TipoModalidad.objects.filter(activo=True)
-    proveedores = Proveedor.objects.filter(activo=True)
-    proyectos = Proyecto.objects.filter(activo=True)
-    facultades = Facultad.objects.filter(activo=True)
-    facultades_seleccionadas = list(cap.facultades.values_list('id', flat=True))
-
-    context = {
-        'capacitacion': cap,
-        'areas': areas,
-        'tipos_modalidad': tipos_modalidad,
-        'proveedores': proveedores,
-        'proyectos': proyectos,
-        'facultades': facultades,
-        'facultades_seleccionadas': facultades_seleccionadas,
-        'next_code': cap.codigo,
-        'accion': 'Editar',
-    }
+    context = _contexto_formulario_capacitacion(
+        form,
+        'Editar',
+        next_code=cap.codigo,
+        capacitacion=cap,
+    )
     return render(request, 'capacitaciones/crear_editar.html', context)
 
 
@@ -394,61 +342,40 @@ def duplicar_capacitacion(request, pk):
     """
     Duplica/Clona una capacitación existente para crear rápidamente una nueva edición en segundos.
     """
-
     original = get_object_or_404(Capacitacion, pk=pk)
-    
-    # Sugerir nuevo código para la réplica sin consumir el contador
-    nuevo_codigo = previsualizar_codigo_capacitacion()
+    form = DuplicarCapacitacionForm(
+        initial={'nombre': f'{original.nombre} (Edición {timezone.now().year})'}
+    )
 
     if request.method == 'POST':
-        nuevo_nombre = request.POST.get('nombre', f"{original.nombre} (Nueva Edición)")
-        codigo_enviado = (request.POST.get('codigo') or '').strip()
-        fecha_inicio = request.POST.get('fecha_inicio', original.fecha_inicio)
-        fecha_fin = request.POST.get('fecha_fin', original.fecha_fin)
-        
-        try:
-            with transaction.atomic():
-                datos_replica = {
-                    'nombre': nuevo_nombre,
-                    'descripcion': original.descripcion,
-                    'area_formacion': original.area_formacion,
-                    'tipo_modalidad': original.tipo_modalidad,
-                    'proveedor': original.proveedor,
-                    'proyecto': original.proyecto,
-                    'horas_duracion': original.horas_duracion,
-                    'fecha_inicio': fecha_inicio,
-                    'fecha_fin': fecha_fin,
-                    'estado': 'Planificada',
-                    'lugar_o_enlace': original.lugar_o_enlace,
-                    'cupo_maximo': original.cupo_maximo,
-                }
-                codigo_final = codigo_enviado or siguiente_codigo_capacitacion(anio_desde_fecha(fecha_inicio))
-                nueva_cap = Capacitacion.objects.create(codigo=codigo_final, **datos_replica)
-                # Copiar facultades destinatarias
-                nueva_cap.facultades.set(original.facultades.all())
+        replica = Capacitacion(
+            descripcion=original.descripcion,
+            area_formacion=original.area_formacion,
+            tipo_modalidad=original.tipo_modalidad,
+            proveedor=original.proveedor,
+            proyecto=original.proyecto,
+            horas_duracion=original.horas_duracion,
+            estado='Planificada',
+            lugar_o_enlace=original.lugar_o_enlace,
+            cupo_maximo=original.cupo_maximo,
+        )
+        form = DuplicarCapacitacionForm(request.POST, instance=replica)
+        respuesta = _procesar_formulario_capacitacion(
+            request,
+            form,
+            "¡Capacitación duplicada exitosamente! Se ha creado '{nombre}'.",
+            f'duplicar capacitación {original.pk}',
+            al_guardar=lambda nueva_cap: nueva_cap.facultades.set(original.facultades.all()),
+        )
+        if respuesta is not None:
+            return respuesta
 
-            messages.success(request, f"¡Capacitación duplicada exitosamente! Se ha creado '{nueva_cap.nombre}'.")
-            return redirect('capacitaciones:detalle', pk=nueva_cap.id)
-        except ValidationError as error:
-            messages.error(request, mensaje_validacion(error))
-        except IntegrityError:
-            logger.warning('Conflicto de integridad al duplicar capacitación %s.', original.pk, exc_info=True)
-            messages.error(request, MENSAJE_ERROR_DATOS)
-
-    areas = AreaFormacion.objects.filter(activo=True)
-    tipos_modalidad = TipoModalidad.objects.filter(activo=True)
-    proveedores = Proveedor.objects.filter(activo=True)
-    proyectos = Proyecto.objects.filter(activo=True)
-    facultades = Facultad.objects.filter(activo=True)
-
+    # Sugerir nuevo código para la réplica sin consumir el contador
+    nuevo_codigo = previsualizar_codigo_capacitacion()
     context = {
+        'form': form,
         'original': original,
         'nuevo_codigo': nuevo_codigo,
-        'areas': areas,
-        'tipos_modalidad': tipos_modalidad,
-        'proveedores': proveedores,
-        'proyectos': proyectos,
-        'facultades': facultades,
     }
     return render(request, 'capacitaciones/duplicar.html', context)
 
