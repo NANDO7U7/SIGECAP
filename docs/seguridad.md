@@ -241,10 +241,17 @@ Supuestos: las horas, la satisfacción y el número de participantes no son
 montos; el presupuesto aprobado por proyecto sí lo es. Editar montos exige
 además los permisos de escritura de costos (ver «PIF: montos al guardar»).
 
-Sin proyectos registrados, la Consola PIF no inventa presupuestos (D13): el
-diccionario de proyectos va vacío. Pendiente para la Tarea 8c: el JavaScript de
-`sistema_gestion.html` todavía muestra un presupuesto de 2000 para un código de
-proyecto sin datos.
+La Consola PIF no inventa presupuestos (D13). El backend envía los proyectos
+activos y los inactivos que usan los eventos mostrados, con su presupuesto real.
+En el control presupuestario:
+
+| Caso | Se muestra |
+|---|---|
+| Presupuesto positivo | Aprobado, disponible, invertido, porcentaje y barra. |
+| Presupuesto cero | Aprobado $0.00, disponible real e invertido, sin porcentaje ni barra. |
+| Proyecto inactivo | Igual que su presupuesto real, con la marca «(inactivo)». |
+| Código sin proyecto registrado o evento sin código | «Monto aprobado: no registrado» e invertido, sin disponible ni porcentaje. |
+| Usuario sin autorización financiera | Nada: no se calcula ni se renderiza ningún monto. |
 
 ### Validación de montos
 
@@ -253,12 +260,20 @@ el catálogo de proyectos y Django Admin, sin validadores de modelo (sin migraci
 los registros históricos no cambian). Se trabaja con `Decimal`, sin pasar por
 `float`. Se rechazan booleanos, nulos, listas, diccionarios, texto no numérico,
 NaN, Infinity, negativos, más de dos decimales (sin redondeo) y valores sobre el
-máximo. La cadena vacía o el cero equivalen a «sin rubro» cuando el campo viene.
+límite. La cadena vacía o el cero equivalen a «sin rubro» cuando el campo viene.
 
-El máximo vigente es el técnico de cada columna (gastos 9.999.999.999,99;
-presupuestos 999.999.999.999,99), que evita desbordamientos. **El límite
-institucional (decisión D4) está pendiente de confirmación de Fernando**: se
-configurará en `LIMITE_INSTITUCIONAL_GASTO` y `LIMITE_INSTITUCIONAL_PRESUPUESTO`.
+Límite institucional (decisión D4): **1.000.000,00 USD por campo monetario
+individual**, inclusivo, en `MAX_MONTO_INSTITUCIONAL`. Rige para cada rubro de
+gasto de la Consola PIF y del Excel, los montos planificado y ejecutado, el
+presupuesto de cada proyecto y cada presupuesto anual. Los totales, sumas e
+informes no tienen límite: dos gastos de 750.000,00 suman 1.500.000,00. Los
+`DecimalField` conservan su capacidad técnica (12 y 14 dígitos), sin migración.
+
+Los registros históricos superiores al límite no se modifican. Un importe ya
+guardado que se reenvía sin cambios en el mismo campo (formularios de Django
+Admin, edición de proyectos del panel, o los seis montos que la consola reenvía al
+guardar) no impide guardar el resto; cualquier cambio de ese importe, o llevarlo a
+otro rubro u otro registro, se valida con el límite.
 
 ### Eliminaciones, archivos y bitácora
 
@@ -402,6 +417,11 @@ no existe aún el directorio local de estáticos recopilados.
   requieren validación en ese entorno. No se ejecutó un despliegue.
 - En Windows, la ejecución E2E necesitó detener el servidor temporal propio al
   finalizar para que terminara el runner; no quedó escuchando en el puerto 8091.
+- La Consola PIF serializa un evento sin proyecto con el código `IGA004`; si ese
+  proyecto existe, el gasto del evento se suma a su presupuesto. Detectado en la
+  Tarea 8b y no corregido (fuera del alcance autorizado).
+- La Consola PIF crea un proyecto desconocido con un presupuesto inicial de
+  2000,00 (contrato anterior a la Tarea 8b, no modificado).
 
 ## Archivos de esta corrección
 
