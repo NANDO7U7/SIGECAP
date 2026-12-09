@@ -132,6 +132,24 @@ Asignación:
 3. Un usuario sin grupo ni permisos recibe 403 al entrar (el inicio es el
    dashboard). Asigne un grupo al crear cada cuenta.
 
+### Montos y costos
+
+Solo quien tiene `costos.view_gastocapacitacion` ve cifras: el grupo
+Administrador, o cualquier rol al que se sume «Consulta financiera». Sin ese
+permiso, el servidor no calcula ni envía montos (no basta con ocultarlos en la
+plantilla):
+
+| Vista | Sin permiso de montos |
+| --- | --- |
+| Dashboard | No se calcula el gasto ejecutado; la tarjeta no se muestra. |
+| Consola PIF | Los eventos llegan sin las claves de montos, `proyectos_json` va vacío (sin el presupuesto de reserva) y se ocultan la tarjeta de inversión, la columna, la pestaña de presupuesto y la sección de costos del formulario. |
+| Detalle | No se consultan los gastos. |
+| Exportar Excel | Las siete columnas de costos quedan vacías; se conserva el formato de la plantilla para reimportarla. La hoja de participantes nunca lleva montos. |
+
+Supuestos: las horas, la satisfacción y el número de participantes no son
+montos; el presupuesto aprobado por proyecto sí lo es. Editar montos exige
+además los permisos de escritura de costos (ver «PIF: montos al guardar»).
+
 El menú de `base.html` y los botones «Nueva Capacitación» solo se muestran si la
 vista destino los autorizaría; para Catálogos y Panel se usa la misma regla que
 la vista (`admin_panel_tabs`, `can_view_catalogs`), que incluye `is_staff`.

@@ -17,8 +17,9 @@ from apps.personas.models import Persona
 class DashboardTests(TestCase):
     def setUp(self):
         reader = get_user_model().objects.create_user('dashboard_reader')
-        # Permiso mínimo del dashboard.
-        reader.user_permissions.add(Permission.objects.get(codename='view_capacitacion'))
+        # Permisos mínimos: dashboard y, como estas pruebas verifican importes, montos.
+        reader.user_permissions.add(*Permission.objects.filter(
+            codename__in=['view_capacitacion', 'view_gastocapacitacion']))
         self.client.force_login(reader)
         self.year = timezone.localdate().year
 

@@ -17,7 +17,7 @@ from apps.costos.models import GastoCapacitacion
 from apps.core.models import AuditLog
 from django.core.exceptions import PermissionDenied, ValidationError
 from .permissions import (
-    CATALOG_MODELS, CATALOG_ACTIONS, admin_panel_tabs, visible_catalog,
+    CATALOG_MODELS, CATALOG_ACTIONS, admin_panel_tabs, puede_ver_montos, visible_catalog,
     require_administrative_permission, administrative_permission_required,
 )
 
@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def dashboard_view(request):
     """Historical indicators and current-calendar-year trends from stored records."""
+    ver_montos = puede_ver_montos(request.user)
     formaciones = Capacitacion.objects.filter(estado__in=['En Curso', 'Finalizada'])
     aprobaciones = Participacion.objects.filter(Participacion.acreditadas())
     encuestas = EncuestaSatisfaccion.objects.aggregate(
@@ -71,8 +72,12 @@ def dashboard_view(request):
         'total_horas': formaciones.aggregate(total=Sum('horas_duracion'))['total'] or 0,
         'total_horas_completadas': Participacion.objects.aggregate(total=Sum('horas_completadas'))['total'] or 0,
         'total_horas_acreditadas': aprobaciones.aggregate(total=Sum('horas_acreditadas'))['total'] or 0,
-        'presupuesto_ejecutado': GastoCapacitacion.objects.filter(estado='Ejecutado')
-            .aggregate(total=Sum('monto_ejecutado'))['total'] or 0,
+        # Sin permiso de montos la cifra no se calcula ni llega a la plantilla.
+        'puede_ver_montos': ver_montos,
+        'presupuesto_ejecutado': (
+            GastoCapacitacion.objects.filter(estado='Ejecutado')
+            .aggregate(total=Sum('monto_ejecutado'))['total'] or 0
+        ) if ver_montos else None,
         'satisfaccion_promedio': round(promedio, 1) if promedio is not None else None,
         'pct_satisfaccion': round(promedio / 5 * 100, 1) if promedio is not None else None,
         'total_encuestas': encuestas['total'],

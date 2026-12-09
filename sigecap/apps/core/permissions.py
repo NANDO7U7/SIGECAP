@@ -71,6 +71,14 @@ def record_get_or_create(request, model, **kwargs):
         return model.objects.get_or_create(**kwargs)
 
 
+PERMISO_VER_MONTOS = 'costos.view_gastocapacitacion'
+
+
+def puede_ver_montos(user):
+    """Montos y costos: sin este permiso no se calculan ni se envían cifras al cliente."""
+    return user.has_perm(PERMISO_VER_MONTOS)
+
+
 def pif_user_profile(user):
     can_create = user.has_perm('capacitaciones.add_capacitacion')
     can_edit = user.has_perm('capacitaciones.change_capacitacion')
@@ -84,7 +92,8 @@ def pif_user_profile(user):
     return {'username': user.username, 'nombre': user.get_full_name() or user.username,
             'rol': role, 'label': label, 'can_create': can_create,
             'can_edit': can_edit, 'can_delete': can_delete,
-            'can_edit_costos': puede_editar_montos(user)}
+            'can_edit_costos': puede_editar_montos(user),
+            'can_view_costos': puede_ver_montos(user)}
 
 
 PERMISOS_EDITAR_MONTOS = (

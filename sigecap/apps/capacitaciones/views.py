@@ -17,8 +17,10 @@ from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
 from apps.core.money import USD_EXCEL_FORMAT
-from apps.core.permissions import catalog_get_or_create, require_administrative_permission, pif_user_profile
-from apps.core.permissions import puede_editar_montos
+from apps.core.permissions import (
+    catalog_get_or_create, pif_user_profile, puede_editar_montos, puede_ver_montos,
+    require_administrative_permission,
+)
 from django.http import Http404, JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
@@ -179,7 +181,9 @@ def detalle_capacitacion(request, pk):
         for part in participaciones
     })
     evidencias = capacitacion.evidencias.all()
-    gastos = capacitacion.gastos.all()
+    # Sin permiso de montos no se consultan los gastos.
+    ver_montos = puede_ver_montos(request.user)
+    gastos = capacitacion.gastos.all() if ver_montos else capacitacion.gastos.none()
     personas_disponibles = Persona.objects.filter(activo=True).exclude(participaciones__capacitacion=capacitacion)
     
     # Encuestas de Satisfacción
@@ -218,6 +222,7 @@ def detalle_capacitacion(request, pk):
         'puede_ver_historial_horas': puede_ver_historial(request.user),
         'evidencias': evidencias,
         'gastos': gastos,
+        'puede_ver_montos': ver_montos,
         'personas_disponibles': personas_disponibles,
         'encuestas': encuestas,
         'total_encuestas': total_encuestas,
@@ -653,9 +658,18 @@ def responder_encuesta(request, pk):
 # CONSOLA INTEGRAL UGB · PIF (CONECTADA A POSTGRESQL)
 # ==============================================================================
 
-def serialize_capacitacion_pif(c):
-    gastos = {g.rubro: float(g.monto_ejecutado) for g in c.gastos.all()}
-    otro_gasto = c.gastos.filter(rubro='Otro').first()
+# Claves de montos del PIF: solo se calculan y envían con puede_ver_montos().
+CAMPOS_MONTOS_PIF = (
+    'costo_publicado', 'inv_honorarios', 'inv_materiales', 'viaticos_alimentacion',
+    'gastos_transporte', 'gastos_alojamiento', 'total_invertido',
+)
+
+
+def montos_capacitacion_pif(c):
+    """Montos de una capacitación por rubro. Usa los gastos precargados (prefetch) si los hay."""
+    lista_gastos = list(c.gastos.all())
+    gastos = {g.rubro: float(g.monto_ejecutado) for g in lista_gastos}
+    otro_gasto = next((g for g in lista_gastos if g.rubro == 'Otro'), None)
     costo_pub = float(otro_gasto.monto_planificado if otro_gasto else 0.0)
     if costo_pub == 0.0 and otro_gasto:
         costo_pub = float(otro_gasto.monto_ejecutado)
@@ -667,7 +681,23 @@ def serialize_capacitacion_pif(c):
     gast_aloj = gastos.get('Viáticos y Hospedaje', 0.0)
     suma_rubros = inv_hon + inv_mat + viat_alim + gast_trans + gast_aloj
     total_inv = suma_rubros if suma_rubros > 0 else (costo_pub if costo_pub > 0 else 0.0)
+    return {
+        'costo_publicado': costo_pub,
+        'inv_honorarios': inv_hon,
+        'inv_materiales': inv_mat,
+        'viaticos_alimentacion': viat_alim,
+        'gastos_transporte': gast_trans,
+        'gastos_alojamiento': gast_aloj,
+        'total_invertido': total_inv,
+    }
 
+
+def serialize_capacitacion_pif(c, *, incluir_montos):
+    """Serializa una capacitación para la Consola PIF y el Excel.
+
+    incluir_montos es obligatorio a propósito: cada llamada decide según puede_ver_montos().
+    Sin él, la respuesta no contiene ninguna clave de CAMPOS_MONTOS_PIF.
+    """
     asistentes = []
     for part in c.participaciones.all():
         if part.estado_asistencia == 'Cancelado':
@@ -694,7 +724,7 @@ def serialize_capacitacion_pif(c):
         else:
             comentarios = c.observaciones
 
-    return {
+    datos = {
         'id': str(c.id),
         'codigo': c.codigo,
         'tipo': c.tipo_modalidad.tipo if c.tipo_modalidad else 'Taller',
@@ -715,15 +745,11 @@ def serialize_capacitacion_pif(c):
         'codigo_proyecto': c.proyecto.codigo if c.proyecto else 'IGA004',
         'area_pif': c.area_formacion.nombre if c.area_formacion else 'Especialidad',
         'estado': c.estado,
-        'costo_publicado': costo_pub,
-        'inv_honorarios': inv_hon,
-        'inv_materiales': inv_mat,
-        'viaticos_alimentacion': viat_alim,
-        'gastos_transporte': gast_trans,
-        'gastos_alojamiento': gast_aloj,
-        'total_invertido': total_inv,
         'comentarios': comentarios
     }
+    if incluir_montos:
+        datos.update(montos_capacitacion_pif(c))
+    return datos
 
 
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
@@ -733,21 +759,24 @@ def sistema_gestion_view(request):
     Conectada a la base de datos PostgreSQL, calcula KPIs, y provee vistas de Registro,
     Directorio Docente y Control Presupuestario.
     """
+    ver_montos = puede_ver_montos(request.user)
     caps = Capacitacion.objects.select_related(
         'area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'
-    ).prefetch_related('facultades', 'participaciones__persona', 'gastos').all().order_by('-fecha_inicio')
+    ).prefetch_related('facultades', 'participaciones__persona').all().order_by('-fecha_inicio')
+    if ver_montos:
+        caps = caps.prefetch_related('gastos')
 
-    serialized_caps = [serialize_capacitacion_pif(c) for c in caps]
+    serialized_caps = [serialize_capacitacion_pif(c, incluir_montos=ver_montos) for c in caps]
 
-    proyectos_objs = Proyecto.objects.filter(activo=True)
+    # Presupuesto aprobado por proyecto: también es un monto.
     proyectos_dict = {}
-    for p in proyectos_objs:
+    for p in Proyecto.objects.filter(activo=True) if ver_montos else ():
         proyectos_dict[p.codigo] = {
             'nombre': p.nombre,
             'aprobado': float(p.presupuesto_asignado)
         }
 
-    if not proyectos_dict:
+    if ver_montos and not proyectos_dict:
         proyectos_dict = {
             "IGA004": {"nombre": "Innovación y Gestión Académica - Especialidad y Pedagogía", "aprobado": 2500.00},
             "IGA005": {"nombre": "Innovación y Gestión Académica - Enfoque Socioformativo", "aprobado": 1500.00},
@@ -1015,7 +1044,7 @@ def guardar_capacitacion_pif_api(request):
 
     if not trae_montos:
         # Sin montos en el payload, los gastos registrados se conservan intactos.
-        return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
+        return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user)), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
 
     # Rubros de Gasto con validación de no-negatividad
     cap.gastos.all().delete()
@@ -1047,7 +1076,7 @@ def guardar_capacitacion_pif_api(request):
     if costo_pub > 0:
         GastoCapacitacion.objects.create(capacitacion=cap, rubro='Otro', monto_planificado=costo_pub, monto_ejecutado=costo_pub, estado='Planificado', descripcion='Costo Publicado Institucional')
 
-    return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
+    return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user)), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
 
 
 @require_http_methods(["POST", "DELETE"])
@@ -1256,12 +1285,17 @@ def exportar_excel_pif(request):
     ]
     ws_reg.append(headers_reg)
 
+    # Sin permiso de montos, las 7 columnas de costos quedan vacías: se conserva el formato
+    # de la plantilla (posiciones fijas que usa la importación) sin calcular ni enviar cifras.
+    ver_montos = puede_ver_montos(request.user)
     caps = Capacitacion.objects.select_related(
         'area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'
-    ).prefetch_related('facultades', 'participaciones__persona', 'gastos').all().order_by('-fecha_inicio')
+    ).prefetch_related('facultades', 'participaciones__persona').all().order_by('-fecha_inicio')
+    if ver_montos:
+        caps = caps.prefetch_related('gastos')
 
     for c in caps:
-        data = serialize_capacitacion_pif(c)
+        data = serialize_capacitacion_pif(c, incluir_montos=ver_montos)
         asist_nombres = "\n".join([a['nombre'] for a in data['asistentes']])
         asist_puestos = "\n".join([a['puesto'] for a in data['asistentes']])
         unidades_str = "\n".join(data['unidades'])
@@ -1282,13 +1316,7 @@ def exportar_excel_pif(request):
             unidades_str,
             data['codigo_proyecto'],
             data['area_pif'],
-            data['costo_publicado'],
-            data['inv_honorarios'],
-            data['inv_materiales'],
-            data['viaticos_alimentacion'],
-            data['gastos_transporte'],
-            data['gastos_alojamiento'],
-            data['total_invertido'],
+            *(data.get(campo) for campo in CAMPOS_MONTOS_PIF),
             data['comentarios'],
             data['estado']
         ]
@@ -1306,7 +1334,7 @@ def exportar_excel_pif(request):
     ws_asist.append(asist_headers)
 
     for c in caps:
-        data = serialize_capacitacion_pif(c)
+        data = serialize_capacitacion_pif(c, incluir_montos=False)  # esta hoja no lleva montos
         for a in data['asistentes']:
             ws_asist.append([
                 data['id'],
