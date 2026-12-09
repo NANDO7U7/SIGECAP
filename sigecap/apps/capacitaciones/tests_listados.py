@@ -13,6 +13,7 @@ from django.urls import reverse
 from apps.core.fabricas_pruebas import (
     crear_capacitaciones, crear_catalogos, crear_persona, usuario_con_permisos,
 )
+from apps.core.tests_paginacion import enlaces_paginacion
 
 from .models import Evidencia, Participacion
 
@@ -53,7 +54,7 @@ class ListaCapacitacionesConsultasTests(ConsultasConstantesMixin, TestCase):
 
     def test_consultas_constantes_tambien_con_filtros(self):
         url = (f'{self.url}?q=Capacitaci&estado=Finalizada&area={self.catalogos["area"].pk}'
-               f'&facultad={self.catalogos["facultad"].pk}&evidencias_pendientes=1')
+               f'&facultad={self.catalogos["facultad"].pk}&page=2')
         self.assertConsultasConstantes(url, CONSULTAS_LISTA)
 
     def test_inscritos_excluye_cancelados_y_cuenta_evidencias(self):
@@ -126,3 +127,65 @@ class ConsolaPifConsultasTests(ConsultasConstantesMixin, TestCase):
         self.assertEqual(len(fila['asistentes']), 1)
         self.assertEqual(fila['unidades'], [self.catalogos['facultad'].nombre])
         self.assertEqual(fila['inv_materiales'], 10.0)
+
+
+class ListaCapacitacionesPaginacionTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.catalogos = crear_catalogos()
+        cls.usuario = usuario_con_permisos('lector_paginas', 'capacitaciones.view_capacitacion')
+        cls.finalizadas = crear_capacitaciones(30, cls.catalogos, con_relaciones=False, nombre='Taller')
+        crear_capacitaciones(30, cls.catalogos, estado='Planificada', con_relaciones=False, nombre='Taller')
+
+    def setUp(self):
+        self.client.force_login(self.usuario)
+        self.url = reverse('capacitaciones:lista_clasica')
+
+    def test_25_por_pagina_y_ultima_parcial(self):
+        primera = self.client.get(self.url)
+        ultima = self.client.get(self.url, {'page': '3'})
+
+        self.assertEqual(len(primera.context['capacitaciones']), 25)
+        self.assertEqual(len(ultima.context['capacitaciones']), 10)
+        self.assertContains(ultima, '51–60</strong>')
+        self.assertContains(primera, 'Registros Encontrados (60)')
+
+    def test_las_paginas_no_repiten_ni_pierden_filas(self):
+        vistas = [c.pk for n in (1, 2, 3)
+                  for c in self.client.get(self.url, {'page': str(n)}).context['capacitaciones']]
+        self.assertEqual(len(vistas), 60)
+        self.assertEqual(len(set(vistas)), 60)
+
+    def test_pagina_2_conserva_los_filtros(self):
+        filtros = {'q': 'Taller', 'estado': 'Finalizada', 'area': str(self.catalogos['area'].pk)}
+
+        response = self.client.get(self.url, {**filtros, 'page': '2'})
+
+        self.assertEqual(response.context['page_obj'].number, 2)
+        self.assertEqual({c.estado for c in response.context['capacitaciones']}, {'Finalizada'})
+        enlaces = enlaces_paginacion(response.content.decode())
+        self.assertTrue(enlaces)
+        for enlace in enlaces:
+            self.assertEqual(enlace.count('page='), 1, enlace)
+            for clave, valor in filtros.items():
+                self.assertIn(f'{clave}={valor}', enlace)
+
+    def test_total_correcto_con_filtros(self):
+        response = self.client.get(self.url, {'estado': 'Finalizada'})
+
+        self.assertEqual(response.context['page_obj'].paginator.count, 30)
+        self.assertContains(response, 'Registros Encontrados (30)')
+        self.assertContains(response, '1–25</strong>')
+
+    def test_pagina_invalida_y_fuera_de_rango_nunca_404(self):
+        for valor, esperada in (('abc', 1), ('0', 1), ('-1', 1), ('999', 3)):
+            with self.subTest(page=valor):
+                response = self.client.get(self.url, {'page': valor})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context['page_obj'].number, esperada)
+
+    def test_enlaces_de_pendientes_y_limpiar_apuntan_al_listado(self):
+        crear_capacitaciones(1, self.catalogos, con_relaciones=False)  # finalizada sin evidencias
+        response = self.client.get(self.url, {'estado': 'Finalizada'})
+        self.assertContains(response, f'href="{self.url}?evidencias_pendientes=1"')
+        self.assertContains(response, f'href="{self.url}" class="btn btn-outline btn-icon" title="Limpiar filtros"')

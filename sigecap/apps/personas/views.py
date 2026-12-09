@@ -24,6 +24,7 @@ from .forms import PersonaForm
 from .models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
 from apps.catalogos.models import Facultad
 from apps.core.consultas import contar, sumar
+from apps.core.paginacion import paginar
 from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSatisfaccion
 
 @permission_required('personas.view_persona', raise_exception=True)
@@ -58,8 +59,11 @@ def lista_personas(request):
 
     facultades = Facultad.objects.filter(activo=True)
 
+    pagina = paginar(request, personas)
+
     context = {
-        'personas': personas,
+        'personas': pagina.object_list,
+        'page_obj': pagina,
         'facultades': facultades,
         'query': query,
         'tipo_filtro': tipo_filtro,

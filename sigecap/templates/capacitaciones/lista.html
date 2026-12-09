@@ -38,7 +38,7 @@
             <span style="color: #78350f; font-size: 13px;">Hay <strong>{{ total_evidencias_pendientes }} capacitaciones finalizadas</strong> que aún no tienen actas, listas de asistencia o diplomas cargados en el repositorio.</span>
         </div>
     </div>
-    <a href="{% url 'capacitaciones:lista' %}?evidencias_pendientes=1" class="btn btn-secondary" style="font-size: 11px; padding: 6px 14px; white-space: nowrap;">
+    <a href="{% url 'capacitaciones:lista_clasica' %}?evidencias_pendientes=1" class="btn btn-secondary" style="font-size: 11px; padding: 6px 14px; white-space: nowrap;">
         <span>Ver Pendientes</span>
         <span class="material-symbols-outlined" style="font-size: 14px;">arrow_forward</span>
     </a>
@@ -86,7 +86,7 @@
         </button>
 
         {% if query or estado_filtro or area_filtro or modalidad_filtro or facultad_filtro or solo_evidencias_pendientes %}
-        <a href="{% url 'capacitaciones:lista' %}" class="btn btn-outline btn-icon" title="Limpiar filtros">
+        <a href="{% url 'capacitaciones:lista_clasica' %}" class="btn btn-outline btn-icon" title="Limpiar filtros">
             <span class="material-symbols-outlined" style="font-size: 18px;">restart_alt</span>
         </a>
         {% endif %}
@@ -98,7 +98,7 @@
     <div class="card-header">
         <div class="card-title">
             <span class="material-symbols-outlined" style="color: var(--color-primary);">format_list_bulleted</span>
-            <span>Registros Encontrados ({{ capacitaciones.count }})</span>
+            <span>Registros Encontrados ({{ page_obj.paginator.count }})</span>
         </div>
         <div class="courses-table-actions">
             <a href="{% url 'capacitaciones:calendario' %}" class="btn btn-outline btn-sm">
@@ -213,5 +213,6 @@
             </tbody>
         </table>
     </div>
+    {% include 'includes/paginacion.html' with pagina=page_obj %}
 </div>
 {% endblock %}

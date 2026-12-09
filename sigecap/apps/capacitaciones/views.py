@@ -15,6 +15,7 @@ from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
 from apps.core.consultas import contar
+from apps.core.paginacion import paginar
 from apps.core.permissions import (
     catalog_get_or_create, pif_user_profile, puede_editar_montos, puede_ver_montos,
     require_administrative_permission,
@@ -99,8 +100,11 @@ def lista_capacitaciones(request):
     # Conteo de capacitaciones con evidencias pendientes
     total_evidencias_pendientes = Capacitacion.objects.filter(evidencias_pendientes).count()
 
+    pagina = paginar(request, capacitaciones)
+
     context = {
-        'capacitaciones': capacitaciones,
+        'capacitaciones': pagina.object_list,
+        'page_obj': pagina,
         'areas': areas,
         'facultades': facultades,
         'query': query,

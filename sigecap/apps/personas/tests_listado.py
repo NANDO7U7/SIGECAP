@@ -6,6 +6,7 @@ from apps.capacitaciones.models import Participacion
 from apps.core.fabricas_pruebas import (
     crear_capacitaciones, crear_catalogos, crear_persona, usuario_con_permisos,
 )
+from apps.core.tests_paginacion import enlaces_paginacion
 
 CONSULTAS_LISTA_PERSONAS = 7
 
@@ -55,3 +56,58 @@ class ListaPersonasConsultasTests(TestCase):
         self.assertEqual(personas[0].apellidos, 'Alvarado')
         homonimos = [p.pk for p in personas if p.apellidos == 'García']
         self.assertEqual(homonimos, sorted(homonimos))
+
+
+class ListaPersonasPaginacionTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.catalogos = crear_catalogos()
+        cls.otra_facultad = crear_catalogos()['facultad']
+        cls.usuario = usuario_con_permisos('lector_padron', 'personas.view_persona')
+        for _ in range(30):
+            crear_persona(cls.catalogos, tipo_personal='Docente')
+        for _ in range(20):
+            crear_persona(cls.catalogos, tipo_personal='Administrativo')
+        for _ in range(5):
+            crear_persona(cls.catalogos, tipo_personal='Docente', facultad=cls.otra_facultad)
+
+    def setUp(self):
+        self.client.force_login(self.usuario)
+        self.url = reverse('personas:lista')
+
+    def test_25_por_pagina_y_total(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(len(response.context['personas']), 25)
+        self.assertContains(response, 'Personal Registrado (55)')
+        self.assertContains(response, '1–25</strong>')
+
+    def test_pagina_2_conserva_los_filtros(self):
+        filtros = {'tipo': 'Docente', 'q': 'Nombre', 'facultad': str(self.catalogos['facultad'].pk)}
+
+        response = self.client.get(self.url, {**filtros, 'page': '2'})
+
+        self.assertEqual(response.context['page_obj'].number, 2)
+        self.assertEqual(len(response.context['personas']), 5)  # 30 docentes de esa facultad
+        enlaces = enlaces_paginacion(response.content.decode())
+        self.assertTrue(enlaces)
+        for enlace in enlaces:
+            self.assertEqual(enlace.count('page='), 1, enlace)
+            for clave, valor in filtros.items():
+                self.assertIn(f'{clave}={valor}', enlace)
+        # El formulario de filtros sigue igual: al filtrar se vuelve a la página 1.
+        self.assertContains(response, 'name="tipo"')
+        self.assertNotContains(response, 'name="page"')
+
+    def test_total_correcto_con_filtros(self):
+        response = self.client.get(self.url, {'tipo': 'Docente'})
+
+        self.assertEqual(response.context['page_obj'].paginator.count, 35)
+        self.assertContains(response, 'Personal Registrado (35)')
+
+    def test_pagina_invalida_y_fuera_de_rango_nunca_404(self):
+        for valor, esperada in (('x', 1), ('', 1), ('-5', 1), ('50', 3)):
+            with self.subTest(page=valor):
+                response = self.client.get(self.url, {'page': valor})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context['page_obj'].number, esperada)
