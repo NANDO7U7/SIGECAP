@@ -34,19 +34,28 @@
             </div>
 
             <nav class="sidebar-nav">
+                {# Cada enlace solo aparece si la vista destino lo autorizaría (evita enlaces a 403). #}
+                {% with ver_cap=perms.capacitaciones.view_capacitacion ver_per=perms.personas.view_persona ver_matriz=perms.personas.view_matriculamatrizdocente ver_costos=perms.costos.view_gastocapacitacion nav_catalogos=NAV_CATALOGOS nav_panel=NAV_PANEL %}
+                {% if ver_matriz %}
                 <div class="nav-section-title">Principal</div>
                 <a href="{% url 'personas:matriz_docente' %}" class="nav-link-item {% if request.resolver_match.view_name == 'personas:matriz_docente' %}active{% endif %}">
                     <span class="material-symbols-outlined">grid_view</span>
                     <span>Gestión de Matrículas</span>
                 </a>
+                {% endif %}
 
+                {% if ver_per %}
                 <div class="nav-section-title">Experiencia del Docente</div>
                 <a href="{% url 'personas:portal_docente' %}" class="nav-link-item {% if 'portal' in request.path %}active{% endif %}">
                     <span class="material-symbols-outlined">person_pin</span>
                     <span>Portal Docente</span>
                 </a>
+                {% endif %}
 
+                {% if ver_cap or ver_per %}
                 <div class="nav-section-title">Formación Continua</div>
+                {% endif %}
+                {% if ver_cap %}
                 <a href="{% url 'capacitaciones:lista' %}" class="nav-link-item {% if request.resolver_match.url_name == 'lista' or request.resolver_match.url_name == 'sistema_gestion' %}active{% endif %}">
                     <span class="material-symbols-outlined">analytics</span>
                     <span>Consola PIF · UGB</span>
@@ -63,26 +72,38 @@
                     <span class="material-symbols-outlined">dashboard</span>
                     <span>Dashboard</span>
                 </a>
+                {% endif %}
+                {% if ver_per %}
                 <a href="{% url 'personas:lista' %}" class="nav-link-item {% if 'personas' in request.path and 'matriz' not in request.path and 'portal' not in request.path %}active{% endif %}">
                     <span class="material-symbols-outlined">badge</span>
                     <span>Padrón General</span>
                 </a>
+                {% endif %}
 
+                {% if ver_costos or nav_catalogos %}
                 <div class="nav-section-title">Gestión y Finanzas</div>
+                {% endif %}
+                {% if ver_costos %}
                 <a href="{% url 'costos:dashboard' %}" class="nav-link-item {% if 'costos' in request.path %}active{% endif %}">
                     <span class="material-symbols-outlined">payments</span>
                     <span>Costos y Presupuesto</span>
                 </a>
+                {% endif %}
+                {% if nav_catalogos %}
                 <a href="{% url 'catalogos:administracion' %}" class="nav-link-item {% if 'catalogos' in request.path %}active{% endif %}">
                     <span class="material-symbols-outlined">dataset</span>
                     <span>Catálogos Base</span>
                 </a>
+                {% endif %}
 
+                {% if nav_panel %}
                 <div class="nav-section-title">Administración</div>
                 <a href="{% url 'core:panel_administracion' %}" class="nav-link-item {% if 'administracion' in request.path %}active{% endif %}">
                     <span class="material-symbols-outlined">admin_panel_settings</span>
                     <span>Panel de Administración</span>
                 </a>
+                {% endif %}
+                {% endwith %}
             </nav>
 
             <div class="sidebar-footer">
@@ -103,16 +124,20 @@
                 </div>
 
                 <div class="header-actions">
+                    {% if perms.capacitaciones.view_capacitacion %}
                     <form method="GET" action="{% url 'capacitaciones:lista' %}" class="search-bar" style="margin: 0;">
                         <span class="material-symbols-outlined" style="color: var(--text-muted); font-size: 18px;">search</span>
                         <input type="text" name="q" placeholder="Buscar capacitación, docente o código...">
                     </form>
+                    {% endif %}
 
                     {% block header_buttons %}
+                    {% if perms.capacitaciones.add_capacitacion %}
                     <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary">
                         <span class="material-symbols-outlined" style="font-size: 18px;">add_circle</span>
                         <span>Nueva Capacitación</span>
                     </a>
+                    {% endif %}
                     {% endblock %}
                 </div>
             </header>

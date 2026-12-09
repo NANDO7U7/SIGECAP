@@ -79,6 +79,7 @@
         </div>
     </div>
 
+    {% if puede_ver_montos %}
     <div class="kpi-card">
         <div class="kpi-icon-box kpi-icon-cyan">
             <span class="material-symbols-outlined">payments</span>
@@ -92,6 +93,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 
     <div class="kpi-card">
         <div class="kpi-icon-box" style="background-color: #fef3c7; color: #b45309;">
@@ -216,10 +218,12 @@
                     <td colspan="8" style="text-align: center; padding: 36px; color: var(--text-muted);">
                         <span class="material-symbols-outlined" style="font-size: 40px; margin-bottom: 8px; color: #cbd5e1;">inbox</span>
                         <p style="font-weight: 500;">No hay capacitaciones registradas todavía.</p>
+                        {% if perms.capacitaciones.add_capacitacion %}
                         <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary" style="margin-top: 12px;">
                             <span class="material-symbols-outlined">add</span>
                             <span>Registrar Primera Capacitación</span>
                         </a>
+                        {% endif %}
                     </td>
                 </tr>
                 {% endfor %}

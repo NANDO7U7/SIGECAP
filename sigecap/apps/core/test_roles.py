@@ -1,0 +1,166 @@
+"""Grupos de roles (migración core/0005) y acceso por rol a las vistas de consulta."""
+import importlib
+from datetime import date
+
+from django.apps import apps as global_apps
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
+from django.test import TestCase
+from django.urls import reverse
+
+from apps.capacitaciones.models import Capacitacion
+from apps.catalogos.models import AreaFormacion, TipoModalidad
+
+roles = importlib.import_module('apps.core.migrations.0005_grupos_roles')
+
+ADMIN = 'Administrador'
+COORDINADOR = 'Coordinador de capacitación'
+REGISTRO = 'Registro de asistencia'
+CONSULTA = 'Consulta'
+FINANCIERA = 'Consulta financiera'
+
+
+def permisos_de(nombre_grupo):
+    return {
+        f'{p.content_type.app_label}.{p.codename}'
+        for p in Group.objects.get(name=nombre_grupo).permissions.select_related('content_type')
+    }
+
+
+class MigracionGruposTests(TestCase):
+    """La migración ya se aplicó al crear la base de pruebas; aquí se verifica su resultado."""
+
+    def test_crea_los_cinco_grupos(self):
+        self.assertEqual(set(Group.objects.values_list('name', flat=True)) & set(roles.ROLES), set(roles.ROLES))
+
+    def test_permisos_de_cada_rol(self):
+        for nombre, esperados in roles.ROLES.items():
+            if esperados is not None:
+                with self.subTest(rol=nombre):
+                    self.assertEqual(permisos_de(nombre), set(esperados))
+
+    def test_ajustes_aprobados_de_la_matriz(self):
+        coordinador = permisos_de(COORDINADOR)
+        self.assertIn('capacitaciones.aprobar_horas', coordinador)
+        self.assertNotIn('capacitaciones.delete_capacitacion', coordinador)
+        # Solo Administrador y Consulta financiera ven montos.
+        for nombre in (COORDINADOR, REGISTRO, CONSULTA):
+            with self.subTest(rol=nombre):
+                self.assertFalse({p for p in permisos_de(nombre) if p.startswith('costos.')})
+        self.assertEqual(permisos_de(FINANCIERA), {'costos.view_gastocapacitacion', 'costos.view_presupuestoanual'})
+
+    def test_administrador_tiene_todo_lo_de_las_apps_y_la_bitacora(self):
+        admin = permisos_de(ADMIN)
+        esperados = {
+            f'{p.content_type.app_label}.{p.codename}'
+            for p in Permission.objects.filter(content_type__app_label__in=roles.APPS_ADMINISTRADOR)
+        }
+        self.assertEqual(admin, esperados | {'core.view_auditlog'})
+        self.assertIn('capacitaciones.delete_capacitacion', admin)
+
+    def test_es_idempotente_y_normaliza_grupos_alterados(self):
+        consulta = Group.objects.get(name=CONSULTA)
+        consulta.permissions.add(Permission.objects.get(codename='delete_capacitacion'))
+        roles.crear_grupos(global_apps, None)
+        roles.crear_grupos(global_apps, None)
+        self.assertEqual(Group.objects.filter(name__in=roles.ROLES).count(), len(roles.ROLES))
+        self.assertEqual(permisos_de(CONSULTA), set(roles.CONSULTA))
+
+    def test_es_reversible_sin_tocar_otros_grupos(self):
+        Group.objects.create(name='Grupo ajeno')
+        roles.eliminar_grupos(global_apps, None)
+        self.assertFalse(Group.objects.filter(name__in=roles.ROLES).exists())
+        self.assertTrue(Group.objects.filter(name='Grupo ajeno').exists())
+        roles.crear_grupos(global_apps, None)
+        self.assertEqual(permisos_de(REGISTRO), set(roles.REGISTRO_ASISTENCIA))
+
+
+class AccesoPorRolTests(TestCase):
+    """Cada vista de consulta, para cada rol: 200 permitido, 403 sin permiso, 302 a login anónimo."""
+
+    # vista -> roles que pueden abrirla
+    MATRIZ = {
+        'core:dashboard': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
+        'capacitaciones:lista': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
+        'capacitaciones:lista_clasica': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
+        'capacitaciones:calendario': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
+        'capacitaciones:detalle': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
+        'capacitaciones:qr_asistencia': {ADMIN, COORDINADOR, REGISTRO},
+    }
+    CON_PK = {'capacitaciones:detalle', 'capacitaciones:qr_asistencia'}
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.cap = Capacitacion.objects.create(
+            codigo='CAP-ROL-1', nombre='Curso roles',
+            area_formacion=AreaFormacion.objects.create(codigo='A-ROL', nombre='Área roles'),
+            tipo_modalidad=TipoModalidad.objects.create(tipo='Curso', modalidad='Virtual'),
+            fecha_inicio=date(2026, 3, 2), fecha_fin=date(2026, 3, 3),
+        )
+        User = get_user_model()
+        cls.usuarios = {}
+        for indice, nombre in enumerate(roles.ROLES):
+            usuario = User.objects.create_user(f'rol_{indice}')
+            usuario.groups.add(Group.objects.get(name=nombre))
+            cls.usuarios[nombre] = usuario
+        cls.usuarios['Sin grupo'] = User.objects.create_user('sin_grupo')
+
+    def url(self, nombre):
+        return reverse(nombre, args=[self.cap.pk] if nombre in self.CON_PK else [])
+
+    def test_matriz_de_acceso(self):
+        for vista, permitidos in self.MATRIZ.items():
+            for rol, usuario in self.usuarios.items():
+                with self.subTest(vista=vista, rol=rol):
+                    self.client.force_login(usuario)
+                    esperado = 200 if rol in permitidos else 403
+                    self.assertEqual(self.client.get(self.url(vista)).status_code, esperado)
+
+    def test_anonimo_redirige_a_login(self):
+        for vista in self.MATRIZ:
+            with self.subTest(vista=vista):
+                url = self.url(vista)
+                self.assertRedirects(self.client.get(url), f"{reverse('login')}?next={url}",
+                                     fetch_redirect_response=False)
+
+    def test_un_grupo_financiero_suelto_no_abre_las_vistas_de_capacitacion(self):
+        self.client.force_login(self.usuarios[FINANCIERA])
+        self.assertEqual(self.client.get(reverse('costos:dashboard')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('core:dashboard')).status_code, 403)
+
+    def test_roles_combinables(self):
+        usuario = self.usuarios[CONSULTA]
+        usuario.groups.add(Group.objects.get(name=FINANCIERA))
+        self.client.force_login(usuario)
+        self.assertEqual(self.client.get(reverse('costos:dashboard')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('core:dashboard')).status_code, 200)
+
+
+class MenuPorPermisosTests(TestCase):
+    """base.html solo muestra enlaces que la vista destino permitiría abrir."""
+
+    @classmethod
+    def setUpTestData(cls):
+        User = get_user_model()
+        cls.registro = User.objects.create_user('menu_registro')
+        cls.registro.groups.add(Group.objects.get(name=REGISTRO))
+        cls.admin = User.objects.create_user('menu_admin', is_staff=True)
+        cls.admin.groups.add(Group.objects.get(name=ADMIN))
+
+    def test_registro_ve_solo_lo_suyo(self):
+        self.client.force_login(self.registro)
+        response = self.client.get(reverse('core:dashboard'))
+        self.assertContains(response, reverse('capacitaciones:calendario'))
+        for oculto in ('personas:lista', 'personas:portal_docente', 'personas:matriz_docente',
+                       'costos:dashboard', 'catalogos:administracion', 'core:panel_administracion',
+                       'capacitaciones:crear'):
+            with self.subTest(enlace=oculto):
+                self.assertNotContains(response, f'href="{reverse(oculto)}"')
+
+    def test_administrador_con_staff_ve_todo(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse('core:dashboard'))
+        for visible in ('personas:lista', 'personas:matriz_docente', 'costos:dashboard',
+                        'catalogos:administracion', 'core:panel_administracion', 'capacitaciones:crear'):
+            with self.subTest(enlace=visible):
+                self.assertContains(response, f'href="{reverse(visible)}"')

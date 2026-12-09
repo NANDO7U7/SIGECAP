@@ -130,12 +130,13 @@ class AuthorizationTests(TestCase):
 
     def test_normal_authorized_operator_keeps_normal_module_operations(self):
         self.grant(self.normal, 'personas', 'add_persona')
+        self.grant(self.normal, 'capacitaciones', 'view_capacitacion')  # dashboard y fichas
         self.assertEqual(self.client.get('/personas/nuevo/').status_code, 200)
         self.assertEqual(self.client.get('/').status_code, 200)
         self.assertEqual(self.client.get('/capacitaciones/catalogo-clasico/').status_code, 200)
 
     def test_console_profile_uses_permissions_instead_of_usernames(self):
-        self.client.force_login(self.normal)
+        self.grant(self.normal, 'capacitaciones', 'view_capacitacion')  # abrir la consola
         response = self.client.get('/capacitaciones/')
         self.assertFalse(response.context['current_user_profile']['can_edit'])
         self.assertEqual(response.context['current_user_profile']['rol'], 'CONSULTA')
@@ -150,6 +151,7 @@ class AuthorizationTests(TestCase):
         self.staff.set_password(password)
         self.staff.save()
         client = Client(enforce_csrf_checks=True)
+        self.normal.user_permissions.add(Permission.objects.get(codename='view_capacitacion'))  # abrir la consola
         client.force_login(self.normal)
         client.get('/capacitaciones/')
         token = client.cookies['csrftoken'].value

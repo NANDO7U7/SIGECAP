@@ -21,6 +21,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 
   <style>
+    {% if not current_user_profile.can_view_costos %}[data-montos] { display: none !important; }{% endif %}
     .hidden { display: none !important; }
 
     body {
@@ -126,7 +127,7 @@
         </div>
       </div>
 
-      <div class="bg-white rounded-xl p-5 shadow-sm border border-slate-200/80 transition hover:shadow-md">
+      <div data-montos class="bg-white rounded-xl p-5 shadow-sm border border-slate-200/80 transition hover:shadow-md">
         <div class="text-xs font-bold uppercase tracking-wider text-slate-500">Inversión Ejecutada (USD)</div>
         <div class="mt-2 flex items-baseline justify-between">
           <span id="kpiTotalInversion" class="text-3xl font-extrabold text-emerald-600">$0.00</span>
@@ -146,7 +147,7 @@
           class="px-4 py-2.5 text-sm font-semibold rounded-t-lg border-b-2 border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition">
           2. Directorio y Expediente Docente
         </button>
-        <button onclick="switchTab('presupuesto')" id="tabBtn-presupuesto"
+        <button data-montos onclick="switchTab('presupuesto')" id="tabBtn-presupuesto"
           class="px-4 py-2.5 text-sm font-semibold rounded-t-lg border-b-2 border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition">
           3. Control Presupuestario y Áreas PIF
         </button>
@@ -154,6 +155,19 @@
 
       <!-- BOTONES DE ACCIÓN GLOBAL -->
       <div class="flex flex-wrap items-center gap-2 pb-2">
+        <!-- Año del PIF: se filtra en el servidor (?anio=) antes de enviar los datos al navegador -->
+        <form method="get" id="formAnioPif" class="flex items-center gap-1.5">
+          <label for="filterAnio" class="text-xs font-semibold text-slate-700">Año</label>
+          <select id="filterAnio" name="anio" onchange="this.form.submit()"
+            class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs sm:text-sm bg-white focus:ring-2 focus:ring-blue-500">
+            {% for anio in anios_disponibles %}
+            <option value="{{ anio }}"{% if anio == anio_seleccionado %} selected{% endif %}>{{ anio }}</option>
+            {% endfor %}
+            <option value="{{ anio_todos }}"{% if anio_seleccionado is None %} selected{% endif %}>Todos</option>
+          </select>
+          <noscript><button type="submit" class="bg-slate-100 text-slate-700 px-2.5 py-2 rounded-lg text-xs font-bold">Ver</button></noscript>
+        </form>
+
         <button id="btnNuevaCap" onclick="openCapacitacionModal()"
           class="bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold px-4 py-2 rounded-lg shadow-sm transition flex items-center gap-1.5">
           <span>+ Nueva Capacitación</span>
@@ -245,7 +259,7 @@
                 <th class="px-3.5 py-3.5 text-left font-bold">Participantes y Puestos</th>
                 <th class="px-3.5 py-3.5 text-left font-bold">Unidad / Facultad Beneficiada</th>
                 <th class="px-3.5 py-3.5 text-left font-bold">Proyecto / Área PIF</th>
-                <th class="px-3.5 py-3.5 text-right font-bold">Inversión Total</th>
+                <th data-montos class="px-3.5 py-3.5 text-right font-bold">Inversión Total</th>
                 <th class="px-3.5 py-3.5 text-center font-bold">Acciones</th>
               </tr>
             </thead>
@@ -283,7 +297,7 @@
     </section>
 
     <!-- ==================== VISTA 3: CONTROL PRESUPUESTARIO Y ÁREAS PIF ==================== -->
-    <section id="view-presupuesto" class="hidden space-y-6">
+    <section data-montos id="view-presupuesto" class="hidden space-y-6">
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Ejecución por Código de Proyecto -->
         <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
@@ -473,7 +487,7 @@
         </div>
 
         <!-- SECCIÓN 4: COSTOS E INVERSIÓN FINANCIERA -->
-        <div>
+        <div data-montos>
           <h3 class="text-xs font-bold uppercase tracking-wider text-blue-700 border-b border-slate-200 pb-1.5 mb-3">4. Desglose de Costos e Inversión (USD)</h3>
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-4">
             <div>
@@ -643,6 +657,7 @@
 
     function canCreate() { return currentUser.can_create === true; }
     function canEdit() { return currentUser.can_edit === true; }
+    function canViewCostos() { return currentUser.can_view_costos === true; }
     function canDelete() { return currentUser.can_delete === true; }
 
     function updateAuthUI() {
@@ -785,7 +800,7 @@
             <span class="bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded border border-indigo-200">${escapeHtml(c.codigo_proyecto)}</span>
             <div class="text-slate-600 mt-1 font-semibold">${escapeHtml(c.area_pif)}</div>
           </td>
-          <td class="px-3.5 py-3 text-right whitespace-nowrap">
+          <td data-montos class="px-3.5 py-3 text-right whitespace-nowrap">
             <div class="font-extrabold text-emerald-700 text-sm">${formatUsd(c.total_invertido)}</div>
             <div class="text-[11px] text-slate-400">Pub: ${formatUsd(c.costo_publicado)}</div>
           </td>
@@ -1096,15 +1111,20 @@
         codigo_proyecto: codProy,
         area_pif: document.getElementById("fAreaPif").value,
         estado: document.getElementById("fEstado").value,
-        costo_publicado: parseFloat(document.getElementById("fCostoPub").value) || 0,
-        inv_honorarios: parseFloat(document.getElementById("fInvHon").value) || 0,
-        inv_materiales: parseFloat(document.getElementById("fInvMat").value) || 0,
-        viaticos_alimentacion: parseFloat(document.getElementById("fViatAlim").value) || 0,
-        gastos_transporte: parseFloat(document.getElementById("fGastTrans").value) || 0,
-        gastos_alojamiento: parseFloat(document.getElementById("fGastAloj").value) || 0,
-        total_invertido: recalcTotalModal(),
         comentarios: document.getElementById("fComentarios").value.trim()
       };
+      // Los montos solo viajan si el usuario puede editarlos; sin ellos el servidor conserva los gastos.
+      if (currentUser.can_edit_costos === true) {
+        Object.assign(payload, {
+          costo_publicado: parseFloat(document.getElementById("fCostoPub").value) || 0,
+          inv_honorarios: parseFloat(document.getElementById("fInvHon").value) || 0,
+          inv_materiales: parseFloat(document.getElementById("fInvMat").value) || 0,
+          viaticos_alimentacion: parseFloat(document.getElementById("fViatAlim").value) || 0,
+          gastos_transporte: parseFloat(document.getElementById("fGastTrans").value) || 0,
+          gastos_alojamiento: parseFloat(document.getElementById("fGastAloj").value) || 0,
+          total_invertido: recalcTotalModal(),
+        });
+      }
 
       const btnSubmit = document.getElementById("btnGuardarModal");
       btnSubmit.disabled = true;
@@ -1212,7 +1232,8 @@
 
     function exportToExcel() {
       // Descarga oficial del reporte generado por el backend PostgreSQL
-      window.location.href = "{% url 'capacitaciones:exportar_excel_pif' %}";
+      // Exporta el mismo año que muestra la consola (?anio=); «todos» exporta el histórico.
+      window.location.href = "{% url 'capacitaciones:exportar_excel_pif' %}?anio={% if anio_seleccionado is None %}{{ anio_todos }}{% else %}{{ anio_seleccionado }}{% endif %}";
       showAlert("Generando y descargando archivo Excel oficial con las 23 columnas institucionales...", "success");
     }
 
@@ -1234,7 +1255,7 @@
         (c.asistentes || []).map(a => `${a.nombre} (${a.puesto}) · ${a.horas_completadas ?? 'Sin registrar'} completadas · ${a.horas_acreditadas} acreditadas · ${a.estado_horas}`).join("\n"),
         (c.unidades || []).join("\n"),
         `${c.codigo_proyecto}\n${c.area_pif}`,
-        formatUsd(c.total_invertido)
+        canViewCostos() ? formatUsd(c.total_invertido) : '—'
       ]);
 
       doc.autoTable({

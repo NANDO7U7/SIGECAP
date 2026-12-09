@@ -31,7 +31,34 @@ class AuditLog(models.Model):
         verbose_name = 'Registro de Auditoría'
         verbose_name_plural = 'Bitácora de Auditoría'
         ordering = ['-fecha_hora']
+        indexes = [
+            models.Index(fields=['tabla_afectada', 'registro_id', '-fecha_hora'], name='audit_tabla_reg_fecha_idx'),
+            models.Index(fields=['-fecha_hora'], name='audit_fecha_idx'),
+        ]
 
     def __str__(self):
         user_str = self.usuario.username if self.usuario else 'Sistema'
         return f"[{self.fecha_hora.strftime('%Y-%m-%d %H:%M')}] {user_str} - {self.accion} en {self.tabla_afectada}"
+
+
+class ContadorCodigo(models.Model):
+    """Contador transaccional para generación correlativa segura de códigos."""
+
+    prefijo = models.CharField(max_length=20, verbose_name='Prefijo')
+    anio = models.PositiveIntegerField(default=0, verbose_name='Año')
+    ultimo_valor = models.PositiveIntegerField(default=0, verbose_name='Último Valor')
+
+    class Meta:
+        db_table = 'contadores_codigo'
+        verbose_name = 'Contador de Código'
+        verbose_name_plural = 'Contadores de Códigos'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['prefijo', 'anio'],
+                name='contador_codigo_prefijo_anio_uniq',
+            ),
+        ]
+
+    def __str__(self):
+        sufijo_anio = f'-{self.anio}' if self.anio else ''
+        return f'{self.prefijo}{sufijo_anio}: {self.ultimo_valor}'

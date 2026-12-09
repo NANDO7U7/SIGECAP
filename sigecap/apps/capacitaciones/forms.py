@@ -1,9 +1,16 @@
 from pathlib import Path
-from django import forms
 
-from .models import Evidencia
+from django import forms
+from django.db import transaction
+from django.db.models import Q
+
+from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, TipoModalidad
+from apps.core.codigos import anio_desde_fecha, siguiente_codigo_capacitacion
+
+from .models import Capacitacion, Evidencia
 
 MAX_EVIDENCIA_BYTES = 10 * 1024 * 1024  # 10 MB
+MENSAJE_ERROR_NUMERICO = 'Las horas y el cupo deben ser números enteros.'
 
 # Mapeo de extensión permitida -> (prefijo binario esperado, MIME verificado en servidor)
 FIRMAS_EVIDENCIA = {
@@ -12,6 +19,181 @@ FIRMAS_EVIDENCIA = {
     '.jpg': (b'\xff\xd8\xff', 'image/jpeg'),
     '.jpeg': (b'\xff\xd8\xff', 'image/jpeg'),
 }
+
+
+def primer_mensaje_error(form):
+    """Devuelve el primer mensaje de validación del formulario para alertas generales."""
+    for errores in form.errors.values():
+        if errores:
+            return str(errores[0])
+    return 'Revise los datos ingresados.'
+
+
+class CapacitacionForm(forms.ModelForm):
+    """Valida datos académicos y organizativos de Capacitacion; excluye codigo para asignarlo al guardar."""
+
+    class Meta:
+        model = Capacitacion
+        fields = (
+            'nombre',
+            'descripcion',
+            'area_formacion',
+            'tipo_modalidad',
+            'proveedor',
+            'proyecto',
+            'horas_duracion',
+            'fecha_inicio',
+            'fecha_fin',
+            'estado',
+            'lugar_o_enlace',
+            'cupo_maximo',
+            'facultades',
+        )
+        error_messages = {
+            'nombre': {'required': 'El nombre de la capacitación es obligatorio.'},
+            'area_formacion': {'required': 'Debe seleccionar un área de formación.'},
+            'tipo_modalidad': {'required': 'Debe seleccionar un tipo y modalidad.'},
+            'horas_duracion': {
+                'required': 'Indique la duración en horas.',
+                'invalid': MENSAJE_ERROR_NUMERICO,
+            },
+            'cupo_maximo': {
+                'required': 'Indique el cupo máximo.',
+                'invalid': MENSAJE_ERROR_NUMERICO,
+            },
+            'fecha_inicio': {
+                'required': 'La fecha de inicio es obligatoria.',
+                'invalid': 'Ingrese una fecha de inicio válida.',
+            },
+            'fecha_fin': {
+                'required': 'La fecha de finalización es obligatoria.',
+                'invalid': 'Ingrese una fecha de finalización válida.',
+            },
+            'estado': {
+                'required': 'Seleccione el estado de la capacitación.',
+                'invalid_choice': 'El estado seleccionado no es válido.',
+            },
+        }
+
+    def __init__(self, data=None, *args, **kwargs):
+        instance = kwargs.get('instance')
+        if data is not None:
+            data = self._aplicar_valores_por_defecto(data, instance)
+        super().__init__(data, *args, **kwargs)
+        self._configurar_catalogos(instance)
+
+    def _aplicar_valores_por_defecto(self, data, instance):
+        data = data.copy()
+        campos = set(self._meta.fields)
+        existente = instance is not None and not instance._state.adding
+        if 'estado' in campos and 'estado' not in data:
+            data['estado'] = instance.estado if existente else 'Planificada'
+        if 'cupo_maximo' in campos and ('cupo_maximo' not in data or data.get('cupo_maximo') == ''):
+            data['cupo_maximo'] = instance.cupo_maximo if existente else 30
+        if 'horas_duracion' in campos and 'horas_duracion' not in data:
+            data['horas_duracion'] = instance.horas_duracion if existente else 1
+        return data
+
+    def _configurar_catalogos(self, instance):
+        existente = instance is not None and not instance._state.adding
+        for campo, modelo in (
+            ('area_formacion', AreaFormacion),
+            ('tipo_modalidad', TipoModalidad),
+            ('proveedor', Proveedor),
+            ('proyecto', Proyecto),
+        ):
+            if campo not in self.fields:
+                continue
+            filtro = Q(activo=True)
+            actual_id = getattr(instance, f'{campo}_id', None) if existente else None
+            if actual_id:
+                filtro |= Q(pk=actual_id)
+            self.fields[campo].queryset = modelo.objects.filter(filtro)
+        if 'facultades' in self.fields:
+            filtro = Q(activo=True)
+            if existente:
+                filtro |= Q(capacitaciones_dirigidas=instance)
+            self.fields['facultades'].queryset = Facultad.objects.filter(filtro).distinct()
+
+    def clean_nombre(self):
+        nombre = (self.cleaned_data.get('nombre') or '').strip()
+        if not nombre:
+            raise forms.ValidationError('El nombre de la capacitación es obligatorio.')
+        return nombre
+
+    def clean_descripcion(self):
+        descripcion = (self.cleaned_data.get('descripcion') or '').strip()
+        return descripcion or None
+
+    def clean_lugar_o_enlace(self):
+        lugar = (self.cleaned_data.get('lugar_o_enlace') or '').strip()
+        return lugar or None
+
+    def clean_horas_duracion(self):
+        horas = self.cleaned_data.get('horas_duracion')
+        if horas is not None and horas < 1:
+            raise forms.ValidationError('La duración debe ser de al menos 1 hora.')
+        return horas
+
+    def clean_cupo_maximo(self):
+        cupo = self.cleaned_data.get('cupo_maximo')
+        if cupo is not None and cupo < 1:
+            raise forms.ValidationError('El cupo máximo debe ser de al menos 1 participante.')
+        return cupo
+
+    def clean(self):
+        cleaned_data = super().clean()
+        fecha_inicio = cleaned_data.get('fecha_inicio')
+        fecha_fin = cleaned_data.get('fecha_fin')
+        if fecha_inicio and fecha_fin and fecha_fin < fecha_inicio:
+            self.add_error(
+                'fecha_fin',
+                'La fecha de finalización no puede ser anterior a la fecha de inicio.',
+            )
+        return cleaned_data
+
+    def save(self, commit=True, codigo=None):
+        if not self.instance._state.adding:
+            if codigo is not None:
+                self.instance.codigo = codigo
+            return super().save(commit=commit)
+
+        if not commit:
+            cap = super().save(commit=False)
+            if codigo is not None:
+                cap.codigo = codigo
+            return cap
+
+        datos = {
+            'nombre': self.instance.nombre,
+            'descripcion': self.instance.descripcion,
+            'area_formacion_id': self.instance.area_formacion_id,
+            'tipo_modalidad_id': self.instance.tipo_modalidad_id,
+            'proveedor_id': self.instance.proveedor_id,
+            'proyecto_id': self.instance.proyecto_id,
+            'horas_duracion': self.instance.horas_duracion,
+            'fecha_inicio': self.instance.fecha_inicio,
+            'fecha_fin': self.instance.fecha_fin,
+            'estado': self.instance.estado,
+            'lugar_o_enlace': self.instance.lugar_o_enlace,
+            'cupo_maximo': self.instance.cupo_maximo,
+        }
+        with transaction.atomic():
+            codigo_final = codigo or siguiente_codigo_capacitacion(
+                anio_desde_fecha(self.instance.fecha_inicio)
+            )
+            cap = Capacitacion.objects.create(codigo=codigo_final, **datos)
+            self.instance = cap
+            if 'facultades' in self.cleaned_data:
+                cap.facultades.set(self.cleaned_data['facultades'])
+        return cap
+
+
+class DuplicarCapacitacionForm(CapacitacionForm):
+    """Formulario para clonar una capacitación conservando el resto de parámetros de la original."""
+
+    class Meta(CapacitacionForm.Meta):
+        fields = ('nombre', 'fecha_inicio', 'fecha_fin')
 
 
 class EvidenciaForm(forms.ModelForm):

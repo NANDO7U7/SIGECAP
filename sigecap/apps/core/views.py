@@ -1,8 +1,11 @@
+import logging
+
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
-from django.contrib.auth.decorators import user_passes_test
+from django.contrib.auth.decorators import permission_required, user_passes_test
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
+from django.db import DatabaseError, DataError, IntegrityError, transaction
 from django.db.models import Count, Sum, Avg, ProtectedError, Case, When, Value, IntegerField, Q
 from django.db.models.functions import ExtractMonth
 from django.utils import timezone
@@ -12,14 +15,18 @@ from apps.personas.models import Persona
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
 from apps.costos.models import GastoCapacitacion
 from apps.core.models import AuditLog
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from .permissions import (
-    CATALOG_MODELS, CATALOG_ACTIONS, can_view_catalogs, visible_catalog,
-    is_administrator, require_administrative_permission, administrative_permission_required,
+    CATALOG_MODELS, CATALOG_ACTIONS, admin_panel_tabs, puede_ver_montos, visible_catalog,
+    require_administrative_permission, administrative_permission_required,
 )
 
+logger = logging.getLogger(__name__)
+
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def dashboard_view(request):
     """Historical indicators and current-calendar-year trends from stored records."""
+    ver_montos = puede_ver_montos(request.user)
     formaciones = Capacitacion.objects.filter(estado__in=['En Curso', 'Finalizada'])
     aprobaciones = Participacion.objects.filter(Participacion.acreditadas())
     encuestas = EncuestaSatisfaccion.objects.aggregate(
@@ -65,8 +72,12 @@ def dashboard_view(request):
         'total_horas': formaciones.aggregate(total=Sum('horas_duracion'))['total'] or 0,
         'total_horas_completadas': Participacion.objects.aggregate(total=Sum('horas_completadas'))['total'] or 0,
         'total_horas_acreditadas': aprobaciones.aggregate(total=Sum('horas_acreditadas'))['total'] or 0,
-        'presupuesto_ejecutado': GastoCapacitacion.objects.filter(estado='Ejecutado')
-            .aggregate(total=Sum('monto_ejecutado'))['total'] or 0,
+        # Sin permiso de montos la cifra no se calcula ni llega a la plantilla.
+        'puede_ver_montos': ver_montos,
+        'presupuesto_ejecutado': (
+            GastoCapacitacion.objects.filter(estado='Ejecutado')
+            .aggregate(total=Sum('monto_ejecutado'))['total'] or 0
+        ) if ver_montos else None,
         'satisfaccion_promedio': round(promedio, 1) if promedio is not None else None,
         'pct_satisfaccion': round(promedio / 5 * 100, 1) if promedio is not None else None,
         'total_encuestas': encuestas['total'],
@@ -88,22 +99,27 @@ def dashboard_view(request):
     return render(request, 'dashboard.html', context)
 
 def registrar_log(request, accion, tabla, registro_id, detalles=None):
-    """Registra eventos en la bitácora de auditoría inmutable."""
+    """Registra eventos en la bitácora de auditoría inmutable.
+
+    Un fallo de la bitácora no bloquea la operación auditada, pero se registra con su
+    traza. El savepoint evita dejar abortada una transacción externa en PostgreSQL.
+    """
+    ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '127.0.0.1'))
+    if ip and ',' in ip:
+        ip = ip.split(',')[0].strip()
     try:
-        ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '127.0.0.1'))
-        if ip and ',' in ip:
-            ip = ip.split(',')[0].strip()
-        AuditLog.objects.create(
-            usuario=request.user if request.user.is_authenticated else None,
-            tabla_afectada=tabla,
-            registro_id=str(registro_id),
-            accion=accion,
-            detalles=detalles or {},
-            ip_origen=ip[:45] if ip else '127.0.0.1',
-            user_agent=request.META.get('HTTP_USER_AGENT', '')[:250]
-        )
-    except Exception:
-        pass
+        with transaction.atomic():
+            AuditLog.objects.create(
+                usuario=request.user if request.user.is_authenticated else None,
+                tabla_afectada=tabla,
+                registro_id=str(registro_id),
+                accion=accion,
+                detalles=detalles or {},
+                ip_origen=ip[:45] if ip else '127.0.0.1',
+                user_agent=request.META.get('HTTP_USER_AGENT', '')[:250]
+            )
+    except DatabaseError:
+        logger.exception('No se pudo registrar en bitácora %s sobre %s/%s.', accion, tabla, registro_id)
 
 
 def panel_administracion_view(request):
@@ -112,12 +128,7 @@ def panel_administracion_view(request):
     Permite gestionar catálogos maestros, usuarios, roles, capacitaciones
     y bitácora de auditoría sin necesidad de acceder al panel externo de Django Admin.
     """
-    allowed_tabs = {
-        'catalogos': can_view_catalogs(request.user),
-        'usuarios': request.user.is_active and request.user.is_superuser,
-        'capacitaciones': is_administrator(request.user) and request.user.has_perm('capacitaciones.view_capacitacion'),
-        'auditoria': is_administrator(request.user) and request.user.has_perm('core.view_auditlog'),
-    }
+    allowed_tabs = admin_panel_tabs(request.user)
     tab_activa = request.GET.get('tab') or next((tab for tab, allowed in allowed_tabs.items() if allowed), None)
     if not allowed_tabs.get(tab_activa):
         raise PermissionDenied
@@ -334,10 +345,14 @@ def catalogo_crud_view(request, modelo, accion):
                 obj.delete()
                 messages.success(request, f"Proyecto '{nom}' eliminado exitosamente.")
 
-    except ProtectedError as pe:
-        messages.error(request, f"No se puede eliminar este registro porque está vinculado a cursos o registros activos.")
-    except Exception as e:
-        messages.error(request, f"Error al procesar la operación: {str(e)}")
+    except ProtectedError:
+        messages.error(request, "No se puede eliminar este registro porque está vinculado a cursos o registros activos.")
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    except (IntegrityError, DataError):
+        # Código o nombre duplicado, o valor demasiado largo para la columna.
+        logger.warning('Operación de catálogo %s/%s rechazada por la base de datos.', modelo, accion, exc_info=True)
+        messages.error(request, "No se pudo guardar: el código o nombre ya existe, o algún valor no es válido.")
 
     return redirect(f"{redirect('core:panel_administracion').url}?{tab_redirect}")
 
@@ -427,8 +442,12 @@ def usuario_crud_view(request, accion):
             user.delete()
             messages.success(request, f"Usuario '{uname}' eliminado exitosamente.")
 
-    except Exception as e:
-        messages.error(request, f"Error al procesar usuario: {str(e)}")
+    except ValidationError as error:
+        # validate_password: sus mensajes están pensados para el usuario.
+        messages.error(request, ' '.join(error.messages))
+    except IntegrityError:
+        logger.warning('Operación de usuario %s rechazada por la base de datos.', accion, exc_info=True)
+        messages.error(request, "No se pudo guardar el usuario: el nombre de usuario ya existe.")
 
     return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
 

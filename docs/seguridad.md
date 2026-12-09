@@ -62,7 +62,8 @@ en loopback. No se ejecutó Docker ni se modificaron sus volúmenes existentes.
 ## Política mínima de permisos
 
 Se usan permisos nativos de Django (`view`, `add`, `change`, `delete`) asignados
-directamente o mediante grupos. No se crean permisos ni migraciones nuevas.
+directamente o, preferiblemente, mediante los grupos de roles descritos en la
+sección siguiente.
 
 | Operación | Requisito |
 | --- | --- |
@@ -76,6 +77,8 @@ directamente o mediante grupos. No se crean permisos ni migraciones nuevas.
 | Inscripción y carga documental | `capacitaciones.add_participacion` y `add_evidencia`, respectivamente. |
 | Bajas de participantes y evidencias dentro de un curso | Se mantiene el permiso funcional previo `capacitaciones.change_capacitacion`. |
 | PIF: guardar e importar | Alta exige `add_capacitacion`, edición `change_capacitacion`, eliminación `delete_capacitacion`. Un ID de edición inexistente no se convierte en un alta. |
+| PIF: montos al guardar | Si el payload trae algún campo de montos, se reescriben los gastos del evento y se exige `costos.add/change/delete_gastocapacitacion` (403 sin ellos, aunque los importes sean cero). Sin campos de montos, los gastos se conservan intactos. La consola solo envía montos a quien puede editarlos. |
+| PIF: montos al importar | Una fila con algún importe mayor que cero exige `costos.add_gastocapacitacion`; si falta, se revierte toda la importación (403). |
 
 Los modelos de Catálogos son `facultad`, `areaformacion`, `tipomodalidad`,
 `proveedor` y `proyecto`. Estar autenticado o tener `is_staff` por sí solo no
@@ -95,6 +98,111 @@ operaciones normales, sin exigir staff indiscriminadamente.
 No se asignaron permisos ni se actualizaron cuentas existentes. El personal
 autorizado deberá revisar sus grupos y permisos deliberadamente para dar acceso
 a cada operación. La política no concede privilegios por nombres de usuario.
+
+## Roles y asignación de permisos
+
+La migración `core/0005_grupos_roles` crea cinco grupos con permisos nativos. Es
+idempotente: al reaplicarla, cada grupo queda exactamente con su lista (corrige
+grupos editados a mano). Es reversible: `migrate core 0004` elimina solo estos
+cinco grupos y sus asignaciones de usuarios. Las listas están congeladas en la
+migración; cambiar un rol exige una migración nueva.
+
+| Grupo | Permisos nativos | Vistas |
+| --- | --- | --- |
+| Administrador | Todos los de `capacitaciones`, `personas`, `catalogos` y `costos`, más `core.view_auditlog`. | Todas, con montos. Catálogos, panel, auditoría y aprobación de horas exigen además `is_staff`. |
+| Coordinador de capacitación | `capacitaciones`: view/add/change de capacitación, participación y evidencia; view/add de encuesta; `aprobar_horas`. `personas`: view/add/change de persona; view/change de matrícula; view de competencia. `catalogos`: view de los cinco. | Dashboard, Consola PIF, fichas, calendario, detalle, QR, crear/editar/duplicar, inscribir, evidencias, encuestas, exportar, Padrón, Matriz, Portal. Sin montos ni borrado de cursos. Aprobar horas exige además `is_staff`. |
+| Registro de asistencia | `capacitaciones`: view de capacitación, view/add de participación, add de encuesta. | Dashboard, Consola PIF (lectura), fichas, calendario, detalle, póster QR y registro QR (escribiendo el código), encuesta. Sin montos ni padrón. |
+| Consulta | `capacitaciones`: view de capacitación, participación, evidencia y encuesta. `personas`: view de persona y de matrícula. | Dashboard, Consola PIF (lectura), fichas, calendario, detalle, exportar, Padrón, Matriz, Portal, constancia PDF. Sin montos. |
+| Consulta financiera | `costos.view_gastocapacitacion`, `costos.view_presupuestoanual`. | Costos y Presupuesto. Opcional: se suma a otro rol para que vea montos. Sola no abre las vistas de capacitaciones. |
+
+Permiso exigido por las vistas de consulta:
+
+| Vista | Permiso |
+| --- | --- |
+| Dashboard, Consola PIF, fichas de cursos, calendario, detalle | `capacitaciones.view_capacitacion` |
+| Póster QR de asistencia | `capacitaciones.add_participacion` (el mismo que el registro QR) |
+
+Asignación:
+
+1. Superusuario en Django Admin → Usuarios → *usuario* → Grupos. Un usuario puede
+   tener varios grupos; los permisos se suman (p. ej. Consulta + Consulta financiera).
+2. Marcar `is_staff` solo a quien deba administrar catálogos, ver el panel o la
+   auditoría, o aprobar horas (Administrador y, si aprueba horas, Coordinador).
+   `is_staff` también abre Django Admin, limitado a los modelos con permiso.
+3. Un usuario sin grupo ni permisos recibe 403 al entrar (el inicio es el
+   dashboard). Asigne un grupo al crear cada cuenta.
+
+### Montos y costos
+
+Solo quien tiene `costos.view_gastocapacitacion` ve cifras: el grupo
+Administrador, o cualquier rol al que se sume «Consulta financiera». Sin ese
+permiso, el servidor no calcula ni envía montos (no basta con ocultarlos en la
+plantilla):
+
+| Vista | Sin permiso de montos |
+| --- | --- |
+| Dashboard | No se calcula el gasto ejecutado; la tarjeta no se muestra. |
+| Consola PIF | Los eventos llegan sin las claves de montos, `proyectos_json` va vacío (sin el presupuesto de reserva) y se ocultan la tarjeta de inversión, la columna, la pestaña de presupuesto y la sección de costos del formulario. |
+| Detalle | No se consultan los gastos. |
+| Exportar Excel | Las siete columnas de costos quedan vacías; se conserva el formato de la plantilla para reimportarla. La hoja de participantes nunca lleva montos. |
+
+Supuestos: las horas, la satisfacción y el número de participantes no son
+montos; el presupuesto aprobado por proyecto sí lo es. Editar montos exige
+además los permisos de escritura de costos (ver «PIF: montos al guardar»).
+
+El menú de `base.html` y los botones «Nueva Capacitación» solo se muestran si la
+vista destino los autorizaría; para Catálogos y Panel se usa la misma regla que
+la vista (`admin_panel_tabs`, `can_view_catalogs`), que incluye `is_staff`.
+
+## Límite de intentos de inicio de sesión (django-axes)
+
+`axes` está en `INSTALLED_APPS`, `AxesMiddleware` es el último middleware y
+`AxesStandaloneBackend` va primero en `AUTHENTICATION_BACKENDS`. Cubre el
+formulario `/login/` y la API `capacitaciones/api/auth-login/` de la consola PIF.
+
+| Parámetro | Valor | Motivo |
+| --- | --- | --- |
+| `AXES_FAILURE_LIMIT` | 5 | El 5.º fallo ya responde 429 y bloquea. |
+| `AXES_COOLOFF_TIME` | 15 minutos | Después, la combinación vuelve a poder intentarlo. |
+| `AXES_LOCKOUT_PARAMETERS` | usuario + IP | Un atacante no puede bloquear la cuenta de otro desde una IP distinta. |
+| `AXES_RESET_ON_SUCCESS` | Sí | Un acceso correcto reinicia el contador. |
+
+La contraseña no se guarda en el registro de intentos. Desbloqueo manual:
+`python manage.py axes_reset_username <usuario>` o `axes_reset_ip <ip>`; también
+desde Django Admin (Axes → Access attempts).
+
+Detrás de un proxy inverso todas las peticiones llegan con la IP del proxy en
+`REMOTE_ADDR`. En ese caso configure `AXES_CLIENT_IP_CALLABLE` con una función
+que lea la IP real solo desde la cabecera que fija su proxy de confianza. No
+active la lectura genérica de `X-Forwarded-For`: el cliente podría falsificarla
+y cambiar de IP en cada intento para esquivar el bloqueo.
+
+## Importación y exportación del Excel PIF
+
+La lógica está en `apps/capacitaciones/services/excel_pif.py`. La importación
+web (`importar_excel_pif_api`) y el comando `import_matriz_excel` aplican las
+mismas defensas antes de escribir nada en la base de datos:
+
+| Control | Límite | Contra |
+| --- | --- | --- |
+| Extensión y tamaño subido | `.xlsx`/`.xlsm`, 15 MB | Subida de archivos arbitrarios |
+| Firma `PK\x03\x04` + `[Content_Types].xml` + `xl/workbook.xml` | — | PDF u otro ZIP renombrado |
+| Tamaño descomprimido declarado y partes del ZIP | 50 MB, 1000 partes | Bomba ZIP |
+| openpyxl `read_only=True, data_only=True` | — | Consumo de memoria; fórmulas y macros no se evalúan |
+| Filas con datos / recorridas, columnas | 5000 / 50000, 200 | Hojas enormes o con huecos gigantes |
+| defusedxml (openpyxl lo usa si está instalado) | — | XXE y «billion laughs» |
+
+Todo rechazo responde 400 con un mensaje neutro; el detalle técnico solo queda
+en el log (`WARNING`). La regla de montos no cambia: importar importes exige
+`costos.add_gastocapacitacion` y la denegación revierte toda la importación.
+
+En la exportación, `sanitizar_celda()` antepone `'` a todo texto que empiece por
+`=`, `+`, `-`, `@`, tabulador o retorno de carro (inyección de fórmulas). Números
+y fechas no se tocan. Las 7 columnas de montos (16-22) conservan su posición y
+quedan vacías sin `costos.view_gastocapacitacion`. Al reimportar un archivo
+exportado, `desanitizar_celda()` quita solo ese primer apóstrofo cuando va seguido
+de uno de esos caracteres, así el dato vuelve exacto a la base (y se protege de
+nuevo al exportarlo). Un texto como `'Taller'` no cambia.
 
 ## seed_users retirado
 

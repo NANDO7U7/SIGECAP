@@ -1,6 +1,8 @@
 # SIGECAP — Sistema de Gestión de Capacitaciones
 ## Docentes y Administrativas
 
+[![CI](https://github.com/NANDO7U7/SIGECAP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NANDO7U7/SIGECAP/actions/workflows/ci.yml)
+
 Bienvenido a la documentación y archivos base de planificación del proyecto **SIGECAP**. Este paquete contiene las definiciones técnicas, arquitectura, modelo de datos relacional, **sistema de diseño visual (Design System)** y plan de trabajo para el desarrollo del sistema web centralizado de capacitaciones universitarias, desarrollado con **Python, Django y PostgreSQL**, con un enfoque riguroso de mitigación de vulnerabilidades, seguridad institucional y **diseño de interfaz basado en prototipos de Google Stitch (Material Design 3)**.
 
 ---

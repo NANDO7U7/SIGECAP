@@ -1,44 +1,81 @@
 import io
 import json
 import base64
+import logging
 from pathlib import Path
 import qrcode
-from datetime import datetime, timedelta
-from decimal import Decimal
+from datetime import MAXYEAR, MINYEAR, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
-from django.db.models import Q, Avg, Count, Sum, ProtectedError
-from django.db import connection, transaction
+from django.db.models import Q, Avg, Exists, OuterRef, Prefetch, Sum, ProtectedError
+from django.db import IntegrityError, connection, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
-from apps.core.money import USD_EXCEL_FORMAT
-from apps.core.permissions import catalog_get_or_create, record_get_or_create, require_administrative_permission, pif_user_profile
+from apps.core.consultas import contar
+from apps.core.filtros import filtros_por_id
+from apps.core.paginacion import paginar
+from apps.core.permissions import (
+    catalog_get_or_create, pif_user_profile, puede_editar_montos, puede_ver_montos,
+    require_administrative_permission,
+)
 from django.http import Http404, JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
-from .forms import EvidenciaForm
+from apps.core.codigos import (
+    anio_desde_fecha,
+    previsualizar_codigo_capacitacion,
+    siguiente_codigo_capacitacion,
+    siguiente_codigo_persona,
+)
+from .forms import (
+    CapacitacionForm,
+    DuplicarCapacitacionForm,
+    EvidenciaForm,
+    primer_mensaje_error,
+)
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
 
+logger = logging.getLogger(__name__)
+
+MENSAJE_ERROR_DATOS = 'Revise los datos ingresados: hay valores no válidos o duplicados.'
+
+
+def mensaje_validacion(error):
+    """Mensajes de ValidationError: son textos de validación pensados para el usuario."""
+    return ' '.join(error.messages)
+
+
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def lista_capacitaciones(request):
     """
     Vista de listado maestro de capacitaciones con filtros avanzados, búsqueda y estado de evidencias.
     """
     query = request.GET.get('q', '')
     estado_filtro = request.GET.get('estado', '')
-    area_filtro = request.GET.get('area', '')
     modalidad_filtro = request.GET.get('modalidad', '')
-    facultad_filtro = request.GET.get('facultad', '')
+    # Un id mal formado se ignora (lista sin ese filtro) en lugar de provocar un 500.
+    ids, parametros = filtros_por_id(request, area=AreaFormacion, facultad=Facultad)
+    area_filtro, facultad_filtro = ids['area'], ids['facultad']
     solo_evidencias_pendientes = request.GET.get('evidencias_pendientes', '')
 
+    # Inscritos y evidencias van en la misma consulta (antes: un COUNT por fila en la plantilla),
+    # como subconsultas que PostgreSQL evalúa solo para las filas de la página (apps/core/consultas.py).
     capacitaciones = Capacitacion.objects.select_related(
         'area_formacion', 'tipo_modalidad', 'proveedor'
-    ).prefetch_related('facultades', 'evidencias').all()
+    ).annotate(
+        num_inscritos=contar(Participacion, 'capacitacion', ~Q(estado_asistencia='Cancelado')),
+        num_evidencias=contar(Evidencia, 'capacitacion'),
+    ).order_by('-fecha_inicio', 'id')
+    # Finalizada y sin ninguna evidencia: NOT EXISTS (anti join), sin contar evidencias.
+    evidencias_pendientes = Q(estado='Finalizada') & ~Exists(
+        Evidencia.objects.filter(capacitacion=OuterRef('pk')))
 
     if query:
         capacitaciones = capacitaciones.filter(
@@ -53,18 +90,23 @@ def lista_capacitaciones(request):
     if modalidad_filtro:
         capacitaciones = capacitaciones.filter(tipo_modalidad__modalidad=modalidad_filtro)
     if facultad_filtro:
-        capacitaciones = capacitaciones.filter(facultades__id=facultad_filtro).distinct()
+        # Sin distinct(): (capacitación, facultad) es única, así que el filtro no duplica filas,
+        # y DISTINCT obligaría a calcular las subconsultas de todas las filas.
+        capacitaciones = capacitaciones.filter(facultades__id=facultad_filtro)
     if solo_evidencias_pendientes == '1':
-        capacitaciones = capacitaciones.filter(estado='Finalizada').annotate(num_ev=Count('evidencias')).filter(num_ev=0)
+        capacitaciones = capacitaciones.filter(evidencias_pendientes)
 
     areas = AreaFormacion.objects.filter(activo=True)
     facultades = Facultad.objects.filter(activo=True)
 
     # Conteo de capacitaciones con evidencias pendientes
-    total_evidencias_pendientes = Capacitacion.objects.filter(estado='Finalizada').annotate(num_ev=Count('evidencias')).filter(num_ev=0).count()
+    total_evidencias_pendientes = Capacitacion.objects.filter(evidencias_pendientes).count()
+
+    pagina = paginar(request, capacitaciones, parametros=parametros)
 
     context = {
-        'capacitaciones': capacitaciones,
+        'capacitaciones': pagina.object_list,
+        'page_obj': pagina,
         'areas': areas,
         'facultades': facultades,
         'query': query,
@@ -78,12 +120,13 @@ def lista_capacitaciones(request):
     return render(request, 'capacitaciones/lista.html', context)
 
 
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def calendario_view(request):
     """
     Calendario interactivo de capacitaciones con vista mensual y filtros por facultad y área.
     """
-    facultad_filtro = request.GET.get('facultad', '')
-    area_filtro = request.GET.get('area', '')
+    ids, _ = filtros_por_id(request, area=AreaFormacion, facultad=Facultad)
+    facultad_filtro, area_filtro = ids['facultad'], ids['area']
     estado_filtro = request.GET.get('estado', '')
 
     capacitaciones = Capacitacion.objects.select_related(
@@ -141,6 +184,7 @@ def calendario_view(request):
     return render(request, 'capacitaciones/calendario.html', context)
 
 
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def detalle_capacitacion(request, pk):
     """
     Ficha de detalle integral de una capacitación: participantes, evidencias, finanzas, QR y encuestas.
@@ -155,7 +199,9 @@ def detalle_capacitacion(request, pk):
         for part in participaciones
     })
     evidencias = capacitacion.evidencias.all()
-    gastos = capacitacion.gastos.all()
+    # Sin permiso de montos no se consultan los gastos.
+    ver_montos = puede_ver_montos(request.user)
+    gastos = capacitacion.gastos.all() if ver_montos else capacitacion.gastos.none()
     personas_disponibles = Persona.objects.filter(activo=True).exclude(participaciones__capacitacion=capacitacion)
     
     # Encuestas de Satisfacción
@@ -194,6 +240,7 @@ def detalle_capacitacion(request, pk):
         'puede_ver_historial_horas': puede_ver_historial(request.user),
         'evidencias': evidencias,
         'gastos': gastos,
+        'puede_ver_montos': ver_montos,
         'personas_disponibles': personas_disponibles,
         'encuestas': encuestas,
         'total_encuestas': total_encuestas,
@@ -209,70 +256,70 @@ def detalle_capacitacion(request, pk):
     return render(request, 'capacitaciones/detalle.html', context)
 
 
+def _contexto_formulario_capacitacion(form, accion, next_code, capacitacion=None):
+    """Construye el contexto compartido de crear y editar capacitaciones."""
+    facultades_raw = form['facultades'].value() or []
+    context = {
+        'form': form,
+        'areas': form.fields['area_formacion'].queryset,
+        'tipos_modalidad': form.fields['tipo_modalidad'].queryset,
+        'proveedores': form.fields['proveedor'].queryset,
+        'proyectos': form.fields['proyecto'].queryset,
+        'facultades': form.fields['facultades'].queryset,
+        'facultades_seleccionadas': list(facultades_raw),
+        'next_code': next_code,
+        'accion': accion,
+    }
+    if capacitacion is not None:
+        context['capacitacion'] = capacitacion
+    return context
+
+
+def _procesar_formulario_capacitacion(request, form, mensaje_exito, contexto_log, al_guardar=None):
+    """Valida, guarda y reporta errores uniformemente en formularios de Capacitacion."""
+    if not form.is_valid():
+        messages.error(request, primer_mensaje_error(form))
+        return None
+    try:
+        with transaction.atomic():
+            cap = form.save()
+            if al_guardar is not None:
+                al_guardar(cap)
+        messages.success(request, mensaje_exito.format(nombre=cap.nombre))
+        return redirect('capacitaciones:detalle', pk=cap.id)
+    except ValidationError as error:
+        mensaje = mensaje_validacion(error)
+        form.add_error(None, mensaje)
+        messages.error(request, mensaje)
+    except IntegrityError:
+        logger.warning('Conflicto de integridad al %s.', contexto_log, exc_info=True)
+        form.add_error(None, MENSAJE_ERROR_DATOS)
+        messages.error(request, MENSAJE_ERROR_DATOS)
+    return None
+
+
 @permission_required('capacitaciones.add_capacitacion', raise_exception=True)
 def crear_capacitacion(request):
     """
     Formulario de registro de una nueva capacitación.
     """
-
+    form = CapacitacionForm(
+        initial={'horas_duracion': 20, 'cupo_maximo': 35, 'estado': 'Planificada'}
+    )
     if request.method == 'POST':
-        codigo = request.POST.get('codigo')
-        nombre = request.POST.get('nombre')
-        descripcion = request.POST.get('descripcion')
-        area_id = request.POST.get('area_formacion')
-        tipo_mod_id = request.POST.get('tipo_modalidad')
-        proveedor_id = request.POST.get('proveedor')
-        proyecto_id = request.POST.get('proyecto')
-        horas = request.POST.get('horas_duracion') or 1
-        fecha_inicio = request.POST.get('fecha_inicio')
-        fecha_fin = request.POST.get('fecha_fin')
-        estado = request.POST.get('estado', 'Planificada')
-        lugar = request.POST.get('lugar_o_enlace')
-        cupo = request.POST.get('cupo_maximo') or 30
-        facultades_ids = request.POST.getlist('facultades')
+        form = CapacitacionForm(request.POST)
+        respuesta = _procesar_formulario_capacitacion(
+            request,
+            form,
+            "Capacitación '{nombre}' registrada exitosamente.",
+            f"crear capacitación (nombre={form.data.get('nombre')!r})",
+        )
+        if respuesta is not None:
+            return respuesta
 
-        try:
-            cap = Capacitacion.objects.create(
-                codigo=codigo,
-                nombre=nombre,
-                descripcion=descripcion,
-                area_formacion_id=area_id,
-                tipo_modalidad_id=tipo_mod_id,
-                proveedor_id=proveedor_id if proveedor_id else None,
-                proyecto_id=proyecto_id if proyecto_id else None,
-                horas_duracion=int(horas),
-                fecha_inicio=fecha_inicio,
-                fecha_fin=fecha_fin,
-                estado=estado,
-                lugar_o_enlace=lugar,
-                cupo_maximo=int(cupo),
-            )
-            if facultades_ids:
-                cap.facultades.set(facultades_ids)
-
-            messages.success(request, f"Capacitación '{nombre}' registrada exitosamente.")
-            return redirect('capacitaciones:detalle', pk=cap.id)
-        except Exception as e:
-            messages.error(request, f"Error al guardar la capacitación: {str(e)}")
-
-    areas = AreaFormacion.objects.filter(activo=True)
-    tipos_modalidad = TipoModalidad.objects.filter(activo=True)
-    proveedores = Proveedor.objects.filter(activo=True)
-    proyectos = Proyecto.objects.filter(activo=True)
-    facultades = Facultad.objects.filter(activo=True)
-
-    # Sugerir siguiente código
-    next_code = f"CAP-{timezone.now().year}-{Capacitacion.objects.count() + 1:03d}"
-
-    context = {
-        'areas': areas,
-        'tipos_modalidad': tipos_modalidad,
-        'proveedores': proveedores,
-        'proyectos': proyectos,
-        'facultades': facultades,
-        'next_code': next_code,
-        'accion': 'Crear',
-    }
+    # Sugerir siguiente código sin consumir el contador
+    next_code = previsualizar_codigo_capacitacion()
+    context = _contexto_formulario_capacitacion(form, 'Crear', next_code=next_code)
     return render(request, 'capacitaciones/crear_editar.html', context)
 
 
@@ -284,68 +331,26 @@ def editar_capacitacion(request, pk):
     """
     cap = get_object_or_404(
         Capacitacion.objects.select_related('area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'),
-        pk=pk
+        pk=pk,
     )
-
-
+    form = CapacitacionForm(instance=cap)
     if request.method == 'POST':
-        codigo = request.POST.get('codigo')
-        nombre = request.POST.get('nombre')
-        descripcion = request.POST.get('descripcion')
-        area_id = request.POST.get('area_formacion')
-        tipo_mod_id = request.POST.get('tipo_modalidad')
-        proveedor_id = request.POST.get('proveedor')
-        proyecto_id = request.POST.get('proyecto')
-        horas = request.POST.get('horas_duracion') or 1
-        fecha_inicio = request.POST.get('fecha_inicio')
-        fecha_fin = request.POST.get('fecha_fin')
-        estado = request.POST.get('estado', cap.estado)
-        lugar = request.POST.get('lugar_o_enlace')
-        cupo = request.POST.get('cupo_maximo') or 30
-        facultades_ids = request.POST.getlist('facultades')
+        form = CapacitacionForm(request.POST, instance=cap)
+        respuesta = _procesar_formulario_capacitacion(
+            request,
+            form,
+            "Capacitación '{nombre}' actualizada exitosamente.",
+            f'editar capacitación {cap.pk}',
+        )
+        if respuesta is not None:
+            return respuesta
 
-        try:
-            cap.codigo = codigo
-            cap.nombre = nombre
-            cap.descripcion = descripcion
-            cap.area_formacion_id = area_id
-            cap.tipo_modalidad_id = tipo_mod_id
-            cap.proveedor_id = proveedor_id if proveedor_id else None
-            cap.proyecto_id = proyecto_id if proyecto_id else None
-            cap.horas_duracion = int(horas)
-            cap.fecha_inicio = fecha_inicio
-            cap.fecha_fin = fecha_fin
-            cap.estado = estado
-            cap.lugar_o_enlace = lugar
-            cap.cupo_maximo = int(cupo)
-            cap.save()
-
-            if facultades_ids:
-                cap.facultades.set(facultades_ids)
-
-            messages.success(request, f"Capacitación '{nombre}' actualizada exitosamente.")
-            return redirect('capacitaciones:detalle', pk=cap.id)
-        except Exception as e:
-            messages.error(request, f"Error al actualizar la capacitación: {str(e)}")
-
-    areas = AreaFormacion.objects.filter(activo=True)
-    tipos_modalidad = TipoModalidad.objects.filter(activo=True)
-    proveedores = Proveedor.objects.filter(activo=True)
-    proyectos = Proyecto.objects.filter(activo=True)
-    facultades = Facultad.objects.filter(activo=True)
-    facultades_seleccionadas = list(cap.facultades.values_list('id', flat=True))
-
-    context = {
-        'capacitacion': cap,
-        'areas': areas,
-        'tipos_modalidad': tipos_modalidad,
-        'proveedores': proveedores,
-        'proyectos': proyectos,
-        'facultades': facultades,
-        'facultades_seleccionadas': facultades_seleccionadas,
-        'next_code': cap.codigo,
-        'accion': 'Editar',
-    }
+    context = _contexto_formulario_capacitacion(
+        form,
+        'Editar',
+        next_code=cap.codigo,
+        capacitacion=cap,
+    )
     return render(request, 'capacitaciones/crear_editar.html', context)
 
 
@@ -354,61 +359,45 @@ def duplicar_capacitacion(request, pk):
     """
     Duplica/Clona una capacitación existente para crear rápidamente una nueva edición en segundos.
     """
-
     original = get_object_or_404(Capacitacion, pk=pk)
-    
-    # Generar nuevo código para la réplica
-    count = Capacitacion.objects.count() + 1
-    nuevo_codigo = f"CAP-{timezone.now().year}-{count:03d}"
+    form = DuplicarCapacitacionForm(
+        initial={'nombre': f'{original.nombre} (Edición {timezone.now().year})'}
+    )
 
     if request.method == 'POST':
-        nuevo_nombre = request.POST.get('nombre', f"{original.nombre} (Nueva Edición)")
-        nuevo_codigo = request.POST.get('codigo', nuevo_codigo)
-        fecha_inicio = request.POST.get('fecha_inicio', original.fecha_inicio)
-        fecha_fin = request.POST.get('fecha_fin', original.fecha_fin)
-        
-        try:
-            nueva_cap = Capacitacion.objects.create(
-                codigo=nuevo_codigo,
-                nombre=nuevo_nombre,
-                descripcion=original.descripcion,
-                area_formacion=original.area_formacion,
-                tipo_modalidad=original.tipo_modalidad,
-                proveedor=original.proveedor,
-                proyecto=original.proyecto,
-                horas_duracion=original.horas_duracion,
-                fecha_inicio=fecha_inicio,
-                fecha_fin=fecha_fin,
-                estado='Planificada',
-                lugar_o_enlace=original.lugar_o_enlace,
-                cupo_maximo=original.cupo_maximo,
-            )
-            # Copiar facultades destinatarias
-            nueva_cap.facultades.set(original.facultades.all())
+        replica = Capacitacion(
+            descripcion=original.descripcion,
+            area_formacion=original.area_formacion,
+            tipo_modalidad=original.tipo_modalidad,
+            proveedor=original.proveedor,
+            proyecto=original.proyecto,
+            horas_duracion=original.horas_duracion,
+            estado='Planificada',
+            lugar_o_enlace=original.lugar_o_enlace,
+            cupo_maximo=original.cupo_maximo,
+        )
+        form = DuplicarCapacitacionForm(request.POST, instance=replica)
+        respuesta = _procesar_formulario_capacitacion(
+            request,
+            form,
+            "¡Capacitación duplicada exitosamente! Se ha creado '{nombre}'.",
+            f'duplicar capacitación {original.pk}',
+            al_guardar=lambda nueva_cap: nueva_cap.facultades.set(original.facultades.all()),
+        )
+        if respuesta is not None:
+            return respuesta
 
-            messages.success(request, f"¡Capacitación duplicada exitosamente! Se ha creado '{nueva_cap.nombre}'.")
-            return redirect('capacitaciones:detalle', pk=nueva_cap.id)
-        except Exception as e:
-            messages.error(request, f"Error al duplicar capacitación: {str(e)}")
-
-    areas = AreaFormacion.objects.filter(activo=True)
-    tipos_modalidad = TipoModalidad.objects.filter(activo=True)
-    proveedores = Proveedor.objects.filter(activo=True)
-    proyectos = Proyecto.objects.filter(activo=True)
-    facultades = Facultad.objects.filter(activo=True)
-
+    # Sugerir nuevo código para la réplica sin consumir el contador
+    nuevo_codigo = previsualizar_codigo_capacitacion()
     context = {
+        'form': form,
         'original': original,
         'nuevo_codigo': nuevo_codigo,
-        'areas': areas,
-        'tipos_modalidad': tipos_modalidad,
-        'proveedores': proveedores,
-        'proyectos': proyectos,
-        'facultades': facultades,
     }
     return render(request, 'capacitaciones/duplicar.html', context)
 
 
+@permission_required('capacitaciones.add_participacion', raise_exception=True)
 def qr_asistencia_view(request, pk):
     """
     Póster / Proyector de Pantalla con Código QR para registro de asistencia sin listas en papel.
@@ -549,8 +538,11 @@ def inscribir_participante(request, pk):
                     messages.success(request, 'Participante inscrito correctamente.')
                 else:
                     messages.error(request, 'La persona ya tiene una inscripción en esta capacitación.')
-            except Exception as e:
-                messages.error(request, f"Error al inscribir: {str(e)}")
+            except ValidationError as error:
+                messages.error(request, mensaje_validacion(error))
+            except IntegrityError:
+                logger.warning('Conflicto al inscribir persona %r en capacitación %s.', persona_id, pk, exc_info=True)
+                messages.error(request, 'No se pudo inscribir: la persona no existe o ya está inscrita.')
                 
     return redirect('capacitaciones:detalle', pk=pk)
 
@@ -565,14 +557,14 @@ def responder_encuesta(request, pk):
     docente = Persona.objects.filter(pk=docente_id).first() if docente_id else None
 
     if request.method == 'POST':
-        claridad = int(request.POST.get('claridad_facilitador', 5))
-        dominio = int(request.POST.get('dominio_tema', 5))
-        utilidad = int(request.POST.get('utilidad_practica', 5))
-        materiales = int(request.POST.get('materiales_recursos', 5))
         aspectos_pos = request.POST.get('aspectos_positivos', '')
         aspectos_mej = request.POST.get('aspectos_mejora', '')
 
         try:
+            claridad = int(request.POST.get('claridad_facilitador', 5))
+            dominio = int(request.POST.get('dominio_tema', 5))
+            utilidad = int(request.POST.get('utilidad_practica', 5))
+            materiales = int(request.POST.get('materiales_recursos', 5))
             EncuestaSatisfaccion.objects.create(
                 capacitacion=capacitacion,
                 participante=docente,
@@ -588,8 +580,13 @@ def responder_encuesta(request, pk):
             if docente:
                 return redirect(f'/personas/portal/?docente={docente.id}')
             return redirect('capacitaciones:detalle', pk=capacitacion.id)
-        except Exception as e:
-            messages.error(request, f"Error al guardar la encuesta: {str(e)}")
+        except ValueError:
+            messages.error(request, 'Las calificaciones deben ser números enteros.')
+        except ValidationError as error:
+            messages.error(request, mensaje_validacion(error))
+        except IntegrityError:
+            logger.warning('Conflicto de integridad al guardar encuesta de %s.', pk, exc_info=True)
+            messages.error(request, 'No se pudo registrar la encuesta: revise los datos o si ya fue enviada.')
 
     context = {
         'capacitacion': capacitacion,
@@ -602,9 +599,18 @@ def responder_encuesta(request, pk):
 # CONSOLA INTEGRAL UGB · PIF (CONECTADA A POSTGRESQL)
 # ==============================================================================
 
-def serialize_capacitacion_pif(c):
-    gastos = {g.rubro: float(g.monto_ejecutado) for g in c.gastos.all()}
-    otro_gasto = c.gastos.filter(rubro='Otro').first()
+# Claves de montos del PIF: solo se calculan y envían con puede_ver_montos().
+CAMPOS_MONTOS_PIF = (
+    'costo_publicado', 'inv_honorarios', 'inv_materiales', 'viaticos_alimentacion',
+    'gastos_transporte', 'gastos_alojamiento', 'total_invertido',
+)
+
+
+def montos_capacitacion_pif(c):
+    """Montos de una capacitación por rubro. Usa los gastos precargados (prefetch) si los hay."""
+    lista_gastos = list(c.gastos.all())
+    gastos = {g.rubro: float(g.monto_ejecutado) for g in lista_gastos}
+    otro_gasto = next((g for g in lista_gastos if g.rubro == 'Otro'), None)
     costo_pub = float(otro_gasto.monto_planificado if otro_gasto else 0.0)
     if costo_pub == 0.0 and otro_gasto:
         costo_pub = float(otro_gasto.monto_ejecutado)
@@ -616,7 +622,40 @@ def serialize_capacitacion_pif(c):
     gast_aloj = gastos.get('Viáticos y Hospedaje', 0.0)
     suma_rubros = inv_hon + inv_mat + viat_alim + gast_trans + gast_aloj
     total_inv = suma_rubros if suma_rubros > 0 else (costo_pub if costo_pub > 0 else 0.0)
+    return {
+        'costo_publicado': costo_pub,
+        'inv_honorarios': inv_hon,
+        'inv_materiales': inv_mat,
+        'viaticos_alimentacion': viat_alim,
+        'gastos_transporte': gast_trans,
+        'gastos_alojamiento': gast_aloj,
+        'total_invertido': total_inv,
+    }
 
+
+def consulta_capacitaciones_pif(*, incluir_montos):
+    """Consulta de la Consola PIF y del Excel, preparada para serialize_capacitacion_pif.
+
+    Precarga todo lo que lee el serializador, así el número de consultas no depende del
+    número de capacitaciones. Los gastos solo se cargan si se van a mostrar montos.
+    """
+    caps = Capacitacion.objects.select_related(
+        'area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'
+    ).prefetch_related(
+        'facultades',
+        Prefetch('participaciones', queryset=Participacion.objects.select_related('persona')),
+    ).order_by('-fecha_inicio', 'id')
+    if incluir_montos:
+        caps = caps.prefetch_related('gastos')
+    return caps
+
+
+def serialize_capacitacion_pif(c, *, incluir_montos):
+    """Serializa una capacitación para la Consola PIF y el Excel.
+
+    incluir_montos es obligatorio a propósito: cada llamada decide según puede_ver_montos().
+    Sin él, la respuesta no contiene ninguna clave de CAMPOS_MONTOS_PIF.
+    """
     asistentes = []
     for part in c.participaciones.all():
         if part.estado_asistencia == 'Cancelado':
@@ -643,7 +682,7 @@ def serialize_capacitacion_pif(c):
         else:
             comentarios = c.observaciones
 
-    return {
+    datos = {
         'id': str(c.id),
         'codigo': c.codigo,
         'tipo': c.tipo_modalidad.tipo if c.tipo_modalidad else 'Taller',
@@ -664,38 +703,72 @@ def serialize_capacitacion_pif(c):
         'codigo_proyecto': c.proyecto.codigo if c.proyecto else 'IGA004',
         'area_pif': c.area_formacion.nombre if c.area_formacion else 'Especialidad',
         'estado': c.estado,
-        'costo_publicado': costo_pub,
-        'inv_honorarios': inv_hon,
-        'inv_materiales': inv_mat,
-        'viaticos_alimentacion': viat_alim,
-        'gastos_transporte': gast_trans,
-        'gastos_alojamiento': gast_aloj,
-        'total_invertido': total_inv,
         'comentarios': comentarios
     }
+    if incluir_montos:
+        datos.update(montos_capacitacion_pif(c))
+    return datos
 
 
+ANIO_TODOS = 'todos'
+
+
+def anio_consola_pif(request):
+    """Año pedido en ?anio=: un entero, None para «Todos» o, si falta o no es válido, el actual."""
+    valor = request.GET.get('anio', '').strip()
+    if valor == ANIO_TODOS:
+        return None
+    try:
+        anio = int(valor)
+    except ValueError:
+        return timezone.localdate().year
+    return anio if MINYEAR <= anio <= MAXYEAR else timezone.localdate().year
+
+
+def anio_exportacion_pif(request):
+    """Año de ?anio= para exportar, o None (todo) si falta, es «todos» o no es válido.
+
+    A diferencia de la consola (que por defecto muestra el año actual), la exportación sin
+    anio conserva el comportamiento anterior: todo el histórico.
+    """
+    try:
+        anio = int(request.GET.get('anio', '').strip())
+    except ValueError:
+        return None
+    return anio if MINYEAR <= anio <= MAXYEAR else None
+
+
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def sistema_gestion_view(request):
     """
     Consola Integral UGB · PIF para la Gestión del Plan Integral de Formación Docente.
     Conectada a la base de datos PostgreSQL, calcula KPIs, y provee vistas de Registro,
     Directorio Docente y Control Presupuestario.
     """
-    caps = Capacitacion.objects.select_related(
-        'area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'
-    ).prefetch_related('facultades', 'participaciones__persona', 'gastos').all().order_by('-fecha_inicio')
+    ver_montos = puede_ver_montos(request.user)
+    anio = anio_consola_pif(request)
+    caps = consulta_capacitaciones_pif(incluir_montos=ver_montos)
+    if anio is not None:
+        # El filtro va en el servidor, antes de serializar: el navegador solo recibe ese año.
+        # Django traduce __year a un rango de fechas, que aprovecha cap_fecha_inicio_idx.
+        caps = caps.filter(fecha_inicio__year=anio)
+    anios_disponibles = sorted(
+        {fecha.year for fecha in Capacitacion.objects.dates('fecha_inicio', 'year')}
+        | {timezone.localdate().year} | ({anio} if anio is not None else set()),
+        reverse=True,
+    )
 
-    serialized_caps = [serialize_capacitacion_pif(c) for c in caps]
+    serialized_caps = [serialize_capacitacion_pif(c, incluir_montos=ver_montos) for c in caps]
 
-    proyectos_objs = Proyecto.objects.filter(activo=True)
+    # Presupuesto aprobado por proyecto: también es un monto.
     proyectos_dict = {}
-    for p in proyectos_objs:
+    for p in Proyecto.objects.filter(activo=True) if ver_montos else ():
         proyectos_dict[p.codigo] = {
             'nombre': p.nombre,
             'aprobado': float(p.presupuesto_asignado)
         }
 
-    if not proyectos_dict:
+    if ver_montos and not proyectos_dict:
         proyectos_dict = {
             "IGA004": {"nombre": "Innovación y Gestión Académica - Especialidad y Pedagogía", "aprobado": 2500.00},
             "IGA005": {"nombre": "Innovación y Gestión Académica - Enfoque Socioformativo", "aprobado": 1500.00},
@@ -716,6 +789,9 @@ def sistema_gestion_view(request):
         'current_user_profile': pif_user_profile(request.user),
         'proyectos_json': safe_proy_json,
         'total_eventos': len(serialized_caps),
+        'anio_seleccionado': anio,
+        'anios_disponibles': anios_disponibles,
+        'anio_todos': ANIO_TODOS,
         'motor_catalogo': {'sqlite': 'SQLite', 'postgresql': 'PostgreSQL'}.get(connection.vendor, 'SIGECAP'),
         'areas': areas,
         'facultades': facultades,
@@ -733,7 +809,7 @@ def auth_login_api(request):
     """
     try:
         data = json.loads(request.body)
-    except Exception:
+    except ValueError:  # JSONDecodeError y UnicodeDecodeError: cuerpo de formulario.
         data = request.POST.dict()
 
     if not isinstance(data, dict):
@@ -756,6 +832,13 @@ def auth_login_api(request):
         }, status=401)
 
 
+# Campos de montos que puede enviar el formulario PIF (total_invertido es derivado).
+CAMPOS_MONTOS_ENTRADA_PIF = (
+    'costo_publicado', 'inv_honorarios', 'inv_materiales',
+    'viaticos_alimentacion', 'gastos_transporte', 'gastos_alojamiento',
+)
+
+
 def resolver_area_pif(request, nombre):
     area = AreaFormacion.objects.filter(nombre__iexact=nombre).first()
     if area:
@@ -767,13 +850,40 @@ def resolver_area_pif(request, nombre):
     return area
 
 
+def _obtener_o_crear_docente(
+    request,
+    nombres,
+    apellidos,
+    cargo_actual='Docente',
+    facultad=None,
+    match_nombre_completo=None,
+):
+    persona = Persona.objects.filter(nombres=nombres, apellidos=apellidos).first()
+    if not persona and match_nombre_completo:
+        persona = Persona.objects.filter(nombres__iexact=match_nombre_completo).first()
+    if persona:
+        return persona, False
+    if not request.user.has_perm('personas.add_persona'):
+        raise PermissionDenied
+    kwargs = {
+        'codigo_empleado': siguiente_codigo_persona(),
+        'nombres': nombres,
+        'apellidos': apellidos,
+        'cargo_actual': cargo_actual,
+        'tipo_personal': 'Docente',
+    }
+    if facultad is not None:
+        kwargs['facultad'] = facultad
+    return Persona.objects.create(**kwargs), True
+
+
 @require_http_methods(["POST"])
 @transaction.atomic
 def guardar_capacitacion_pif_api(request):
     """API para registrar o actualizar capacitaciones directamente en PostgreSQL con validación estricta de permisos."""
     try:
         data = json.loads(request.body)
-    except Exception:
+    except ValueError:  # JSONDecodeError y UnicodeDecodeError: cuerpo de formulario.
         data = request.POST.dict()
 
     if not isinstance(data, dict):
@@ -781,6 +891,10 @@ def guardar_capacitacion_pif_api(request):
     cap_id = data.get('id')
     permission = 'capacitaciones.change_capacitacion' if cap_id else 'capacitaciones.add_capacitacion'
     if not request.user.has_perm(permission):
+        raise PermissionDenied
+    # Los gastos solo se reescriben si el payload trae montos; hacerlo exige permisos de costos.
+    trae_montos = any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF)
+    if trae_montos and not puede_editar_montos(request.user):
         raise PermissionDenied
     # An update must refer to an existing event; never fall back to creation.
     cap = None
@@ -841,11 +955,8 @@ def guardar_capacitacion_pif_api(request):
     observaciones = f"{comentarios} | Horario: {horario}".strip(" |")
 
     if not cap:
-        count = Capacitacion.objects.count() + 1
-        year = fecha_inicio[:4] if fecha_inicio else timezone.now().year
-        codigo = f"CAP-{year}-{count:03d}"
         cap = Capacitacion.objects.create(
-            codigo=codigo,
+            codigo=siguiente_codigo_capacitacion(anio_desde_fecha(fecha_inicio)),
             nombre=nombre,
             tipo_modalidad=tipo_mod,
             area_formacion=area,
@@ -856,7 +967,7 @@ def guardar_capacitacion_pif_api(request):
             horas_duracion=horas,
             estado=data.get('estado', 'Finalizada'),
             lugar_o_enlace=data.get('lugar', 'Campus Central'),
-            observaciones=observaciones
+            observaciones=observaciones,
         )
     else:
         cap.nombre = nombre
@@ -893,8 +1004,10 @@ def guardar_capacitacion_pif_api(request):
     if isinstance(asistentes, str):
         try:
             asistentes = json.loads(asistentes)
-        except Exception:
+        except ValueError:
             asistentes = []
+    if not isinstance(asistentes, list):
+        asistentes = []
 
     for a in asistentes:
         nom_part = a.get('nombre', '').strip()
@@ -906,23 +1019,17 @@ def guardar_capacitacion_pif_api(request):
         p_apellidos = part_split[1] if len(part_split) > 1 else ''
         if a.get('persona_id'):
             persona = get_object_or_404(Persona, pk=a['persona_id'])
+            creada = False
         else:
-            persona = Persona.objects.filter(nombres=p_nombres, apellidos=p_apellidos).first()
-        if not persona:
-            persona = Persona.objects.filter(nombres__iexact=nom_part).first()
-        if not persona:
-            if not request.user.has_perm('personas.add_persona'):
-                raise PermissionDenied
-            p_code = f"DOC-{Persona.objects.count() + 1:04d}"
-            persona = Persona.objects.create(
-                codigo_empleado=p_code,
-                nombres=p_nombres,
-                apellidos=p_apellidos,
+            persona, creada = _obtener_o_crear_docente(
+                request,
+                p_nombres,
+                p_apellidos,
                 cargo_actual=puesto,
                 facultad=fac_objs[0] if fac_objs else None,
-                tipo_personal='Docente'
+                match_nombre_completo=nom_part,
             )
-        elif puesto and persona.cargo_actual != puesto:
+        if not creada and puesto and persona.cargo_actual != puesto:
             if not request.user.has_perm('personas.change_persona'):
                 raise PermissionDenied
             persona.cargo_actual = puesto
@@ -930,13 +1037,19 @@ def guardar_capacitacion_pif_api(request):
 
         Participacion.objects.get_or_create(capacitacion=cap, persona=persona)
 
+    if not trae_montos:
+        # Sin montos en el payload, los gastos registrados se conservan intactos.
+        return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user)), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
+
     # Rubros de Gasto con validación de no-negatividad
     cap.gastos.all().delete()
     def parse_decimal(val):
         try:
-            return max(Decimal('0'), Decimal(str(val or 0)))
-        except Exception:
+            valor = Decimal(str(val or 0))
+        except InvalidOperation:
             return Decimal('0')
+        # NaN/Infinity no son montos válidos (y NaN no admite comparación).
+        return max(Decimal('0'), valor) if valor.is_finite() else Decimal('0')
 
     costo_pub = parse_decimal(data.get('costo_publicado'))
     inv_hon = parse_decimal(data.get('inv_honorarios'))
@@ -958,7 +1071,7 @@ def guardar_capacitacion_pif_api(request):
     if costo_pub > 0:
         GastoCapacitacion.objects.create(capacitacion=cap, rubro='Otro', monto_planificado=costo_pub, monto_ejecutado=costo_pub, estado='Planificado', descripcion='Costo Publicado Institucional')
 
-    return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
+    return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user)), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
 
 
 @require_http_methods(["POST", "DELETE"])
@@ -978,260 +1091,57 @@ def eliminar_capacitacion_pif_api(request, pk):
 @permission_required('capacitaciones.add_capacitacion', raise_exception=True)
 @transaction.atomic
 def importar_excel_pif_api(request):
-    """API para procesar e importar la plantilla Excel institucional directamente a PostgreSQL."""
-    if 'excel_file' not in request.FILES:
-        return JsonResponse({'status': 'error', 'message': 'No se adjuntó ningún archivo Excel.'}, status=400)
+    """API para importar la plantilla Excel institucional del PIF (lógica en services/excel_pif.py)."""
+    from .services.excel_pif import ArchivoExcelNoValido, importar_registro_pif
 
-    file = request.FILES['excel_file']
-    if not file.name.lower().endswith(('.xlsx', '.xlsm')):
-        return JsonResponse({'status': 'error', 'message': 'Formato no permitido. Solo se aceptan archivos Excel (.xlsx o .xlsm).'}, status=400)
-    if file.size > 15 * 1024 * 1024:
-        return JsonResponse({'status': 'error', 'message': 'El archivo excede el tamaño máximo permitido (15 MB).'}, status=400)
-
+    archivo = request.FILES.get('excel_file')
+    nombre_archivo = getattr(archivo, 'name', '')
     try:
-        import openpyxl
-        wb = openpyxl.load_workbook(file, data_only=True)
-        sheet_name = "Registro" if "Registro" in wb.sheetnames else wb.sheetnames[0]
-        ws = wb[sheet_name]
-
-        imported_count = 0
-        skipped_notes = 0
-
-        for row in ws.iter_rows(min_row=2, values_only=True):
-            if not row or not any(row):
-                continue
-            tipo = str(row[0] or "").strip()
-            nombre_evento = str(row[5] or "").strip()
-
-            if not tipo and not nombre_evento:
-                continue
-            if not tipo and nombre_evento:
-                skipped_notes += 1
-                continue
-
-            # Fecha
-            fecha_val = row[7]
-            if isinstance(fecha_val, datetime):
-                fecha_str = fecha_val.strftime('%Y-%m-%d')
-            elif fecha_val:
-                fecha_str = str(fecha_val)[:10]
-            else:
-                fecha_str = timezone.now().strftime('%Y-%m-%d')
-
-            modalidad = str(row[4] or "Virtual").strip()
-            tm, _ = catalog_get_or_create(request, TipoModalidad, tipo=tipo or "Taller", modalidad=modalidad or "Virtual")
-
-            area_str = str(row[14] or "Especialidad").strip()
-            area = resolver_area_pif(request, area_str)
-
-            cod_proy = str(row[13] or "IGA004").strip()
-            proy, _ = catalog_get_or_create(request, Proyecto, codigo=cod_proy, defaults={'nombre': f'Proyecto {cod_proy}', 'presupuesto_asignado': Decimal('2000.00')})
-
-            prov_str = str(row[1] or "No especificado").strip()
-            contacto_str = str(row[2] or "").strip()
-            prov, _ = catalog_get_or_create(request, Proveedor, nombre=prov_str, defaults={'contacto_nombre': contacto_str, 'pais': str(row[3] or 'Nacional')})
-
-            try:
-                horas = int(float(row[9] or 8))
-            except Exception:
-                horas = 8
-
-            count = Capacitacion.objects.count() + 1
-            codigo = f"CAP-{fecha_str[:4]}-{count:03d}"
-
-            cap = Capacitacion.objects.create(
-                codigo=codigo,
-                nombre=nombre_evento,
-                tipo_modalidad=tm,
-                area_formacion=area,
-                proyecto=proy,
-                proveedor=prov,
-                horas_duracion=horas,
-                fecha_inicio=fecha_str,
-                fecha_fin=fecha_str,
-                estado='Finalizada',
-                lugar_o_enlace=str(row[6] or 'Campus Central').strip(),
-                observaciones=f"{str(row[22] or '')} | Horario: {str(row[8] or '')}".strip(" |")
-            )
-
-            # Unidades
-            unidades_raw = str(row[12] or "").split('\n')
-            for u in unidades_raw:
-                u = u.strip()
-                if u:
-                    fac, _ = catalog_get_or_create(request, Facultad, codigo=u[:4].upper(), defaults={'nombre': u})
-                    cap.facultades.add(fac)
-
-            # Participantes
-            part_names = [p.strip() for p in str(row[10] or "").split('\n') if p.strip()]
-            part_puestos = [p.strip() for p in str(row[11] or "").split('\n') if p.strip()]
-            for idx, p_name in enumerate(part_names):
-                puesto = part_puestos[idx] if idx < len(part_puestos) else (part_puestos[0] if part_puestos else "Docente")
-                part_split = p_name.split(' ', 1)
-                persona, _ = record_get_or_create(request, Persona,
-                    nombres=part_split[0],
-                    apellidos=part_split[1] if len(part_split) > 1 else '',
-                    defaults={'codigo_empleado': f"DOC-{Persona.objects.count() + 1:04d}", 'cargo_actual': puesto, 'tipo_personal': 'Docente'}
-                )
-                Participacion.objects.get_or_create(capacitacion=cap, persona=persona)
-
-            # Costos
-            costo_pub = Decimal(str(row[15] or 0))
-            inv_hon = Decimal(str(row[16] or 0))
-            inv_mat = Decimal(str(row[17] or 0))
-            viat_alim = Decimal(str(row[18] or 0))
-            gast_trans = Decimal(str(row[19] or 0))
-            gast_aloj = Decimal(str(row[20] or 0))
-
-            if inv_hon > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Inscripción / Honorarios', monto_planificado=inv_hon, monto_ejecutado=inv_hon, estado='Ejecutado')
-            if inv_mat > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Materiales y Didácticos', monto_planificado=inv_mat, monto_ejecutado=inv_mat, estado='Ejecutado')
-            if viat_alim > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Alimentación / Coffee Break', monto_planificado=viat_alim, monto_ejecutado=viat_alim, estado='Ejecutado')
-            if gast_trans > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Transporte / Pasajes', monto_planificado=gast_trans, monto_ejecutado=gast_trans, estado='Ejecutado')
-            if gast_aloj > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Viáticos y Hospedaje', monto_planificado=gast_aloj, monto_ejecutado=gast_aloj, estado='Ejecutado')
-            if costo_pub > 0:
-                GastoCapacitacion.objects.create(capacitacion=cap, rubro='Otro', monto_planificado=costo_pub, monto_ejecutado=costo_pub, estado='Planificado')
-
-            imported_count += 1
-
-        return JsonResponse({
-            'status': 'success',
-            'imported_count': imported_count,
-            'skipped_notes': skipped_notes,
-            'message': f'Se importaron {imported_count} capacitaciones a PostgreSQL exitosamente ({skipped_notes} notas administrativas omitidas).'
-        })
-    except PermissionDenied:
+        resultado = importar_registro_pif(request, archivo)
+    except (PermissionDenied, Http404):
         raise
+    except ArchivoExcelNoValido as error:
+        # Mensaje neutro al cliente; la causa técnica (si la hay) solo queda en el log.
+        transaction.set_rollback(True)
+        logger.warning('Excel PIF rechazado (%r): %s', nombre_archivo, error.mensaje,
+                       exc_info=error.__cause__ is not None)
+        return JsonResponse({'status': 'error', 'message': error.mensaje}, status=400)
     except ValidationError as error:
         transaction.set_rollback(True)
-        return JsonResponse({'status': 'error', 'message': error.message}, status=400)
-    except Exception as e:
+        return JsonResponse({'status': 'error', 'message': mensaje_validacion(error)}, status=400)
+    except Exception:
+        # Frontera de la API JSON: el cliente espera JSON, nunca la página HTML de error 500.
         transaction.set_rollback(True)
-        return JsonResponse({'status': 'error', 'message': f'Error al importar Excel: {str(e)}'}, status=500)
+        logger.exception('Error inesperado al importar Excel PIF (%r).', nombre_archivo)
+        return JsonResponse({
+            'status': 'error',
+            'message': 'No se pudo importar el archivo. El error quedó registrado; contacte al administrador.',
+        }, status=500)
+
+    return JsonResponse({
+        'status': 'success',
+        'imported_count': resultado.importadas,
+        'skipped_notes': resultado.notas_omitidas,
+        'message': f'Se importaron {resultado.importadas} capacitaciones a PostgreSQL exitosamente '
+                   f'({resultado.notas_omitidas} notas administrativas omitidas).'
+    })
 
 
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def exportar_excel_pif(request):
-    """Genera y descarga el archivo oficial Excel con 2 hojas: Registro (23 columnas) y Participantes Normalizados."""
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment
+    """Descarga el Excel oficial del PIF: hojas Registro (24 columnas) y Participantes Normalizados.
 
-    wb = openpyxl.Workbook()
-    ws_reg = wb.active
-    ws_reg.title = "Registro"
+    ?anio=<año> exporta solo ese año (el que muestra la Consola PIF). Sin anio, con anio=todos
+    o con un valor no válido exporta todo, como antes: nunca responde 500 por el parámetro.
+    """
+    from .services.excel_pif import construir_libro_pif
 
-    headers_reg = [
-        "Tipo\n(taller, conferencia, congreso, curso, diplomado, etc.)",
-        "Proveedor",
-        "Contacto",
-        "Localidad (nacional/internacional)",
-        "Modalidad (presencial/virtual)",
-        "Nombre del evento",
-        "Lugar",
-        "Fechas de la formación",
-        "Horario",
-        "Horas totales de duración de la formación",
-        "Nombre del participante(s)",
-        "Puesto",
-        "Unidad/Facultad beneficiada",
-        "Código de Proyecto",
-        "Área\nsegún programa integral de formación",
-        "COSTO PUBLICADO DE LA FORMACIÓN (USD) (incluir monto total por todos los participantes)",
-        "Inversión en Honorarios por capacitación/inscripción/comisiones por transferencia (USD)",
-        "Inversión en Materiales (USD)",
-        "Viáticos de Alimentación (USD)",
-        "Gastos por Transporte (USD)",
-        "Gastos por Alojamiento (USD)",
-        "TOTAL (USD)",
-        "Comentarios/Observaciones",
-        "Estado"
-    ]
-    ws_reg.append(headers_reg)
-
-    caps = Capacitacion.objects.select_related(
-        'area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'
-    ).prefetch_related('facultades', 'participaciones__persona', 'gastos').all().order_by('-fecha_inicio')
-
-    for c in caps:
-        data = serialize_capacitacion_pif(c)
-        asist_nombres = "\n".join([a['nombre'] for a in data['asistentes']])
-        asist_puestos = "\n".join([a['puesto'] for a in data['asistentes']])
-        unidades_str = "\n".join(data['unidades'])
-
-        row = [
-            data['tipo'],
-            data['proveedor'],
-            data['contacto'],
-            data['localidad'],
-            data['modalidad'],
-            data['nombre_evento'],
-            data['lugar'],
-            data['fecha_inicio'],
-            data['horario'],
-            data['horas_totales'],
-            asist_nombres,
-            asist_puestos,
-            unidades_str,
-            data['codigo_proyecto'],
-            data['area_pif'],
-            data['costo_publicado'],
-            data['inv_honorarios'],
-            data['inv_materiales'],
-            data['viaticos_alimentacion'],
-            data['gastos_transporte'],
-            data['gastos_alojamiento'],
-            data['total_invertido'],
-            data['comentarios'],
-            data['estado']
-        ]
-        ws_reg.append(row)
-
-    for row in ws_reg.iter_rows(min_row=2, min_col=16, max_col=22):
-        for cell in row:
-            cell.number_format = USD_EXCEL_FORMAT
-
-    # Segunda hoja: Participantes Normalizados
-    ws_asist = wb.create_sheet(title="Participantes Normalizados")
-    asist_headers = ["ID Capacitación", "Código Evento", "Evento", "Fecha", "Participante", "Puesto",
-                     "Horas programadas", "Proyecto", "Área PIF", "Estado del curso",
-                     "Horas completadas", "Horas acreditadas", "Estado de aprobación"]
-    ws_asist.append(asist_headers)
-
-    for c in caps:
-        data = serialize_capacitacion_pif(c)
-        for a in data['asistentes']:
-            ws_asist.append([
-                data['id'],
-                data['codigo'],
-                data['nombre_evento'],
-                data['fecha_inicio'],
-                a['nombre'],
-                a['puesto'],
-                data['horas_totales'],
-                data['codigo_proyecto'],
-                data['area_pif'],
-                data['estado'],
-                a['horas_completadas'],
-                a['horas_acreditadas'],
-                a['estado_horas'],
-            ])
-
-    # Estilos del encabezado
-    header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
-    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-    for ws in [ws_reg, ws_asist]:
-        for cell in ws[1]:
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
-
+    anio = anio_exportacion_pif(request)
+    libro = construir_libro_pif(request.user, anio=anio)
+    sufijo = f'_{anio}' if anio is not None else ''
     response = HttpResponse(content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    response["Content-Disposition"] = 'attachment; filename="Reporte_Registro_Capacitaciones_UGB.xlsx"'
-    wb.save(response)
+    response["Content-Disposition"] = f'attachment; filename="Reporte_Registro_Capacitaciones_UGB{sufijo}.xlsx"'
+    libro.save(response)
     return response
 
 
@@ -1249,22 +1159,8 @@ def eliminar_capacitacion_view(request, pk):
         if cap.participaciones.exists():
             messages.error(request, 'La capacitación conserva inscripciones y su historial.')
             return redirect('capacitaciones:detalle', pk=pk)
-        try:
-            from apps.core.models import AuditLog
-            ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '127.0.0.1'))
-            if ip and ',' in ip:
-                ip = ip.split(',')[0].strip()
-            AuditLog.objects.create(
-                usuario=request.user if request.user.is_authenticated else None,
-                tabla_afectada='capacitaciones',
-                registro_id=str(pk),
-                accion='DELETE',
-                detalles={'codigo': codigo, 'nombre': nombre},
-                ip_origen=ip[:45] if ip else '127.0.0.1',
-                user_agent=request.META.get('HTTP_USER_AGENT', '')[:250]
-            )
-        except Exception:
-            pass
+        from apps.core.views import registrar_log
+        registrar_log(request, 'DELETE', 'capacitaciones', pk, {'codigo': codigo, 'nombre': nombre})
 
         try:
             cap.delete()
@@ -1312,8 +1208,9 @@ def eliminar_evidencia_view(request, pk, evidencia_id):
         if evidencia.archivo:
             try:
                 evidencia.archivo.delete(save=False)
-            except Exception:
-                pass
+            except OSError:
+                # Se elimina el registro igualmente; el archivo huérfano queda trazado en el log.
+                logger.exception('No se pudo borrar el archivo de la evidencia %s.', evidencia.pk)
         evidencia.delete()
         messages.success(request, f"Evidencia digital '{nombre}' eliminada exitosamente.")
     return redirect('capacitaciones:detalle', pk=pk)

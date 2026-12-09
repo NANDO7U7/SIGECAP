@@ -19,10 +19,12 @@
     <span class="material-symbols-outlined">calendar_month</span>
     <span>Ver Calendario</span>
 </a>
+{% if perms.capacitaciones.add_capacitacion %}
 <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary">
     <span class="material-symbols-outlined">add</span>
     <span>Nueva Capacitación</span>
 </a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -36,7 +38,7 @@
             <span style="color: #78350f; font-size: 13px;">Hay <strong>{{ total_evidencias_pendientes }} capacitaciones finalizadas</strong> que aún no tienen actas, listas de asistencia o diplomas cargados en el repositorio.</span>
         </div>
     </div>
-    <a href="{% url 'capacitaciones:lista' %}?evidencias_pendientes=1" class="btn btn-secondary" style="font-size: 11px; padding: 6px 14px; white-space: nowrap;">
+    <a href="{% url 'capacitaciones:lista_clasica' %}?evidencias_pendientes=1" class="btn btn-secondary" style="font-size: 11px; padding: 6px 14px; white-space: nowrap;">
         <span>Ver Pendientes</span>
         <span class="material-symbols-outlined" style="font-size: 14px;">arrow_forward</span>
     </a>
@@ -84,7 +86,7 @@
         </button>
 
         {% if query or estado_filtro or area_filtro or modalidad_filtro or facultad_filtro or solo_evidencias_pendientes %}
-        <a href="{% url 'capacitaciones:lista' %}" class="btn btn-outline btn-icon" title="Limpiar filtros">
+        <a href="{% url 'capacitaciones:lista_clasica' %}" class="btn btn-outline btn-icon" title="Limpiar filtros">
             <span class="material-symbols-outlined" style="font-size: 18px;">restart_alt</span>
         </a>
         {% endif %}
@@ -96,17 +98,19 @@
     <div class="card-header">
         <div class="card-title">
             <span class="material-symbols-outlined" style="color: var(--color-primary);">format_list_bulleted</span>
-            <span>Registros Encontrados ({{ capacitaciones.count }})</span>
+            <span>Registros Encontrados ({{ page_obj.paginator.count }})</span>
         </div>
         <div class="courses-table-actions">
             <a href="{% url 'capacitaciones:calendario' %}" class="btn btn-outline btn-sm">
                 <span class="material-symbols-outlined" style="font-size: 16px;">calendar_month</span>
                 <span>Calendario</span>
             </a>
+            {% if perms.capacitaciones.add_capacitacion %}
             <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary btn-sm">
                 <span class="material-symbols-outlined" style="font-size: 16px;">add</span>
                 <span>Nueva Capacitación</span>
             </a>
+            {% endif %}
         </div>
     </div>
 
@@ -155,7 +159,7 @@
                     </td>
                     <td>
                         <div style="font-weight: 700; color: var(--color-secondary);">
-                            {{ cap.total_inscritos }} / {{ cap.cupo_maximo }}
+                            {{ cap.num_inscritos }} / {{ cap.cupo_maximo }}
                         </div>
                     </td>
                     <td>
@@ -168,13 +172,13 @@
                         </span>
                     </td>
                     <td>
-                        {% if cap.tiene_evidencias_pendientes %}
+                        {% if cap.estado == 'Finalizada' and cap.num_evidencias == 0 %}
                         <span class="badge badge-cancelada" title="Falta cargar actas, listas o diplomas">
                             <span class="material-symbols-outlined" style="font-size: 13px;">warning</span> Pendientes
                         </span>
-                        {% elif cap.evidencias.count > 0 %}
-                        <span class="badge badge-finalizada" title="{{ cap.evidencias.count }} evidencias cargadas">
-                            <span class="material-symbols-outlined" style="font-size: 13px;">folder</span> {{ cap.evidencias.count }} Archivos
+                        {% elif cap.num_evidencias > 0 %}
+                        <span class="badge badge-finalizada" title="{{ cap.num_evidencias }} evidencias cargadas">
+                            <span class="material-symbols-outlined" style="font-size: 13px;">folder</span> {{ cap.num_evidencias }} Archivos
                         </span>
                         {% else %}
                         <span style="font-size: 11px; color: var(--text-muted);">En plazo</span>
@@ -209,5 +213,6 @@
             </tbody>
         </table>
     </div>
+    {% include 'includes/paginacion.html' with pagina=page_obj %}
 </div>
 {% endblock %}

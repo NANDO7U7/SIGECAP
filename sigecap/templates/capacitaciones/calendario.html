@@ -62,10 +62,12 @@
     <span class="material-symbols-outlined">view_list</span>
     <span>Vista Lista</span>
 </a>
+{% if perms.capacitaciones.add_capacitacion %}
 <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary">
     <span class="material-symbols-outlined">add</span>
     <span>Nueva Capacitación</span>
 </a>
+{% endif %}
 {% endblock %}
 
 {% block content %}

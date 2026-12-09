@@ -1,11 +1,13 @@
 from django.contrib.auth.decorators import permission_required
 import os
 import io
+import re
 from datetime import datetime
+from xml.sax.saxutils import escape
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.db import IntegrityError, transaction
-from django.db.models import Q, Sum, Count, Avg
+from django.db.models import Q, Sum, Avg
 from django.http import HttpResponse
 from django.utils import timezone
 from django.conf import settings
@@ -21,6 +23,9 @@ from .registro import registrar_persona, siguiente_codigo
 from .forms import PersonaForm
 from .models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
 from apps.catalogos.models import Facultad
+from apps.core.consultas import contar, sumar
+from apps.core.filtros import filtros_por_id
+from apps.core.paginacion import paginar
 from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSatisfaccion
 
 @permission_required('personas.view_persona', raise_exception=True)
@@ -30,13 +35,18 @@ def lista_personas(request):
     """
     query = request.GET.get('q', '')
     tipo_filtro = request.GET.get('tipo', '')
-    facultad_filtro = request.GET.get('facultad', '')
+    # Un id mal formado se ignora (lista sin ese filtro) en lugar de provocar un 500.
+    ids, parametros = filtros_por_id(request, facultad=Facultad)
+    facultad_filtro = ids['facultad']
 
+    # Subconsultas por fila en lugar de Count/Sum con JOIN + GROUP BY sobre todo el padrón:
+    # PostgreSQL solo las calcula para las 25 personas de la página (apps/core/consultas.py).
+    acreditadas = Participacion.acreditadas()
     personas = Persona.objects.select_related('facultad').annotate(
-        total_cursos=Count('participaciones'),
-        total_aprobados=Count('participaciones', filter=Participacion.acreditadas('participaciones__')),
-        total_horas_acumuladas=Sum('participaciones__horas_acreditadas', filter=Participacion.acreditadas('participaciones__'))
-    ).all()
+        total_cursos=contar(Participacion, 'persona'),
+        total_aprobados=contar(Participacion, 'persona', acreditadas),
+        total_horas_acumuladas=sumar(Participacion, 'persona', 'horas_acreditadas', acreditadas),
+    ).order_by('apellidos', 'nombres', 'id')  # orden estable: el id desempata homónimos
 
     if query:
         personas = personas.filter(
@@ -52,8 +62,11 @@ def lista_personas(request):
 
     facultades = Facultad.objects.filter(activo=True)
 
+    pagina = paginar(request, personas, parametros=parametros)
+
     context = {
-        'personas': personas,
+        'personas': pagina.object_list,
+        'page_obj': pagina,
         'facultades': facultades,
         'query': query,
         'tipo_filtro': tipo_filtro,
@@ -110,6 +123,16 @@ def portal_docente_view(request):
         'matriculas_matriz': matriculas_matriz,
     }
     return render(request, 'personas/portal_docente.html', context)
+
+
+def texto_pdf(valor):
+    """Escapa un dato dinámico para el mini-marcado XML de los Paragraph de ReportLab."""
+    return escape(str(valor))
+
+
+def nombre_archivo_seguro(texto):
+    """Reduce un texto a caracteres seguros para la cabecera Content-Disposition."""
+    return re.sub(r'[^\w.-]+', '_', str(texto)).strip('_') or 'docente'
 
 
 @permission_required('personas.view_persona', raise_exception=True)
@@ -206,14 +229,15 @@ def descargar_constancia_pdf(request, pk):
     # Título del Documento
     elements.append(Paragraph("CONSTANCIA OFICIAL DE TRAYECTORIA FORMATIVA Y DESARROLLO DOCENTE", doc_header_style))
     
-    # Texto Legal
+    # Texto Legal: todo dato de la base se escapa; solo las etiquetas <b> son marcado fijo.
+    # .upper() antes de escapar: al revés convertiría "&amp;" en la entidad inválida "&AMP;".
     texto_constancia = f"""
-    La Dirección de Talento Humano y la Unidad de Capacitación Docente de la Institución Universitaria, 
-    por medio de la presente <b>HACE CONSTAR</b> que el(la) profesional <b>{persona.nombre_completo.upper()}</b>, 
-    identificado(a) con Código de Empleado <b>{persona.codigo_empleado}</b>
-    {f' y Documento de Identidad <b>{persona.documento_identidad}</b>' if persona.documento_identidad else ''}, 
-    adscrito(a) a la <b>{persona.facultad.nombre if persona.facultad else "Unidad Académica Central"}</b> 
-    en calidad de <b>{persona.tipo_personal} ({persona.tipo_contrato})</b>, ha cursado y aprobado satisfactoriamente 
+    La Dirección de Talento Humano y la Unidad de Capacitación Docente de la Institución Universitaria,
+    por medio de la presente <b>HACE CONSTAR</b> que el(la) profesional <b>{texto_pdf(persona.nombre_completo.upper())}</b>,
+    identificado(a) con Código de Empleado <b>{texto_pdf(persona.codigo_empleado)}</b>
+    {f' y Documento de Identidad <b>{texto_pdf(persona.documento_identidad)}</b>' if persona.documento_identidad else ''},
+    adscrito(a) a la <b>{texto_pdf(persona.facultad.nombre if persona.facultad else "Unidad Académica Central")}</b>
+    en calidad de <b>{texto_pdf(persona.tipo_personal)} ({texto_pdf(persona.tipo_contrato)})</b>, ha cursado y aprobado satisfactoriamente
     los siguientes programas de formación, actualización pedagógica, científica y tecnológica:
     """
     elements.append(Paragraph(texto_constancia, body_style))
@@ -237,17 +261,21 @@ def descargar_constancia_pdf(request, pk):
         
         table_data.append([
             Paragraph(str(idx), table_cell_style),
-            Paragraph(f"<b>{cap.codigo}</b>", table_cell_style),
-            Paragraph(f"<b>{cap.nombre}</b><br/><font color='#64748b'>{cap.tipo_modalidad.tipo} ({cap.tipo_modalidad.modalidad})</font>", table_cell_style),
-            Paragraph(cap.area_formacion.nombre, table_cell_style),
-            Paragraph(fecha_str, table_cell_style),
+            Paragraph(f"<b>{texto_pdf(cap.codigo)}</b>", table_cell_style),
             Paragraph(
-                f'{cap.horas_duracion} programadas<br/>'
-                f'{part.horas_completadas if part.horas_completadas is not None else "Sin registrar"} completadas<br/>'
-                f'<b>{part.horas_reconocidas} acreditadas</b><br/>{part.estado_horas}',
+                f"<b>{texto_pdf(cap.nombre)}</b><br/><font color='#64748b'>"
+                f"{texto_pdf(cap.tipo_modalidad.tipo)} ({texto_pdf(cap.tipo_modalidad.modalidad)})</font>",
                 table_cell_style,
             ),
-            Paragraph(calif_str, table_cell_style),
+            Paragraph(texto_pdf(cap.area_formacion.nombre), table_cell_style),
+            Paragraph(texto_pdf(fecha_str), table_cell_style),
+            Paragraph(
+                f'{texto_pdf(cap.horas_duracion)} programadas<br/>'
+                f'{texto_pdf(part.horas_completadas if part.horas_completadas is not None else "Sin registrar")} completadas<br/>'
+                f'<b>{texto_pdf(part.horas_reconocidas)} acreditadas</b><br/>{texto_pdf(part.estado_horas)}',
+                table_cell_style,
+            ),
+            Paragraph(texto_pdf(calif_str), table_cell_style),
         ])
 
     if not participaciones:
@@ -313,7 +341,10 @@ def descargar_constancia_pdf(request, pk):
     doc.build(elements)
     buffer.seek(0)
 
-    filename = f"Constancia_Formativa_{persona.codigo_empleado}_{persona.apellidos.replace(' ', '_')}.pdf"
+    filename = (
+        f"Constancia_Formativa_{nombre_archivo_seguro(persona.codigo_empleado)}_"
+        f"{nombre_archivo_seguro(persona.apellidos)}.pdf"
+    )
     response = HttpResponse(buffer, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
     return response
@@ -461,7 +492,7 @@ def matriz_docente_view(request):
     """
     Vista de la Matriz de Seguimiento y Matrícula del Plan Integral Docente.
     """
-    facultad_filtro = request.GET.get('facultad', '')
+    facultad_filtro = filtros_por_id(request, facultad=Facultad)[0]['facultad']
     contrato_filtro = request.GET.get('contrato', '')
     query = request.GET.get('q', '')
 

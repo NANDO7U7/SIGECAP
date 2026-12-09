@@ -49,3 +49,7 @@ sigecap/staticfiles/
 /Plantilla de registro de formaciones.xlsx
 /Plantilla de registro de formaciones12.xlsx
 /plantilla_migracion_ejemplo.csv
+
+# Logs de aplicación (LOGGING en producción)
+sigecap/logs/
+*.log

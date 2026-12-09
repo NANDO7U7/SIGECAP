@@ -88,6 +88,10 @@ class Capacitacion(models.Model):
         verbose_name = 'Capacitación'
         verbose_name_plural = 'Capacitaciones'
         ordering = ['-fecha_inicio']
+        indexes = [
+            models.Index(fields=['-fecha_inicio'], name='cap_fecha_inicio_idx'),
+            models.Index(fields=['estado', '-fecha_inicio'], name='cap_estado_fecha_idx'),
+        ]
 
     def __str__(self):
         return f"{self.codigo} - {self.nombre} ({self.estado})"
@@ -215,6 +219,10 @@ class Participacion(models.Model):
         unique_together = ('capacitacion', 'persona')
         ordering = ['persona__apellidos', 'persona__nombres']
         permissions = [('aprobar_horas', 'Puede revisar y aprobar horas de formación')]
+        indexes = [
+            models.Index(fields=['estado_revision'], name='part_estado_rev_idx'),
+            models.Index(fields=['estado_asistencia'], name='part_estado_asist_idx'),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=Q(estado_revision__isnull=True)
@@ -311,6 +319,9 @@ class Evidencia(models.Model):
         verbose_name = 'Evidencia Digital'
         verbose_name_plural = 'Evidencias y Documentos de Respaldo'
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['capacitacion', '-created_at'], name='evid_cap_created_idx'),
+        ]
 
     def __str__(self):
         return f"{self.tipo_evidencia} - {self.nombre_original} ({self.capacitacion.codigo})"
@@ -347,6 +358,9 @@ class EncuestaSatisfaccion(models.Model):
         verbose_name = 'Encuesta de Satisfacción'
         verbose_name_plural = 'Encuestas de Satisfacción'
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['capacitacion', '-created_at'], name='enc_cap_created_idx'),
+        ]
 
     @property
     def puntaje_general(self):

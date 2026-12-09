@@ -37,6 +37,16 @@ def can_view_catalogs(user):
     )
 
 
+def admin_panel_tabs(user):
+    """Pestañas del panel de administración que el usuario puede abrir (vista y menú)."""
+    return {
+        'catalogos': can_view_catalogs(user),
+        'usuarios': user.is_active and user.is_superuser,
+        'capacitaciones': is_administrator(user) and user.has_perm('capacitaciones.view_capacitacion'),
+        'auditoria': is_administrator(user) and user.has_perm('core.view_auditlog'),
+    }
+
+
 def visible_catalog(user, model):
     query = model.objects.all()
     return query if user.has_perm(f'catalogos.view_{model._meta.model_name}') else query.none()
@@ -61,6 +71,14 @@ def record_get_or_create(request, model, **kwargs):
         return model.objects.get_or_create(**kwargs)
 
 
+PERMISO_VER_MONTOS = 'costos.view_gastocapacitacion'
+
+
+def puede_ver_montos(user):
+    """Montos y costos: sin este permiso no se calculan ni se envían cifras al cliente."""
+    return user.has_perm(PERMISO_VER_MONTOS)
+
+
 def pif_user_profile(user):
     can_create = user.has_perm('capacitaciones.add_capacitacion')
     can_edit = user.has_perm('capacitaciones.change_capacitacion')
@@ -73,4 +91,16 @@ def pif_user_profile(user):
         role, label = 'CONSULTA', 'Solo Lectura'
     return {'username': user.username, 'nombre': user.get_full_name() or user.username,
             'rol': role, 'label': label, 'can_create': can_create,
-            'can_edit': can_edit, 'can_delete': can_delete}
+            'can_edit': can_edit, 'can_delete': can_delete,
+            'can_edit_costos': puede_editar_montos(user),
+            'can_view_costos': puede_ver_montos(user)}
+
+
+PERMISOS_EDITAR_MONTOS = (
+    'costos.add_gastocapacitacion', 'costos.change_gastocapacitacion', 'costos.delete_gastocapacitacion',
+)
+
+
+def puede_editar_montos(user):
+    """Reescribir los rubros de gasto de un evento (borra y crea) exige los tres permisos."""
+    return user.has_perms(PERMISOS_EDITAR_MONTOS)
