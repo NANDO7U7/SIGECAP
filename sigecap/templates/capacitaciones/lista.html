@@ -19,10 +19,12 @@
     <span class="material-symbols-outlined">calendar_month</span>
     <span>Ver Calendario</span>
 </a>
+{% if perms.capacitaciones.add_capacitacion %}
 <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary">
     <span class="material-symbols-outlined">add</span>
     <span>Nueva Capacitación</span>
 </a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -103,10 +105,12 @@
                 <span class="material-symbols-outlined" style="font-size: 16px;">calendar_month</span>
                 <span>Calendario</span>
             </a>
+            {% if perms.capacitaciones.add_capacitacion %}
             <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary btn-sm">
                 <span class="material-symbols-outlined" style="font-size: 16px;">add</span>
                 <span>Nueva Capacitación</span>
             </a>
+            {% endif %}
         </div>
     </div>
 

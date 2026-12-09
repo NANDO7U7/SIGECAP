@@ -3,6 +3,7 @@ Django settings for SIGECAP project.
 Sistema de Gestión de Capacitaciones Docentes y Administrativas.
 """
 
+from datetime import timedelta
 from pathlib import Path
 import os
 
@@ -29,6 +30,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'axes',
 
     # Módulos / Apps del Sistema SIGECAP
     'apps.core',
@@ -49,6 +51,8 @@ MIDDLEWARE = [
     'apps.core.middleware.PrivateResponseMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # Último, según la documentación de django-axes: responde a los intentos bloqueados.
+    'axes.middleware.AxesMiddleware',
 ]
 
 ROOT_URLCONF = 'sigecap.urls'
@@ -138,6 +142,25 @@ X_FRAME_OPTIONS = 'DENY'
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_BROWSER_XSS_FILTER = True
 SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+
+# Autenticación: AxesStandaloneBackend va primero para rechazar intentos bloqueados
+# antes de comprobar la contraseña.
+AUTHENTICATION_BACKENDS = [
+    'axes.backends.AxesStandaloneBackend',
+    'django.contrib.auth.backends.ModelBackend',
+]
+
+# django-axes: limita los intentos de inicio de sesión fallidos.
+# 5 fallos para la misma combinación usuario + IP bloquean esa combinación 15 minutos;
+# así un atacante no puede bloquear a un usuario legítimo desde otra IP. Un acceso
+# correcto reinicia el contador. Sin django-ipware, la IP es REMOTE_ADDR, que no se
+# puede falsificar con cabeceras; detrás de un proxy inverso hay que configurar
+# AXES_CLIENT_IP_CALLABLE (ver docs/seguridad.md).
+AXES_FAILURE_LIMIT = 5
+AXES_COOLOFF_TIME = timedelta(minutes=15)
+AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
+AXES_RESET_ON_SUCCESS = True
+AXES_SENSITIVE_PARAMETERS = ['password']
 
 LOGIN_URL = '/login/'
 LOGIN_REDIRECT_URL = '/'
