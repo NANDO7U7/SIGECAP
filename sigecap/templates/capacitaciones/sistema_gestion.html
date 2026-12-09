@@ -856,10 +856,25 @@
     }
 
     // 5. CONTROL PRESUPUESTARIO Y ÁREAS PIF
+    // Disponible y porcentaje solo con un presupuesto real: sin él (null) no se calculan, y
+    // con presupuesto cero no hay porcentaje (D13: nunca se inventan cifras).
+    function resumenPresupuesto(aprobado, ejecutado) {
+      const registrado = typeof aprobado === "number" && Number.isFinite(aprobado);
+      return {
+        registrado,
+        disponible: registrado ? aprobado - ejecutado : null,
+        pct: registrado && aprobado > 0 ? Math.min(100, Math.round((ejecutado / aprobado) * 100)) : null,
+      };
+    }
+
     function renderPresupuesto() {
       const proyContainer = document.getElementById("presupuestoProyectosContainer");
       const areasContainer = document.getElementById("presupuestoAreasContainer");
       const rubrosGrid = document.getElementById("rubrosFinancierosGrid");
+      proyContainer.innerHTML = "";
+      areasContainer.innerHTML = "";
+      rubrosGrid.innerHTML = "";
+      if (!canViewCostos()) return;  // sin autorización financiera no se calcula ningún monto
 
       const gastoPorProyecto = {};
       const gastoPorArea = {};
@@ -883,31 +898,31 @@
       });
 
       const allCodes = new Set([...Object.keys(PROYECTOS_PRESUPUESTO), ...Object.keys(gastoPorProyecto)]);
-      proyContainer.innerHTML = "";
       allCodes.forEach(code => {
-        const meta = PROYECTOS_PRESUPUESTO[code] || { nombre: "Proyecto Registrado", aprobado: 2000.00 };
+        const meta = PROYECTOS_PRESUPUESTO[code] || {
+          nombre: code === "SIN-CODIGO" ? "Evento sin código de proyecto" : "Proyecto no registrado",
+          aprobado: null,
+        };
         const ejecutado = gastoPorProyecto[code] || 0;
-        const disponible = meta.aprobado - ejecutado;
-        const pct = Math.min(100, Math.round((ejecutado / meta.aprobado) * 100));
+        const { registrado, disponible, pct } = resumenPresupuesto(meta.aprobado, ejecutado);
 
         proyContainer.innerHTML += `
           <div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50">
             <div class="flex justify-between items-center text-sm font-bold">
-              <span>${escapeHtml(code)} · ${escapeHtml(meta.nombre)}</span>
-              <span class="${disponible >= 0 ? 'text-emerald-700' : 'text-rose-700'}">Disponible: ${formatUsd(disponible)}</span>
+              <span>${escapeHtml(code)} · ${escapeHtml(meta.nombre)}${meta.activo === false ? " (inactivo)" : ""}</span>
+              ${disponible === null ? "" : `<span class="${disponible >= 0 ? 'text-emerald-700' : 'text-rose-700'}">Disponible: ${formatUsd(disponible)}</span>`}
             </div>
             <div class="text-xs text-slate-500 mt-1 flex justify-between font-medium">
-              <span>Monto Aprobado: ${formatUsd(meta.aprobado)}</span>
-              <span>Invertido: ${formatUsd(ejecutado)} (${pct}%)</span>
+              <span>Monto aprobado: ${registrado ? formatUsd(meta.aprobado) : "no registrado"}</span>
+              <span>Invertido: ${formatUsd(ejecutado)}${pct === null ? "" : ` (${pct}%)`}</span>
             </div>
-            <div class="w-full bg-slate-200 h-2.5 rounded-full mt-2 overflow-hidden">
+            ${pct === null ? "" : `<div class="w-full bg-slate-200 h-2.5 rounded-full mt-2 overflow-hidden">
               <div class="bg-blue-600 h-2.5 rounded-full transition-all duration-500" style="width: ${pct}%"></div>
-            </div>
+            </div>`}
           </div>
         `;
       });
 
-      areasContainer.innerHTML = "";
       Object.entries(gastoPorArea).forEach(([area, monto]) => {
         const pct = totGen > 0 ? ((monto / totGen) * 100).toFixed(1) : "0.0";
         areasContainer.innerHTML += `

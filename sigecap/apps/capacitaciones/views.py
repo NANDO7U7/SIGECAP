@@ -821,15 +821,18 @@ def sistema_gestion_view(request):
 
     serialized_caps = [serialize_capacitacion_pif(c, incluir_montos=ver_montos) for c in caps]
 
-    # Presupuesto aprobado por proyecto: también es un monto.
+    # Presupuesto aprobado por proyecto: también es un monto. Van los activos y los inactivos
+    # que usan los eventos mostrados, con su presupuesto real (D13). Un código sin proyecto
+    # registrado no figura: la consola lo presenta como «no registrado», sin inventar cifras.
     proyectos_dict = {}
-    for p in Proyecto.objects.filter(activo=True) if ver_montos else ():
-        proyectos_dict[p.codigo] = {
-            'nombre': p.nombre,
-            'aprobado': float(p.presupuesto_asignado)
-        }
-
-    # Sin proyectos registrados no se inventan presupuestos (D13): el diccionario va vacío.
+    if ver_montos:
+        codigos_eventos = {c['codigo_proyecto'] for c in serialized_caps}
+        for p in Proyecto.objects.filter(Q(activo=True) | Q(codigo__in=codigos_eventos)):
+            proyectos_dict[p.codigo] = {
+                'nombre': p.nombre,
+                'aprobado': float(p.presupuesto_asignado),
+                'activo': p.activo,
+            }
 
     areas = AreaFormacion.objects.filter(activo=True)
     facultades = Facultad.objects.filter(activo=True)
