@@ -201,13 +201,25 @@ class CapacitacionesVistasCaracterizacionTests(TestCase):
                 msgs = obtener_mensajes(response)
                 self.assertTrue(msgs and msgs[0][0] == 'error')
 
-    def test_crear_comportamiento_actual_fecha_fin_anterior_a_inicio(self):
-        # En la implementación manual previa a CapacitacionForm no se valida fecha_fin >= fecha_inicio.
+    def test_crear_rechaza_fecha_fin_anterior_a_inicio(self):
         self.client.force_login(self.usuario_creador)
         payload = self._payload_crear(fecha_inicio='2026-08-10', fecha_fin='2026-08-05')
         response = self.client.post(reverse('capacitaciones:crear'), payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Capacitacion.objects.count(), 1)
+        self.assertIn('fecha_fin', response.context['form'].errors)
+        self.assertEqual(
+            obtener_mensajes(response),
+            [('error', 'La fecha de finalización no puede ser anterior a la fecha de inicio.')],
+        )
+
+    def test_crear_ignora_codigo_enviado_y_usa_servicio_de_codigos(self):
+        self.client.force_login(self.usuario_creador)
+        payload = self._payload_crear(codigo='MANUAL-NO-USAR', fecha_inicio='2026-06-01', fecha_fin='2026-06-03')
+        response = self.client.post(reverse('capacitaciones:crear'), payload)
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(Capacitacion.objects.count(), 2)
+        creada = Capacitacion.objects.get(nombre='Taller de Innovación Docente')
+        self.assertEqual(creada.codigo, 'CAP-2026-002')
 
     # --- editar_capacitacion ---
 
