@@ -2,6 +2,7 @@ from django import forms
 from django.contrib import admin
 
 from apps.core.money import format_usd
+from apps.core.montos import maximo_gasto, maximo_presupuesto, validar_monto
 
 from .models import PresupuestoAnual, GastoCapacitacion
 
@@ -12,6 +13,10 @@ class PresupuestoAnualForm(forms.ModelForm):
         fields = '__all__'
         labels = {'monto_total_asignado': 'Monto Total Asignado (USD)'}
 
+    def clean_monto_total_asignado(self):
+        return validar_monto(self.cleaned_data['monto_total_asignado'], maximo=maximo_presupuesto(),
+                             etiqueta='El monto asignado')
+
 
 class GastoCapacitacionForm(forms.ModelForm):
     class Meta:
@@ -21,6 +26,14 @@ class GastoCapacitacionForm(forms.ModelForm):
             'monto_planificado': 'Monto Planificado (USD)',
             'monto_ejecutado': 'Monto Ejecutado (USD)',
         }
+
+    def clean_monto_planificado(self):
+        return validar_monto(self.cleaned_data['monto_planificado'], maximo=maximo_gasto(),
+                             etiqueta='El monto planificado')
+
+    def clean_monto_ejecutado(self):
+        return validar_monto(self.cleaned_data['monto_ejecutado'], maximo=maximo_gasto(),
+                             etiqueta='El monto ejecutado')
 
 
 @admin.register(PresupuestoAnual)

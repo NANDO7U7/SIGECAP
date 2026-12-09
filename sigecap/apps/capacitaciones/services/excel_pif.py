@@ -31,6 +31,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from apps.catalogos.models import Facultad, Proveedor, Proyecto, TipoModalidad
 from apps.core.codigos import anio_desde_fecha, siguiente_codigo_capacitacion
 from apps.core.money import USD_EXCEL_FORMAT
+from apps.core.montos import maximo_gasto, validar_monto
 from apps.core.permissions import catalog_get_or_create, puede_ver_montos, record_get_or_create
 from apps.costos.models import GastoCapacitacion
 
@@ -231,7 +232,7 @@ def _importar_hoja_registro(request, wb):
 
     importadas = 0
     notas_omitidas = 0
-    for row in ws.iter_rows(min_row=2, values_only=True):
+    for numero_fila, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
         if not row or not any(row):
             continue
         row = tuple(desanitizar_celda(valor) for valor in completar_fila(row, len(ENCABEZADOS_REGISTRO)))
@@ -308,7 +309,13 @@ def _importar_hoja_registro(request, wb):
             # Alta de inscripción: exige add_participacion; la denegación revierte la importación.
             record_get_or_create(request, Participacion, capacitacion=cap, persona=persona)
 
-        montos = {columna: Decimal(str(row[columna] or 0)) for columna, _, _ in RUBROS_IMPORTACION}
+        # D1-D3: celda vacía = sin rubro; cualquier otro valor se valida (sin redondeos ni ceros
+        # silenciosos). Un error rechaza la importación completa con un mensaje claro.
+        montos = {}
+        for columna, _, _ in RUBROS_IMPORTACION:
+            valor = '' if row[columna] is None else row[columna]
+            montos[columna] = validar_monto(valor, maximo=maximo_gasto(),
+                                            etiqueta=f'Fila {numero_fila}, columna {columna + 1}: el monto')
         # Registrar gastos exige permiso de costos; la denegación revierte toda la importación.
         if any(monto > 0 for monto in montos.values()) \
                 and not request.user.has_perm('costos.add_gastocapacitacion'):
