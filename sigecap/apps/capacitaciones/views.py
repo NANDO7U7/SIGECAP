@@ -1071,16 +1071,63 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
     return cap
 
 
+MENSAJE_HISTORIAL = 'La capacitación conserva inscripciones y su historial.'
+MENSAJE_DEPENDIENTES = ('No tiene permiso para eliminar los gastos, encuestas o evidencias asociados '
+                        'a esta capacitación.')
+
+# Registros que se borran en cascada con una capacitación y el permiso que exige cada uno (D9).
+DEPENDIENTES_CAPACITACION = (
+    ('gastos', 'costos.delete_gastocapacitacion'),
+    ('encuestas', 'capacitaciones.delete_encuestasatisfaccion'),
+    ('evidencias', 'capacitaciones.delete_evidencia'),
+)
+
+
+class ConHistorial(Exception):
+    """La capacitación tiene inscripciones: se conserva."""
+
+
+class DependientesSinPermiso(PermissionDenied):
+    """El usuario no puede borrar algún registro que caería en cascada."""
+
+
+def eliminar_capacitacion(request, pk):
+    """Elimina una capacitación y lo que depende de ella, todo o nada.
+
+    Bloquea la capacitación, exige el permiso de borrado de cada tipo de registro que caería
+    en cascada y registra la bitácora solo tras borrar, en la misma transacción. Los archivos
+    de evidencia se borran después del commit (apps/capacitaciones/archivos.py).
+    Lanza Capacitacion.DoesNotExist, ConHistorial o DependientesSinPermiso.
+    """
+    from apps.core.views import registrar_log
+    with transaction.atomic():
+        cap = bloquear_capacitacion(pk)
+        if cap.participaciones.exists():
+            raise ConHistorial
+        if any(getattr(cap, relacion).exists() and not request.user.has_perm(permiso)
+               for relacion, permiso in DEPENDIENTES_CAPACITACION):
+            raise DependientesSinPermiso
+        codigo, nombre = cap.codigo, cap.nombre
+        try:
+            cap.delete()
+        except ProtectedError as error:  # una inscripción concurrente
+            raise ConHistorial from error
+        registrar_log(request, 'DELETE', 'capacitaciones', pk, {'codigo': codigo, 'nombre': nombre})
+    return codigo, nombre
+
+
 @require_http_methods(["POST", "DELETE"])
 @permission_required('capacitaciones.delete_capacitacion', raise_exception=True)
 def eliminar_capacitacion_pif_api(request, pk):
     """API para eliminar una capacitación de PostgreSQL."""
-    cap = get_object_or_404(Capacitacion, pk=pk)
-    nombre = cap.nombre
     try:
-        cap.delete()
-    except ProtectedError:
-        return JsonResponse({'status': 'error', 'message': 'La capacitación conserva inscripciones y su historial.'}, status=409)
+        _, nombre = eliminar_capacitacion(request, pk)
+    except Capacitacion.DoesNotExist as error:
+        raise Http404 from error
+    except ConHistorial:
+        return JsonResponse({'status': 'error', 'message': MENSAJE_HISTORIAL}, status=409)
+    except DependientesSinPermiso:
+        return JsonResponse({'status': 'error', 'message': MENSAJE_DEPENDIENTES}, status=403)
     return JsonResponse({'status': 'success', 'message': f'Capacitación "{nombre}" eliminada correctamente.'})
 
 
@@ -1148,21 +1195,18 @@ def eliminar_capacitacion_view(request, pk):
     Eliminación de una capacitación desde la interfaz web (sin pasar por Django Admin).
     """
 
-    cap = get_object_or_404(Capacitacion, pk=pk)
-    codigo = cap.codigo
-    nombre = cap.nombre
+    get_object_or_404(Capacitacion, pk=pk)
 
     if request.method == 'POST':
-        if cap.participaciones.exists():
-            messages.error(request, 'La capacitación conserva inscripciones y su historial.')
-            return redirect('capacitaciones:detalle', pk=pk)
-        from apps.core.views import registrar_log
-        registrar_log(request, 'DELETE', 'capacitaciones', pk, {'codigo': codigo, 'nombre': nombre})
-
         try:
-            cap.delete()
-        except ProtectedError:
-            messages.error(request, 'La capacitación conserva inscripciones y su historial.')
+            codigo, nombre = eliminar_capacitacion(request, pk)
+        except Capacitacion.DoesNotExist as error:
+            raise Http404 from error
+        except ConHistorial:
+            messages.error(request, MENSAJE_HISTORIAL)
+            return redirect('capacitaciones:detalle', pk=pk)
+        except DependientesSinPermiso:
+            messages.error(request, MENSAJE_DEPENDIENTES)
             return redirect('capacitaciones:detalle', pk=pk)
         messages.success(request, f"La capacitación '{codigo} — {nombre}' fue eliminada exitosamente del sistema.")
         return redirect('capacitaciones:lista')
@@ -1173,7 +1217,10 @@ def eliminar_capacitacion_view(request, pk):
 @permission_required('capacitaciones.change_capacitacion', raise_exception=True)
 def eliminar_participante_view(request, pk, part_id):
     """
-    Elimina a un participante de una capacitación directamente desde la web.
+    Retira a un participante de una capacitación (estado Cancelado; la inscripción se conserva).
+
+    Excepción institucional deliberada (decisión D7 de Fernando, Tarea 8b): basta con
+    change_capacitacion; no se exige change_participacion.
     """
 
     if request.method == 'POST':
@@ -1192,22 +1239,27 @@ def eliminar_participante_view(request, pk, part_id):
     return redirect('capacitaciones:detalle', pk=pk)
 
 
-@permission_required('capacitaciones.change_capacitacion', raise_exception=True)
+@permission_required(
+    ['capacitaciones.change_capacitacion', 'capacitaciones.delete_evidencia'], raise_exception=True,
+)
 def eliminar_evidencia_view(request, pk, evidencia_id):
     """
-    Elimina una evidencia documental de la capacitación desde la web.
+    Elimina una evidencia documental de la capacitación desde la web (decisión D6).
+
+    El registro y la bitácora van en una transacción; el archivo se borra después del
+    commit (apps/capacitaciones/archivos.py), así un fallo no lo pierde.
     """
 
     evidencia = get_object_or_404(Evidencia, pk=evidencia_id, capacitacion_id=pk)
     nombre = evidencia.nombre_original
 
     if request.method == 'POST':
-        if evidencia.archivo:
-            try:
-                evidencia.archivo.delete(save=False)
-            except OSError:
-                # Se elimina el registro igualmente; el archivo huérfano queda trazado en el log.
-                logger.exception('No se pudo borrar el archivo de la evidencia %s.', evidencia.pk)
-        evidencia.delete()
+        from apps.core.views import registrar_log
+        with transaction.atomic():
+            evidencia_id = evidencia.pk
+            evidencia.delete()
+            registrar_log(request, 'DELETE', 'evidencias', evidencia_id, {
+                'capacitacion': str(pk), 'nombre_original': nombre, 'archivo': evidencia.archivo.name,
+            })
         messages.success(request, f"Evidencia digital '{nombre}' eliminada exitosamente.")
     return redirect('capacitaciones:detalle', pk=pk)

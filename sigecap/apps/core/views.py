@@ -175,6 +175,17 @@ def panel_administracion_view(request):
     return render(request, 'administracion/panel.html', context)
 
 
+def eliminar_con_bitacora(request, obj, tabla, detalles):
+    """Borra y registra la bitácora en la misma transacción, solo si el borrado tuvo éxito.
+
+    Un ProtectedError u otro fallo revierte la transacción: no queda un DELETE falso.
+    """
+    registro_id = obj.pk
+    with transaction.atomic():
+        obj.delete()
+        registrar_log(request, 'DELETE', tabla, registro_id, detalles)
+
+
 def presupuesto_proyecto(request):
     """Presupuesto enviado al crear o editar un proyecto, o None si no viene.
 
@@ -228,8 +239,7 @@ def catalogo_crud_view(request, modelo, accion):
                 obj_id = request.POST.get('id')
                 obj = get_object_or_404(Facultad, pk=obj_id)
                 nom = obj.nombre
-                registrar_log(request, 'DELETE', 'facultades', obj.id, {'codigo': obj.codigo, 'nombre': nom})
-                obj.delete()
+                eliminar_con_bitacora(request, obj, 'facultades', {'codigo': obj.codigo, 'nombre': nom})
                 messages.success(request, f"Facultad '{nom}' eliminada exitosamente.")
 
         # 2. ÁREAS FORMATIVAS
@@ -257,8 +267,7 @@ def catalogo_crud_view(request, modelo, accion):
                 obj_id = request.POST.get('id')
                 obj = get_object_or_404(AreaFormacion, pk=obj_id)
                 nom = obj.nombre
-                registrar_log(request, 'DELETE', 'areas_formacion', obj.id, {'codigo': obj.codigo, 'nombre': nom})
-                obj.delete()
+                eliminar_con_bitacora(request, obj, 'areas_formacion', {'codigo': obj.codigo, 'nombre': nom})
                 messages.success(request, f"Área '{nom}' eliminada exitosamente.")
 
         # 3. TIPOS Y MODALIDADES
@@ -286,8 +295,7 @@ def catalogo_crud_view(request, modelo, accion):
                 obj_id = request.POST.get('id')
                 obj = get_object_or_404(TipoModalidad, pk=obj_id)
                 nom = f"{obj.tipo} ({obj.modalidad})"
-                registrar_log(request, 'DELETE', 'tipos_modalidad', obj.id, {'nombre': nom})
-                obj.delete()
+                eliminar_con_bitacora(request, obj, 'tipos_modalidad', {'nombre': nom})
                 messages.success(request, f"Tipo/Modalidad '{nom}' eliminado exitosamente.")
 
         # 4. PROVEEDORES
@@ -326,8 +334,7 @@ def catalogo_crud_view(request, modelo, accion):
                 obj_id = request.POST.get('id')
                 obj = get_object_or_404(Proveedor, pk=obj_id)
                 nom = obj.nombre
-                registrar_log(request, 'DELETE', 'proveedores', obj.id, {'nombre': nom})
-                obj.delete()
+                eliminar_con_bitacora(request, obj, 'proveedores', {'nombre': nom})
                 messages.success(request, f"Proveedor '{nom}' eliminado exitosamente.")
 
         # 5. PROYECTOS / FONDOS
@@ -364,8 +371,7 @@ def catalogo_crud_view(request, modelo, accion):
                 obj_id = request.POST.get('id')
                 obj = get_object_or_404(Proyecto, pk=obj_id)
                 nom = obj.nombre
-                registrar_log(request, 'DELETE', 'proyectos', obj.id, {'nombre': nom})
-                obj.delete()
+                eliminar_con_bitacora(request, obj, 'proyectos', {'nombre': nom})
                 messages.success(request, f"Proyecto '{nom}' eliminado exitosamente.")
 
     except ProtectedError:
@@ -461,8 +467,7 @@ def usuario_crud_view(request, accion):
                 return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
 
             uname = user.username
-            registrar_log(request, 'DELETE', 'auth_user', user.id, {'username': uname})
-            user.delete()
+            eliminar_con_bitacora(request, user, 'auth_user', {'username': uname})
             messages.success(request, f"Usuario '{uname}' eliminado exitosamente.")
 
     except ValidationError as error:
