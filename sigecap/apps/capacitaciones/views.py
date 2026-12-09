@@ -258,7 +258,7 @@ def _contexto_formulario_capacitacion(form, accion, next_code, capacitacion=None
     return context
 
 
-def _procesar_formulario_capacitacion(request, form, mensaje_exito, contexto_log):
+def _procesar_formulario_capacitacion(request, form, mensaje_exito, contexto_log, al_guardar=None):
     """Valida, guarda y reporta errores uniformemente en formularios de Capacitacion."""
     if not form.is_valid():
         messages.error(request, primer_mensaje_error(form))
@@ -266,6 +266,8 @@ def _procesar_formulario_capacitacion(request, form, mensaje_exito, contexto_log
     try:
         with transaction.atomic():
             cap = form.save()
+            if al_guardar is not None:
+                al_guardar(cap)
         messages.success(request, mensaje_exito.format(nombre=cap.nombre))
         return redirect('capacitaciones:detalle', pk=cap.id)
     except ValidationError as error:
@@ -340,61 +342,40 @@ def duplicar_capacitacion(request, pk):
     """
     Duplica/Clona una capacitación existente para crear rápidamente una nueva edición en segundos.
     """
-
     original = get_object_or_404(Capacitacion, pk=pk)
-    
-    # Sugerir nuevo código para la réplica sin consumir el contador
-    nuevo_codigo = previsualizar_codigo_capacitacion()
+    form = DuplicarCapacitacionForm(
+        initial={'nombre': f'{original.nombre} (Edición {timezone.now().year})'}
+    )
 
     if request.method == 'POST':
-        nuevo_nombre = request.POST.get('nombre', f"{original.nombre} (Nueva Edición)")
-        codigo_enviado = (request.POST.get('codigo') or '').strip()
-        fecha_inicio = request.POST.get('fecha_inicio', original.fecha_inicio)
-        fecha_fin = request.POST.get('fecha_fin', original.fecha_fin)
-        
-        try:
-            with transaction.atomic():
-                datos_replica = {
-                    'nombre': nuevo_nombre,
-                    'descripcion': original.descripcion,
-                    'area_formacion': original.area_formacion,
-                    'tipo_modalidad': original.tipo_modalidad,
-                    'proveedor': original.proveedor,
-                    'proyecto': original.proyecto,
-                    'horas_duracion': original.horas_duracion,
-                    'fecha_inicio': fecha_inicio,
-                    'fecha_fin': fecha_fin,
-                    'estado': 'Planificada',
-                    'lugar_o_enlace': original.lugar_o_enlace,
-                    'cupo_maximo': original.cupo_maximo,
-                }
-                codigo_final = codigo_enviado or siguiente_codigo_capacitacion(anio_desde_fecha(fecha_inicio))
-                nueva_cap = Capacitacion.objects.create(codigo=codigo_final, **datos_replica)
-                # Copiar facultades destinatarias
-                nueva_cap.facultades.set(original.facultades.all())
+        replica = Capacitacion(
+            descripcion=original.descripcion,
+            area_formacion=original.area_formacion,
+            tipo_modalidad=original.tipo_modalidad,
+            proveedor=original.proveedor,
+            proyecto=original.proyecto,
+            horas_duracion=original.horas_duracion,
+            estado='Planificada',
+            lugar_o_enlace=original.lugar_o_enlace,
+            cupo_maximo=original.cupo_maximo,
+        )
+        form = DuplicarCapacitacionForm(request.POST, instance=replica)
+        respuesta = _procesar_formulario_capacitacion(
+            request,
+            form,
+            "¡Capacitación duplicada exitosamente! Se ha creado '{nombre}'.",
+            f'duplicar capacitación {original.pk}',
+            al_guardar=lambda nueva_cap: nueva_cap.facultades.set(original.facultades.all()),
+        )
+        if respuesta is not None:
+            return respuesta
 
-            messages.success(request, f"¡Capacitación duplicada exitosamente! Se ha creado '{nueva_cap.nombre}'.")
-            return redirect('capacitaciones:detalle', pk=nueva_cap.id)
-        except ValidationError as error:
-            messages.error(request, mensaje_validacion(error))
-        except IntegrityError:
-            logger.warning('Conflicto de integridad al duplicar capacitación %s.', original.pk, exc_info=True)
-            messages.error(request, MENSAJE_ERROR_DATOS)
-
-    areas = AreaFormacion.objects.filter(activo=True)
-    tipos_modalidad = TipoModalidad.objects.filter(activo=True)
-    proveedores = Proveedor.objects.filter(activo=True)
-    proyectos = Proyecto.objects.filter(activo=True)
-    facultades = Facultad.objects.filter(activo=True)
-
+    # Sugerir nuevo código para la réplica sin consumir el contador
+    nuevo_codigo = previsualizar_codigo_capacitacion()
     context = {
+        'form': form,
         'original': original,
         'nuevo_codigo': nuevo_codigo,
-        'areas': areas,
-        'tipos_modalidad': tipos_modalidad,
-        'proveedores': proveedores,
-        'proyectos': proyectos,
-        'facultades': facultades,
     }
     return render(request, 'capacitaciones/duplicar.html', context)
 

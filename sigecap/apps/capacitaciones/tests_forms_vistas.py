@@ -368,10 +368,12 @@ class CapacitacionesVistasCaracterizacionTests(TestCase):
                 self.assertEqual(Capacitacion.objects.count(), 1)
                 self.assertTrue(obtener_mensajes(response)[0][0] == 'error')
 
-    def test_duplicar_comportamiento_actual_fecha_fin_anterior_a_inicio(self):
+    def test_duplicar_rechaza_fecha_fin_anterior_a_inicio_y_nombre_vacio(self):
         self.client.force_login(self.usuario_creador)
-        response = self.client.post(
-            reverse('capacitaciones:duplicar', args=[self.base.pk]),
+        duplicar_url = reverse('capacitaciones:duplicar', args=[self.base.pk])
+
+        resp_fecha = self.client.post(
+            duplicar_url,
             {
                 'codigo': '',
                 'nombre': 'Copia Fechas Invertidas',
@@ -379,8 +381,37 @@ class CapacitacionesVistasCaracterizacionTests(TestCase):
                 'fecha_fin': '2026-10-05',
             },
         )
+        self.assertEqual(resp_fecha.status_code, 200)
+        self.assertIn('fecha_fin', resp_fecha.context['form'].errors)
+        self.assertEqual(Capacitacion.objects.count(), 1)
+
+        resp_nombre = self.client.post(
+            duplicar_url,
+            {
+                'codigo': '',
+                'nombre': '   ',
+                'fecha_inicio': '2026-10-10',
+                'fecha_fin': '2026-10-12',
+            },
+        )
+        self.assertEqual(resp_nombre.status_code, 200)
+        self.assertIn('nombre', resp_nombre.context['form'].errors)
+        self.assertEqual(Capacitacion.objects.count(), 1)
+
+    def test_duplicar_ignora_codigo_enviado_y_genera_nuevo_codigo(self):
+        self.client.force_login(self.usuario_creador)
+        response = self.client.post(
+            reverse('capacitaciones:duplicar', args=[self.base.pk]),
+            {
+                'codigo': 'INTENTO-CLON',
+                'nombre': 'Copia Con Código Nuevo',
+                'fecha_inicio': '2027-03-01',
+                'fecha_fin': '2027-03-02',
+            },
+        )
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(Capacitacion.objects.count(), 2)
+        copia = Capacitacion.objects.get(nombre='Copia Con Código Nuevo')
+        self.assertEqual(copia.codigo, 'CAP-2027-001')
 
 
 class CapacitacionFormUnitTests(TestCase):
