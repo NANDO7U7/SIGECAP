@@ -1,0 +1,170 @@
+# Integración continua de SIGECAP: comprobaciones de Django, migraciones y pruebas contra
+# PostgreSQL 16 real, revisión de despliegue y análisis de seguridad informativo.
+name: CI
+
+on:
+  push:
+    branches: [main, nando]
+  pull_request:
+    branches: [main, nando]
+
+# Mínimo privilegio: el workflow solo necesita leer el código.
+permissions:
+  contents: read
+
+# Un push nuevo a la misma rama o PR cancela la ejecución anterior que siga en curso.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: '3.12'
+  # Usuario y base de CI: variables de repositorio opcionales, con valores por defecto no sensibles.
+  DB_NAME: ${{ vars.CI_DB_NAME || 'sigecap_ci' }}
+  DB_USER: ${{ vars.CI_DB_USER || 'sigecap_ci' }}
+  DB_HOST: localhost
+  DB_PORT: '5432'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
+jobs:
+  pruebas:
+    name: Django + PostgreSQL 16
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: sigecap
+
+    # 1) PostgreSQL 16 efímero, solo accesible desde este job. La contraseña sale del secreto
+    #    CI_DB_PASSWORD; si no existe (p. ej. PR desde un fork, sin acceso a secretos), el
+    #    contenedor usa autenticación "trust" y no hay ninguna contraseña en ninguna parte.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ${{ vars.CI_DB_NAME || 'sigecap_ci' }}
+          POSTGRES_USER: ${{ vars.CI_DB_USER || 'sigecap_ci' }}
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+          POSTGRES_HOST_AUTH_METHOD: ${{ secrets.CI_DB_PASSWORD != '' && 'scram-sha-256' || 'trust' }}
+        ports:
+          - 5432:5432
+        # Healthcheck: los pasos no empiezan hasta que pg_isready responde.
+        options: >-
+          --health-cmd "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+      DJANGO_SETTINGS_MODULE: sigecap.ci_settings
+
+    steps:
+      # Descarga el código sin dejar el token de GitHub guardado en .git/config.
+      - name: Obtener código
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # 2) Python 3.12 con caché de pip indexada por el archivo de requisitos.
+      - name: Instalar Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: sigecap/requirements.txt
+
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements.txt
+
+      # 3a) Comprobaciones del sistema de Django con la configuración de CI (PostgreSQL).
+      - name: manage.py check
+        run: python manage.py check
+
+      # 3b) Falla si algún cambio de modelos no tiene su migración.
+      - name: Migraciones pendientes
+        run: python manage.py makemigrations --check --dry-run
+
+      # 3c) Aplica todas las migraciones, incluidas las de datos, sobre PostgreSQL real.
+      - name: migrate en PostgreSQL
+        run: python manage.py migrate --noinput
+
+      # 3d) Revierte y reaplica las migraciones posteriores a core/0002 (contador de códigos):
+      #     comprueba que las funciones inversas de RunPython funcionan en PostgreSQL.
+      - name: Reversibilidad de migraciones de core
+        run: |
+          python manage.py migrate core 0002 --noinput
+          python manage.py migrate --noinput
+
+      # 4) Suite completa contra PostgreSQL; incluye las pruebas de concurrencia del contador
+      #    (apps/core/tests_codigos_postgres.py), que en SQLite se saltan.
+      - name: Pruebas
+        run: python manage.py test --noinput -v 2
+
+      # 5) check --deploy con un entorno de producción simulado. SECRET_KEY (y DB_PASSWORD, si el
+      #    servicio va sin contraseña) se generan al vuelo, se enmascaran y no se guardan: el
+      #    perfil de producción los exige, pero check --deploy no abre la base de datos.
+      #    Los avisos se muestran; solo los errores hacen fallar el paso.
+      - name: check --deploy (producción simulada)
+        env:
+          DJANGO_SETTINGS_MODULE: sigecap.settings
+          SIGECAP_ENV: production
+          DEBUG: 'False'
+          ALLOWED_HOSTS: sigecap.example.org
+          USE_POSTGRES: 'True'
+          SIGECAP_LOG_DIR: ${{ runner.temp }}/sigecap-logs
+        run: |
+          SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(64))')"
+          echo "::add-mask::$SECRET_KEY"
+          export SECRET_KEY
+          if [ -z "$DB_PASSWORD" ]; then
+            DB_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+            echo "::add-mask::$DB_PASSWORD"
+            export DB_PASSWORD
+          fi
+          python manage.py check --deploy --fail-level ERROR
+
+  # 6) Análisis de seguridad informativo: informa en el resumen del job, nunca lo hace fallar.
+  seguridad:
+    name: pip-audit + bandit (informativo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: sigecap
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Instalar Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: sigecap/requirements.txt
+
+      - name: Instalar herramientas
+        run: python -m pip install pip-audit bandit
+
+      # Vulnerabilidades conocidas (CVE/OSV) en las dependencias declaradas.
+      - name: pip-audit
+        continue-on-error: true
+        run: |
+          { echo '## pip-audit'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          python -m pip_audit -r requirements.txt --progress-spinner off 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      # Análisis estático del código de la aplicación (sin pruebas ni migraciones generadas).
+      - name: bandit
+        continue-on-error: true
+        run: |
+          { echo '## bandit'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          python -m bandit -r apps sigecap -q \
+            -x 'apps/*/migrations,apps/*/tests*.py,apps/*/test_*.py' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit $status
