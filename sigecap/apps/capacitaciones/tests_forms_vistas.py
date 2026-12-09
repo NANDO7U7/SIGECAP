@@ -292,15 +292,27 @@ class CapacitacionesVistasCaracterizacionTests(TestCase):
         self.base.refresh_from_db()
         self.assertEqual(self.base.horas_duracion, 12)
 
-    def test_editar_comportamiento_actual_fecha_fin_anterior_a_inicio(self):
+    def test_editar_rechaza_fecha_fin_anterior_a_inicio(self):
         self.client.force_login(self.usuario_editor)
         response = self.client.post(
             reverse('capacitaciones:editar', args=[self.base.pk]),
             self._payload_editar(fecha_inicio='2026-04-15', fecha_fin='2026-04-10'),
         )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('fecha_fin', response.context['form'].errors)
+        self.base.refresh_from_db()
+        self.assertEqual(self.base.fecha_fin, date(2026, 4, 12))
+
+    def test_editar_conserva_codigo_y_permite_vaciar_facultades(self):
+        self.client.force_login(self.usuario_editor)
+        response = self.client.post(
+            reverse('capacitaciones:editar', args=[self.base.pk]),
+            self._payload_editar(codigo='CAMBIO-NO-PERMITIDO', facultades=[]),
+        )
         self.assertEqual(response.status_code, 302)
         self.base.refresh_from_db()
-        self.assertEqual(self.base.fecha_fin, date(2026, 4, 10))
+        self.assertEqual(self.base.codigo, 'CAP-2026-001')
+        self.assertEqual(list(self.base.facultades.all()), [])
 
     # --- duplicar_capacitacion ---
 

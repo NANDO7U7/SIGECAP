@@ -42,7 +42,6 @@ from apps.costos.models import GastoCapacitacion
 logger = logging.getLogger(__name__)
 
 MENSAJE_ERROR_DATOS = 'Revise los datos ingresados: hay valores no válidos o duplicados.'
-MENSAJE_ERROR_NUMERICO = 'Las horas y el cupo deben ser números enteros.'
 
 
 def mensaje_validacion(error):
@@ -250,13 +249,34 @@ def _contexto_formulario_capacitacion(form, accion, next_code, capacitacion=None
         'proveedores': form.fields['proveedor'].queryset,
         'proyectos': form.fields['proyecto'].queryset,
         'facultades': form.fields['facultades'].queryset,
-        'facultades_seleccionadas': [str(val) for val in facultades_raw],
+        'facultades_seleccionadas': list(facultades_raw),
         'next_code': next_code,
         'accion': accion,
     }
     if capacitacion is not None:
         context['capacitacion'] = capacitacion
     return context
+
+
+def _procesar_formulario_capacitacion(request, form, mensaje_exito, contexto_log):
+    """Valida, guarda y reporta errores uniformemente en formularios de Capacitacion."""
+    if not form.is_valid():
+        messages.error(request, primer_mensaje_error(form))
+        return None
+    try:
+        with transaction.atomic():
+            cap = form.save()
+        messages.success(request, mensaje_exito.format(nombre=cap.nombre))
+        return redirect('capacitaciones:detalle', pk=cap.id)
+    except ValidationError as error:
+        mensaje = mensaje_validacion(error)
+        form.add_error(None, mensaje)
+        messages.error(request, mensaje)
+    except IntegrityError:
+        logger.warning('Conflicto de integridad al %s.', contexto_log, exc_info=True)
+        form.add_error(None, MENSAJE_ERROR_DATOS)
+        messages.error(request, MENSAJE_ERROR_DATOS)
+    return None
 
 
 @permission_required('capacitaciones.add_capacitacion', raise_exception=True)
@@ -269,25 +289,14 @@ def crear_capacitacion(request):
     )
     if request.method == 'POST':
         form = CapacitacionForm(request.POST)
-        if form.is_valid():
-            try:
-                cap = form.save()
-                messages.success(request, f"Capacitación '{cap.nombre}' registrada exitosamente.")
-                return redirect('capacitaciones:detalle', pk=cap.id)
-            except ValidationError as error:
-                mensaje = mensaje_validacion(error)
-                form.add_error(None, mensaje)
-                messages.error(request, mensaje)
-            except IntegrityError:
-                logger.warning(
-                    'Conflicto de integridad al crear capacitación (nombre=%r).',
-                    form.cleaned_data.get('nombre'),
-                    exc_info=True,
-                )
-                form.add_error(None, MENSAJE_ERROR_DATOS)
-                messages.error(request, MENSAJE_ERROR_DATOS)
-        else:
-            messages.error(request, primer_mensaje_error(form))
+        respuesta = _procesar_formulario_capacitacion(
+            request,
+            form,
+            "Capacitación '{nombre}' registrada exitosamente.",
+            f"crear capacitación (nombre={form.data.get('nombre')!r})",
+        )
+        if respuesta is not None:
+            return respuesta
 
     # Sugerir siguiente código sin consumir el contador
     next_code = previsualizar_codigo_capacitacion()
@@ -303,75 +312,26 @@ def editar_capacitacion(request, pk):
     """
     cap = get_object_or_404(
         Capacitacion.objects.select_related('area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'),
-        pk=pk
+        pk=pk,
     )
-
-
+    form = CapacitacionForm(instance=cap)
     if request.method == 'POST':
-        codigo = request.POST.get('codigo')
-        nombre = request.POST.get('nombre')
-        descripcion = request.POST.get('descripcion')
-        area_id = request.POST.get('area_formacion')
-        tipo_mod_id = request.POST.get('tipo_modalidad')
-        proveedor_id = request.POST.get('proveedor')
-        proyecto_id = request.POST.get('proyecto')
-        horas = request.POST.get('horas_duracion') or 1
-        fecha_inicio = request.POST.get('fecha_inicio')
-        fecha_fin = request.POST.get('fecha_fin')
-        estado = request.POST.get('estado', cap.estado)
-        lugar = request.POST.get('lugar_o_enlace')
-        cupo = request.POST.get('cupo_maximo') or 30
-        facultades_ids = request.POST.getlist('facultades')
+        form = CapacitacionForm(request.POST, instance=cap)
+        respuesta = _procesar_formulario_capacitacion(
+            request,
+            form,
+            "Capacitación '{nombre}' actualizada exitosamente.",
+            f'editar capacitación {cap.pk}',
+        )
+        if respuesta is not None:
+            return respuesta
 
-        try:
-            # Atómico: los datos generales y las facultades se guardan juntos o nada.
-            with transaction.atomic():
-                cap.codigo = codigo
-                cap.nombre = nombre
-                cap.descripcion = descripcion
-                cap.area_formacion_id = area_id
-                cap.tipo_modalidad_id = tipo_mod_id
-                cap.proveedor_id = proveedor_id if proveedor_id else None
-                cap.proyecto_id = proyecto_id if proyecto_id else None
-                cap.horas_duracion = int(horas)
-                cap.fecha_inicio = fecha_inicio
-                cap.fecha_fin = fecha_fin
-                cap.estado = estado
-                cap.lugar_o_enlace = lugar
-                cap.cupo_maximo = int(cupo)
-                cap.save()
-
-                if facultades_ids:
-                    cap.facultades.set(facultades_ids)
-
-            messages.success(request, f"Capacitación '{nombre}' actualizada exitosamente.")
-            return redirect('capacitaciones:detalle', pk=cap.id)
-        except ValueError:
-            messages.error(request, MENSAJE_ERROR_NUMERICO)
-        except ValidationError as error:
-            messages.error(request, mensaje_validacion(error))
-        except IntegrityError:
-            logger.warning('Conflicto de integridad al editar capacitación %s.', cap.pk, exc_info=True)
-            messages.error(request, MENSAJE_ERROR_DATOS)
-
-    areas = AreaFormacion.objects.filter(activo=True)
-    tipos_modalidad = TipoModalidad.objects.filter(activo=True)
-    proveedores = Proveedor.objects.filter(activo=True)
-    proyectos = Proyecto.objects.filter(activo=True)
-    facultades = Facultad.objects.filter(activo=True)
-    facultades_seleccionadas = list(cap.facultades.values_list('id', flat=True))
-
-    context = {
-        'capacitacion': cap,
-        'areas': areas,
-        'tipos_modalidad': tipos_modalidad,
-        'proveedores': proveedores,
-        'proyectos': proyectos,
-        'facultades': facultades,
-        'facultades_seleccionadas': facultades_seleccionadas,
-        'next_code': cap.codigo,
-        'accion': 'Editar',
-    }
+    context = _contexto_formulario_capacitacion(
+        form,
+        'Editar',
+        next_code=cap.codigo,
+        capacitacion=cap,
+    )
     return render(request, 'capacitaciones/crear_editar.html', context)
 
 
