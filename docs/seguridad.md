@@ -71,10 +71,12 @@ en loopback. No se ejecutó Docker ni se modificaron sus volúmenes existentes.
 
 ## Proxy inverso y límite de confianza
 
-`TRUSTED_PROXY_IPS` queda vacío por defecto. Una conexión directa usa el
-esquema del transporte y `REMOTE_ADDR`. El middleware descarta las cabeceras
-de reenvío del cliente. `USE_X_FORWARDED_HOST` permanece desactivado y el host se
-valida con `ALLOWED_HOSTS`.
+`TRUSTED_PROXY_IPS` queda vacío por defecto. Gunicorn debe entregar a Django el
+esquema del transporte y el `REMOTE_ADDR` del peer TCP. Con la configuración
+predeterminada de Gunicorn, la interpretación de cabeceras de esquema puede
+ocurrir antes de que Django filtre la solicitud, incluso con
+`TRUSTED_PROXY_IPS` vacío. Usa la configuración versionada en todo despliegue
+con Gunicorn.
 
 Antes de activar la confianza, Fernando y el responsable de infraestructura
 deben confirmar las IP individuales del salto que conecta con Django, el punto
@@ -92,20 +94,51 @@ topología ni activa la confianza en producción.
    cadenas con varios saltos, valores inválidos y cabeceras requeridas ausentes.
    Si hay varios proxies, el último debe verificar el origen y emitir esos
    valores únicos conforme al contrato aprobado.
-3. El servidor WSGI/ASGI debe entregar el esquema y la IP de su transporte,
-   sin interpretarlos por adelantado a partir de cabeceras del cliente.
-   Con Gunicorn, configura `secure_scheme_headers = {}` y conserva
-   `proxy_protocol = False` para este despliegue. Para otros servidores, valida
-   la configuración equivalente antes de habilitar la lista.
+3. Usa el arranque de Gunicorn documentado a continuación. Para otro servidor
+   WSGI/ASGI, verifica antes del despliegue que el esquema y la IP provengan
+   del transporte y que el servidor descarte interpretaciones anticipadas
+   de cabeceras de reenvío.
 4. Tras confirmar lo anterior, configura `TRUSTED_PROXY_IPS` en producción
    con las IP autorizadas separadas por comas. Las redes CIDR, nombres DNS,
    puertos y comodines se rechazan. Verifica que HTTPS llega a la aplicación
    sin bucles y que HTTP se redirige.
 
-`SECURE_PROXY_SSL_HEADER` lee una clave interna de Django establecida por el middleware
-tras validar el salto y el protocolo. Axes y la bitácora emplean la IP de cliente validada.
-[Configuración de Django](https://docs.djangoproject.com/en/6.1/ref/settings/#secure-proxy-ssl-header) ·
-[Configuración de Gunicorn](https://docs.gunicorn.org/en/stable/settings.html#secure-scheme-headers).
+`SECURE_PROXY_SSL_HEADER` lee una clave interna que el middleware establece
+después de validar el salto y el protocolo. Axes y la bitácora emplean la IP
+de cliente validada. `USE_X_FORWARDED_HOST` permanece desactivado y el host se
+valida con `ALLOWED_HOSTS`.
+[Configuración de Django](https://docs.djangoproject.com/en/6.1/ref/settings/#secure-proxy-ssl-header).
+
+### Arranque oficial de Gunicorn
+
+En Linux, con las dependencias del lock instaladas y las variables de producción
+configuradas, ejecuta desde `sigecap/`. Este ejemplo escucha solo en IPv4 loopback.
+
+```bash
+gunicorn --config ./gunicorn.conf.py --bind 127.0.0.1:8000 sigecap.wsgi:application
+```
+
+El archivo [gunicorn.conf.py](../sigecap/gunicorn.conf.py) fija `forwarded_allow_ips`
+vacío, `secure_scheme_headers` vacío, PROXY protocol desactivado y
+`header_map=drop`. Así Gunicorn deriva el esquema de su transporte y Django
+conserva la responsabilidad de validar las cabeceras. Con TLS terminado
+directamente en Gunicorn se conserva el esquema TLS. Con TLS terminado en el
+proxy, solo el middleware de Django puede reconocer HTTPS mediante el protocolo
+validado del salto autorizado.
+
+`FORWARDED_ALLOW_IPS` proporciona un valor predeterminado que el archivo
+versionado sustituye. `GUNICORN_CMD_ARGS` y las opciones de línea de comandos
+pueden reconfigurar el proceso. Conserva el `--config` explícito en systemd,
+contenedores u otros gestores y revisa los argumentos efectivos. La
+configuración versionada rechaza el arranque y la recarga cuando los valores
+efectivos contradicen el contrato.
+
+El contrato oficial admite sockets TCP IPv4 e IPv6. Los sockets Unix y los
+descriptores de listener configurados con `fd://` quedan fuera de este arranque.
+Una solicitud sin `REMOTE_ADDR` IP válido carece de identidad de proxy y sus
+cabeceras se descartan. En ese caso Axes tampoco obtiene una IP de transporte.
+[Precedencia de configuración de Gunicorn](https://gunicorn.org/configure/) ·
+[Cabeceras de esquema de Gunicorn](https://gunicorn.org/reference/settings/#secure_scheme_headers).
 
 ## Política mínima de permisos
 
