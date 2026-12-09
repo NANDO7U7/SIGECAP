@@ -12,6 +12,7 @@ from apps.core.codigos import previsualizar_codigo_capacitacion
 from apps.core.models import ContadorCodigo
 from apps.personas.models import Persona
 
+from .forms import CapacitacionForm, DuplicarCapacitacionForm, MENSAJE_ERROR_NUMERICO
 from .models import Capacitacion, Participacion
 
 
@@ -356,3 +357,81 @@ class CapacitacionesVistasCaracterizacionTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Capacitacion.objects.count(), 2)
+
+
+class CapacitacionFormUnitTests(TestCase):
+    """Pruebas unitarias de validaciones y exclusión de código en CapacitacionForm."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.area = AreaFormacion.objects.create(codigo='FRM-AREA', nombre='Área Form')
+        cls.area_inactiva = AreaFormacion.objects.create(
+            codigo='FRM-INACT', nombre='Área Inactiva', activo=False
+        )
+        cls.modalidad = TipoModalidad.objects.create(tipo='Taller', modalidad='Presencial')
+
+    def _datos(self, **extra):
+        datos = {
+            'nombre': '  Seminario Django  ',
+            'descripcion': '  Descripción  ',
+            'area_formacion': str(self.area.pk),
+            'tipo_modalidad': str(self.modalidad.pk),
+            'horas_duracion': '10',
+            'fecha_inicio': '2026-07-01',
+            'fecha_fin': '2026-07-05',
+            'estado': 'Planificada',
+            'lugar_o_enlace': '  Aula 4  ',
+            'cupo_maximo': '25',
+        }
+        datos.update(extra)
+        return datos
+
+    def test_excluye_codigo_y_limpia_textos_y_valores_positivos(self):
+        form = CapacitacionForm(data=self._datos(codigo='INTENTO-MANUAL'))
+        self.assertNotIn('codigo', form.fields)
+        self.assertNotIn('codigo', DuplicarCapacitacionForm().fields)
+        self.assertTrue(form.is_valid(), form.errors)
+        cap = form.save()
+        self.assertEqual(cap.codigo, 'CAP-2026-001')
+        self.assertEqual(cap.nombre, 'Seminario Django')
+        self.assertEqual(cap.descripcion, 'Descripción')
+        self.assertEqual(cap.lugar_o_enlace, 'Aula 4')
+
+    def test_validaciones_de_negocio_nombre_horas_cupo_y_fechas(self):
+        casos = [
+            ('nombre', {'nombre': '   '}, 'obligatorio'),
+            ('horas_duracion', {'horas_duracion': '0'}, 'al menos 1 hora'),
+            ('horas_duracion', {'horas_duracion': 'abc'}, MENSAJE_ERROR_NUMERICO),
+            ('cupo_maximo', {'cupo_maximo': '0'}, 'al menos 1 participante'),
+            ('cupo_maximo', {'cupo_maximo': 'xyz'}, MENSAJE_ERROR_NUMERICO),
+            ('fecha_fin', {'fecha_inicio': '2026-07-10', 'fecha_fin': '2026-07-05'}, 'no puede ser anterior'),
+        ]
+        for campo, override, fragmento in casos:
+            with self.subTest(campo=campo, override=override):
+                form = CapacitacionForm(data=self._datos(**override))
+                self.assertFalse(form.is_valid())
+                self.assertIn(campo, form.errors)
+                self.assertIn(fragmento, ' '.join(form.errors[campo]))
+
+    def test_catalogos_activos_en_alta_y_conserva_inactivo_propio_al_editar(self):
+        form_nuevo = CapacitacionForm()
+        self.assertNotIn(self.area_inactiva, form_nuevo.fields['area_formacion'].queryset)
+
+        cap = Capacitacion.objects.create(
+            codigo='CAP-EDIT-INACT',
+            nombre='Histórico',
+            area_formacion=self.area_inactiva,
+            tipo_modalidad=self.modalidad,
+            fecha_inicio=date(2026, 2, 1),
+            fecha_fin=date(2026, 2, 2),
+        )
+        form_edicion = CapacitacionForm(instance=cap)
+        self.assertIn(self.area_inactiva, form_edicion.fields['area_formacion'].queryset)
+        form_edicion_post = CapacitacionForm(
+            data=self._datos(area_formacion=str(self.area_inactiva.pk)),
+            instance=cap,
+        )
+        self.assertTrue(form_edicion_post.is_valid(), form_edicion_post.errors)
+        actualizada = form_edicion_post.save()
+        self.assertEqual(actualizada.codigo, 'CAP-EDIT-INACT')
+
