@@ -15,6 +15,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, TipoModalidad
 from apps.costos.models import GastoCapacitacion
@@ -441,3 +442,81 @@ class SaneamientoSalidaExcelPifTests(ExcelPifBase):
         response = self.importar(exportado)
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(Capacitacion.objects.get().nombre, "'Taller'")
+
+
+class ExportarPorAnioTests(ExcelPifBase):
+    def setUp(self):
+        self.actual = timezone.localdate().year
+        self.anterior = self.actual - 1
+        self.este_anio = [self.crear_capacitacion(f'Evento actual {n}', fecha_inicio=date(self.actual, 3, n + 1),
+                                                  fecha_fin=date(self.actual, 3, n + 1)) for n in range(2)]
+        self.otro_anio = [self.crear_capacitacion(f'Evento anterior {n}', fecha_inicio=date(self.anterior, 5, n + 1),
+                                                  fecha_fin=date(self.anterior, 5, n + 1)) for n in range(3)]
+        persona = Persona.objects.create(nombres='Eva', apellidos='Sosa', codigo_empleado='EMP-ANIO')
+        Participacion.objects.create(capacitacion=self.otro_anio[0], persona=persona)
+
+    def exportar_con(self, **consulta):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse('capacitaciones:exportar_excel_pif'), consulta)
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    @staticmethod
+    def nombres(response, hoja='Registro', columna=5):
+        libro = openpyxl.load_workbook(io.BytesIO(response.content))
+        return {fila[columna] for fila in libro[hoja].iter_rows(min_row=2, values_only=True)}
+
+    def test_con_anio_solo_trae_ese_anio(self):
+        response = self.exportar_con(anio=str(self.anterior))
+
+        self.assertEqual(self.nombres(response), {c.nombre for c in self.otro_anio})
+        self.assertEqual(self.nombres(response, 'Participantes Normalizados', 2), {self.otro_anio[0].nombre})
+        self.assertIn(f'Reporte_Registro_Capacitaciones_UGB_{self.anterior}.xlsx',
+                      response['Content-Disposition'])
+
+    def test_sin_anio_trae_todo_como_antes(self):
+        response = self.exportar_con()
+
+        self.assertEqual(self.nombres(response), {c.nombre for c in self.este_anio + self.otro_anio})
+        self.assertIn('filename="Reporte_Registro_Capacitaciones_UGB.xlsx"', response['Content-Disposition'])
+
+    def test_todos_o_anio_invalido_trae_todo_sin_error(self):
+        for valor in ('todos', 'abc', '', '2026.5', '0', '99999', '-1'):
+            with self.subTest(anio=valor):
+                response = self.exportar_con(anio=valor)
+                self.assertEqual(len(self.nombres(response)), 5)
+
+    def test_el_filtro_no_cambia_columnas_ni_saneamiento(self):
+        hostil = self.crear_capacitacion('=HYPERLINK("http://x","y")', fecha_inicio=date(self.anterior, 6, 1),
+                                         fecha_fin=date(self.anterior, 6, 1))
+
+        libro = openpyxl.load_workbook(io.BytesIO(self.exportar_con(anio=str(self.anterior)).content))
+
+        hoja = libro['Registro']
+        self.assertEqual([c.value for c in hoja[1]], excel_pif.ENCABEZADOS_REGISTRO)
+        celdas = [fila[5] for fila in hoja.iter_rows(min_row=2)]
+        hostiles = [c for c in celdas if c.value == "'" + hostil.nombre]
+        self.assertEqual(len(hostiles), 1)
+        self.assertEqual(hostiles[0].data_type, 's')
+
+    def test_ida_y_vuelta_exportar_anio_e_importar(self):
+        exportado = self.exportar_con(anio=str(self.anterior)).content
+        existentes = set(Capacitacion.objects.values_list('pk', flat=True))
+
+        response = self.importar(exportado)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['imported_count'], 3)
+        importadas = Capacitacion.objects.exclude(pk__in=existentes)
+        self.assertEqual({c.nombre for c in importadas}, {c.nombre for c in self.otro_anio})
+        self.assertEqual({c.fecha_inicio.year for c in importadas}, {self.anterior})
+
+    def test_el_boton_de_la_consola_envia_el_anio_elegido(self):
+        self.client.force_login(self.admin)
+        url_exportar = reverse('capacitaciones:exportar_excel_pif')
+        consola = reverse('capacitaciones:sistema_gestion')
+
+        self.assertContains(self.client.get(consola), f'"{url_exportar}?anio={self.actual}"')
+        self.assertContains(self.client.get(consola, {'anio': str(self.anterior)}),
+                            f'"{url_exportar}?anio={self.anterior}"')
+        self.assertContains(self.client.get(consola, {'anio': 'todos'}), f'"{url_exportar}?anio=todos"')

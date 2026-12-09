@@ -4,16 +4,19 @@ import base64
 import logging
 from pathlib import Path
 import qrcode
-from datetime import datetime, timedelta
+from datetime import MAXYEAR, MINYEAR, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
-from django.db.models import Q, Avg, Count, Sum, ProtectedError
+from django.db.models import Q, Avg, Exists, OuterRef, Prefetch, Sum, ProtectedError
 from django.db import IntegrityError, connection, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
+from apps.core.consultas import contar
+from apps.core.filtros import filtros_por_id
+from apps.core.paginacion import paginar
 from apps.core.permissions import (
     catalog_get_or_create, pif_user_profile, puede_editar_montos, puede_ver_montos,
     require_administrative_permission,
@@ -56,14 +59,23 @@ def lista_capacitaciones(request):
     """
     query = request.GET.get('q', '')
     estado_filtro = request.GET.get('estado', '')
-    area_filtro = request.GET.get('area', '')
     modalidad_filtro = request.GET.get('modalidad', '')
-    facultad_filtro = request.GET.get('facultad', '')
+    # Un id mal formado se ignora (lista sin ese filtro) en lugar de provocar un 500.
+    ids, parametros = filtros_por_id(request, area=AreaFormacion, facultad=Facultad)
+    area_filtro, facultad_filtro = ids['area'], ids['facultad']
     solo_evidencias_pendientes = request.GET.get('evidencias_pendientes', '')
 
+    # Inscritos y evidencias van en la misma consulta (antes: un COUNT por fila en la plantilla),
+    # como subconsultas que PostgreSQL evalúa solo para las filas de la página (apps/core/consultas.py).
     capacitaciones = Capacitacion.objects.select_related(
         'area_formacion', 'tipo_modalidad', 'proveedor'
-    ).prefetch_related('facultades', 'evidencias').all()
+    ).annotate(
+        num_inscritos=contar(Participacion, 'capacitacion', ~Q(estado_asistencia='Cancelado')),
+        num_evidencias=contar(Evidencia, 'capacitacion'),
+    ).order_by('-fecha_inicio', 'id')
+    # Finalizada y sin ninguna evidencia: NOT EXISTS (anti join), sin contar evidencias.
+    evidencias_pendientes = Q(estado='Finalizada') & ~Exists(
+        Evidencia.objects.filter(capacitacion=OuterRef('pk')))
 
     if query:
         capacitaciones = capacitaciones.filter(
@@ -78,18 +90,23 @@ def lista_capacitaciones(request):
     if modalidad_filtro:
         capacitaciones = capacitaciones.filter(tipo_modalidad__modalidad=modalidad_filtro)
     if facultad_filtro:
-        capacitaciones = capacitaciones.filter(facultades__id=facultad_filtro).distinct()
+        # Sin distinct(): (capacitación, facultad) es única, así que el filtro no duplica filas,
+        # y DISTINCT obligaría a calcular las subconsultas de todas las filas.
+        capacitaciones = capacitaciones.filter(facultades__id=facultad_filtro)
     if solo_evidencias_pendientes == '1':
-        capacitaciones = capacitaciones.filter(estado='Finalizada').annotate(num_ev=Count('evidencias')).filter(num_ev=0)
+        capacitaciones = capacitaciones.filter(evidencias_pendientes)
 
     areas = AreaFormacion.objects.filter(activo=True)
     facultades = Facultad.objects.filter(activo=True)
 
     # Conteo de capacitaciones con evidencias pendientes
-    total_evidencias_pendientes = Capacitacion.objects.filter(estado='Finalizada').annotate(num_ev=Count('evidencias')).filter(num_ev=0).count()
+    total_evidencias_pendientes = Capacitacion.objects.filter(evidencias_pendientes).count()
+
+    pagina = paginar(request, capacitaciones, parametros=parametros)
 
     context = {
-        'capacitaciones': capacitaciones,
+        'capacitaciones': pagina.object_list,
+        'page_obj': pagina,
         'areas': areas,
         'facultades': facultades,
         'query': query,
@@ -108,8 +125,8 @@ def calendario_view(request):
     """
     Calendario interactivo de capacitaciones con vista mensual y filtros por facultad y área.
     """
-    facultad_filtro = request.GET.get('facultad', '')
-    area_filtro = request.GET.get('area', '')
+    ids, _ = filtros_por_id(request, area=AreaFormacion, facultad=Facultad)
+    facultad_filtro, area_filtro = ids['facultad'], ids['area']
     estado_filtro = request.GET.get('estado', '')
 
     capacitaciones = Capacitacion.objects.select_related(
@@ -616,6 +633,23 @@ def montos_capacitacion_pif(c):
     }
 
 
+def consulta_capacitaciones_pif(*, incluir_montos):
+    """Consulta de la Consola PIF y del Excel, preparada para serialize_capacitacion_pif.
+
+    Precarga todo lo que lee el serializador, así el número de consultas no depende del
+    número de capacitaciones. Los gastos solo se cargan si se van a mostrar montos.
+    """
+    caps = Capacitacion.objects.select_related(
+        'area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'
+    ).prefetch_related(
+        'facultades',
+        Prefetch('participaciones', queryset=Participacion.objects.select_related('persona')),
+    ).order_by('-fecha_inicio', 'id')
+    if incluir_montos:
+        caps = caps.prefetch_related('gastos')
+    return caps
+
+
 def serialize_capacitacion_pif(c, *, incluir_montos):
     """Serializa una capacitación para la Consola PIF y el Excel.
 
@@ -676,6 +710,34 @@ def serialize_capacitacion_pif(c, *, incluir_montos):
     return datos
 
 
+ANIO_TODOS = 'todos'
+
+
+def anio_consola_pif(request):
+    """Año pedido en ?anio=: un entero, None para «Todos» o, si falta o no es válido, el actual."""
+    valor = request.GET.get('anio', '').strip()
+    if valor == ANIO_TODOS:
+        return None
+    try:
+        anio = int(valor)
+    except ValueError:
+        return timezone.localdate().year
+    return anio if MINYEAR <= anio <= MAXYEAR else timezone.localdate().year
+
+
+def anio_exportacion_pif(request):
+    """Año de ?anio= para exportar, o None (todo) si falta, es «todos» o no es válido.
+
+    A diferencia de la consola (que por defecto muestra el año actual), la exportación sin
+    anio conserva el comportamiento anterior: todo el histórico.
+    """
+    try:
+        anio = int(request.GET.get('anio', '').strip())
+    except ValueError:
+        return None
+    return anio if MINYEAR <= anio <= MAXYEAR else None
+
+
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def sistema_gestion_view(request):
     """
@@ -684,11 +746,17 @@ def sistema_gestion_view(request):
     Directorio Docente y Control Presupuestario.
     """
     ver_montos = puede_ver_montos(request.user)
-    caps = Capacitacion.objects.select_related(
-        'area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'
-    ).prefetch_related('facultades', 'participaciones__persona').all().order_by('-fecha_inicio')
-    if ver_montos:
-        caps = caps.prefetch_related('gastos')
+    anio = anio_consola_pif(request)
+    caps = consulta_capacitaciones_pif(incluir_montos=ver_montos)
+    if anio is not None:
+        # El filtro va en el servidor, antes de serializar: el navegador solo recibe ese año.
+        # Django traduce __year a un rango de fechas, que aprovecha cap_fecha_inicio_idx.
+        caps = caps.filter(fecha_inicio__year=anio)
+    anios_disponibles = sorted(
+        {fecha.year for fecha in Capacitacion.objects.dates('fecha_inicio', 'year')}
+        | {timezone.localdate().year} | ({anio} if anio is not None else set()),
+        reverse=True,
+    )
 
     serialized_caps = [serialize_capacitacion_pif(c, incluir_montos=ver_montos) for c in caps]
 
@@ -721,6 +789,9 @@ def sistema_gestion_view(request):
         'current_user_profile': pif_user_profile(request.user),
         'proyectos_json': safe_proy_json,
         'total_eventos': len(serialized_caps),
+        'anio_seleccionado': anio,
+        'anios_disponibles': anios_disponibles,
+        'anio_todos': ANIO_TODOS,
         'motor_catalogo': {'sqlite': 'SQLite', 'postgresql': 'PostgreSQL'}.get(connection.vendor, 'SIGECAP'),
         'areas': areas,
         'facultades': facultades,
@@ -1058,12 +1129,18 @@ def importar_excel_pif_api(request):
 
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def exportar_excel_pif(request):
-    """Descarga el Excel oficial del PIF: hojas Registro (24 columnas) y Participantes Normalizados."""
+    """Descarga el Excel oficial del PIF: hojas Registro (24 columnas) y Participantes Normalizados.
+
+    ?anio=<año> exporta solo ese año (el que muestra la Consola PIF). Sin anio, con anio=todos
+    o con un valor no válido exporta todo, como antes: nunca responde 500 por el parámetro.
+    """
     from .services.excel_pif import construir_libro_pif
 
-    libro = construir_libro_pif(request.user)
+    anio = anio_exportacion_pif(request)
+    libro = construir_libro_pif(request.user, anio=anio)
+    sufijo = f'_{anio}' if anio is not None else ''
     response = HttpResponse(content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    response["Content-Disposition"] = 'attachment; filename="Reporte_Registro_Capacitaciones_UGB.xlsx"'
+    response["Content-Disposition"] = f'attachment; filename="Reporte_Registro_Capacitaciones_UGB{sufijo}.xlsx"'
     libro.save(response)
     return response
 

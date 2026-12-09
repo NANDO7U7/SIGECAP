@@ -48,7 +48,7 @@
     <div class="card-header">
         <div class="card-title">
             <span class="material-symbols-outlined" style="color: var(--color-primary);">badge</span>
-            <span>Personal Registrado ({{ personas.count }})</span>
+            <span>Personal Registrado ({{ page_obj.paginator.count }})</span>
         </div>
         <a href="{% url 'personas:crear' %}" class="btn btn-primary btn-sm">
             <span class="material-symbols-outlined" style="font-size: 16px;">person_add</span>
@@ -112,5 +112,6 @@
             </tbody>
         </table>
     </div>
+    {% include 'includes/paginacion.html' with pagina=page_obj %}
 </div>
 {% endblock %}
