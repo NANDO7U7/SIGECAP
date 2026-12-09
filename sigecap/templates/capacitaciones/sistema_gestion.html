@@ -155,6 +155,19 @@
 
       <!-- BOTONES DE ACCIÓN GLOBAL -->
       <div class="flex flex-wrap items-center gap-2 pb-2">
+        <!-- Año del PIF: se filtra en el servidor (?anio=) antes de enviar los datos al navegador -->
+        <form method="get" id="formAnioPif" class="flex items-center gap-1.5">
+          <label for="filterAnio" class="text-xs font-semibold text-slate-700">Año</label>
+          <select id="filterAnio" name="anio" onchange="this.form.submit()"
+            class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs sm:text-sm bg-white focus:ring-2 focus:ring-blue-500">
+            {% for anio in anios_disponibles %}
+            <option value="{{ anio }}"{% if anio == anio_seleccionado %} selected{% endif %}>{{ anio }}</option>
+            {% endfor %}
+            <option value="{{ anio_todos }}"{% if anio_seleccionado is None %} selected{% endif %}>Todos</option>
+          </select>
+          <noscript><button type="submit" class="bg-slate-100 text-slate-700 px-2.5 py-2 rounded-lg text-xs font-bold">Ver</button></noscript>
+        </form>
+
         <button id="btnNuevaCap" onclick="openCapacitacionModal()"
           class="bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold px-4 py-2 rounded-lg shadow-sm transition flex items-center gap-1.5">
           <span>+ Nueva Capacitación</span>

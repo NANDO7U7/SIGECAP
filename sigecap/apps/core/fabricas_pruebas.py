@@ -4,6 +4,7 @@ from decimal import Decimal
 from itertools import count
 
 from django.contrib.auth.models import Permission, User
+from django.utils import timezone
 
 from apps.capacitaciones.models import Capacitacion, Evidencia, Participacion
 from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, TipoModalidad
@@ -45,13 +46,14 @@ def crear_persona(catalogos, **extra):
     return Persona.objects.create(**datos)
 
 
-def crear_capacitaciones(total, catalogos, *, anio=2026, estado='Finalizada', con_relaciones=True,
+def crear_capacitaciones(total, catalogos, *, anio=None, estado='Finalizada', con_relaciones=True,
                          nombre='Capacitación'):
     """Crea `total` capacitaciones con facultad, participante, evidencia y gasto.
 
     Con con_relaciones=True cada capacitación tiene todo lo que leen las plantillas y el
     serializador, para que un N+1 se note en el número de consultas.
     """
+    anio = anio or timezone.localdate().year  # la Consola PIF muestra por defecto el año actual
     creadas = []
     for i in range(total):
         n = next(_secuencia)

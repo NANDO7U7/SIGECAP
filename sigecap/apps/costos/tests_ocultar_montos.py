@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.capacitaciones.models import Capacitacion
 from apps.capacitaciones.views import CAMPOS_MONTOS_PIF
@@ -28,7 +29,9 @@ class OcultarMontosTests(TestCase):
             codigo='CAP-MNT-1', nombre='Curso con gastos', proyecto=cls.proyecto,
             area_formacion=AreaFormacion.objects.create(codigo='A-MNT', nombre='Área montos'),
             tipo_modalidad=TipoModalidad.objects.create(tipo='Curso', modalidad='Virtual'),
-            fecha_inicio=date(2026, 4, 6), fecha_fin=date(2026, 4, 6), estado='Finalizada',
+            # Año actual: la Consola PIF muestra por defecto solo el año en curso (?anio=).
+            fecha_inicio=date(timezone.localdate().year, 4, 6),
+            fecha_fin=date(timezone.localdate().year, 4, 6), estado='Finalizada',
         )
         GastoCapacitacion.objects.create(capacitacion=cls.cap, rubro='Inscripción / Honorarios',
                                          monto_planificado=MONTO, monto_ejecutado=MONTO, estado='Ejecutado')

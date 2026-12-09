@@ -4,7 +4,7 @@ import base64
 import logging
 from pathlib import Path
 import qrcode
-from datetime import datetime, timedelta
+from datetime import MAXYEAR, MINYEAR, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
@@ -708,6 +708,21 @@ def serialize_capacitacion_pif(c, *, incluir_montos):
     return datos
 
 
+ANIO_TODOS = 'todos'
+
+
+def anio_consola_pif(request):
+    """Año pedido en ?anio=: un entero, None para «Todos» o, si falta o no es válido, el actual."""
+    valor = request.GET.get('anio', '').strip()
+    if valor == ANIO_TODOS:
+        return None
+    try:
+        anio = int(valor)
+    except ValueError:
+        return timezone.localdate().year
+    return anio if MINYEAR <= anio <= MAXYEAR else timezone.localdate().year
+
+
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def sistema_gestion_view(request):
     """
@@ -716,7 +731,17 @@ def sistema_gestion_view(request):
     Directorio Docente y Control Presupuestario.
     """
     ver_montos = puede_ver_montos(request.user)
+    anio = anio_consola_pif(request)
     caps = consulta_capacitaciones_pif(incluir_montos=ver_montos)
+    if anio is not None:
+        # El filtro va en el servidor, antes de serializar: el navegador solo recibe ese año.
+        # Django traduce __year a un rango de fechas, que aprovecha cap_fecha_inicio_idx.
+        caps = caps.filter(fecha_inicio__year=anio)
+    anios_disponibles = sorted(
+        {fecha.year for fecha in Capacitacion.objects.dates('fecha_inicio', 'year')}
+        | {timezone.localdate().year} | ({anio} if anio is not None else set()),
+        reverse=True,
+    )
 
     serialized_caps = [serialize_capacitacion_pif(c, incluir_montos=ver_montos) for c in caps]
 
@@ -749,6 +774,9 @@ def sistema_gestion_view(request):
         'current_user_profile': pif_user_profile(request.user),
         'proyectos_json': safe_proy_json,
         'total_eventos': len(serialized_caps),
+        'anio_seleccionado': anio,
+        'anios_disponibles': anios_disponibles,
+        'anio_todos': ANIO_TODOS,
         'motor_catalogo': {'sqlite': 'SQLite', 'postgresql': 'PostgreSQL'}.get(connection.vendor, 'SIGECAP'),
         'areas': areas,
         'facultades': facultades,
