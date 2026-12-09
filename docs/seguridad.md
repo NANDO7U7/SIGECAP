@@ -77,6 +77,8 @@ sección siguiente.
 | Inscripción y carga documental | `capacitaciones.add_participacion` y `add_evidencia`, respectivamente. |
 | Bajas de participantes y evidencias dentro de un curso | Se mantiene el permiso funcional previo `capacitaciones.change_capacitacion`. |
 | PIF: guardar e importar | Alta exige `add_capacitacion`, edición `change_capacitacion`, eliminación `delete_capacitacion`. Un ID de edición inexistente no se convierte en un alta. |
+| PIF: montos al guardar | Si el payload trae algún campo de montos, se reescriben los gastos del evento y se exige `costos.add/change/delete_gastocapacitacion` (403 sin ellos, aunque los importes sean cero). Sin campos de montos, los gastos se conservan intactos. La consola solo envía montos a quien puede editarlos. |
+| PIF: montos al importar | Una fila con algún importe mayor que cero exige `costos.add_gastocapacitacion`; si falta, se revierte toda la importación (403). |
 
 Los modelos de Catálogos son `facultad`, `areaformacion`, `tipomodalidad`,
 `proveedor` y `proyecto`. Estar autenticado o tener `is_staff` por sí solo no

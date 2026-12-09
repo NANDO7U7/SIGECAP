@@ -1096,15 +1096,20 @@
         codigo_proyecto: codProy,
         area_pif: document.getElementById("fAreaPif").value,
         estado: document.getElementById("fEstado").value,
-        costo_publicado: parseFloat(document.getElementById("fCostoPub").value) || 0,
-        inv_honorarios: parseFloat(document.getElementById("fInvHon").value) || 0,
-        inv_materiales: parseFloat(document.getElementById("fInvMat").value) || 0,
-        viaticos_alimentacion: parseFloat(document.getElementById("fViatAlim").value) || 0,
-        gastos_transporte: parseFloat(document.getElementById("fGastTrans").value) || 0,
-        gastos_alojamiento: parseFloat(document.getElementById("fGastAloj").value) || 0,
-        total_invertido: recalcTotalModal(),
         comentarios: document.getElementById("fComentarios").value.trim()
       };
+      // Los montos solo viajan si el usuario puede editarlos; sin ellos el servidor conserva los gastos.
+      if (currentUser.can_edit_costos === true) {
+        Object.assign(payload, {
+          costo_publicado: parseFloat(document.getElementById("fCostoPub").value) || 0,
+          inv_honorarios: parseFloat(document.getElementById("fInvHon").value) || 0,
+          inv_materiales: parseFloat(document.getElementById("fInvMat").value) || 0,
+          viaticos_alimentacion: parseFloat(document.getElementById("fViatAlim").value) || 0,
+          gastos_transporte: parseFloat(document.getElementById("fGastTrans").value) || 0,
+          gastos_alojamiento: parseFloat(document.getElementById("fGastAloj").value) || 0,
+          total_invertido: recalcTotalModal(),
+        });
+      }
 
       const btnSubmit = document.getElementById("btnGuardarModal");
       btnSubmit.disabled = true;

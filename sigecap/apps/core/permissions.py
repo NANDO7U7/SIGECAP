@@ -83,4 +83,15 @@ def pif_user_profile(user):
         role, label = 'CONSULTA', 'Solo Lectura'
     return {'username': user.username, 'nombre': user.get_full_name() or user.username,
             'rol': role, 'label': label, 'can_create': can_create,
-            'can_edit': can_edit, 'can_delete': can_delete}
+            'can_edit': can_edit, 'can_delete': can_delete,
+            'can_edit_costos': puede_editar_montos(user)}
+
+
+PERMISOS_EDITAR_MONTOS = (
+    'costos.add_gastocapacitacion', 'costos.change_gastocapacitacion', 'costos.delete_gastocapacitacion',
+)
+
+
+def puede_editar_montos(user):
+    """Reescribir los rubros de gasto de un evento (borra y crea) exige los tres permisos."""
+    return user.has_perms(PERMISOS_EDITAR_MONTOS)

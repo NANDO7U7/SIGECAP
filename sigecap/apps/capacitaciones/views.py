@@ -18,6 +18,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
 from apps.core.money import USD_EXCEL_FORMAT
 from apps.core.permissions import catalog_get_or_create, require_administrative_permission, pif_user_profile
+from apps.core.permissions import puede_editar_montos
 from django.http import Http404, JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
@@ -807,6 +808,13 @@ def auth_login_api(request):
         }, status=401)
 
 
+# Campos de montos que puede enviar el formulario PIF (total_invertido es derivado).
+CAMPOS_MONTOS_ENTRADA_PIF = (
+    'costo_publicado', 'inv_honorarios', 'inv_materiales',
+    'viaticos_alimentacion', 'gastos_transporte', 'gastos_alojamiento',
+)
+
+
 def resolver_area_pif(request, nombre):
     area = AreaFormacion.objects.filter(nombre__iexact=nombre).first()
     if area:
@@ -859,6 +867,10 @@ def guardar_capacitacion_pif_api(request):
     cap_id = data.get('id')
     permission = 'capacitaciones.change_capacitacion' if cap_id else 'capacitaciones.add_capacitacion'
     if not request.user.has_perm(permission):
+        raise PermissionDenied
+    # Los gastos solo se reescriben si el payload trae montos; hacerlo exige permisos de costos.
+    trae_montos = any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF)
+    if trae_montos and not puede_editar_montos(request.user):
         raise PermissionDenied
     # An update must refer to an existing event; never fall back to creation.
     cap = None
@@ -1000,6 +1012,10 @@ def guardar_capacitacion_pif_api(request):
             persona.save()
 
         Participacion.objects.get_or_create(capacitacion=cap, persona=persona)
+
+    if not trae_montos:
+        # Sin montos en el payload, los gastos registrados se conservan intactos.
+        return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
 
     # Rubros de Gasto con validación de no-negatividad
     cap.gastos.all().delete()
@@ -1153,6 +1169,10 @@ def importar_excel_pif_api(request):
             viat_alim = Decimal(str(row[18] or 0))
             gast_trans = Decimal(str(row[19] or 0))
             gast_aloj = Decimal(str(row[20] or 0))
+            # Registrar gastos exige permiso de costos; la denegación revierte toda la importación.
+            if any(monto > 0 for monto in (costo_pub, inv_hon, inv_mat, viat_alim, gast_trans, gast_aloj)) \
+                    and not request.user.has_perm('costos.add_gastocapacitacion'):
+                raise PermissionDenied
 
             if inv_hon > 0:
                 GastoCapacitacion.objects.create(capacitacion=cap, rubro='Inscripción / Honorarios', monto_planificado=inv_hon, monto_ejecutado=inv_hon, estado='Ejecutado')
