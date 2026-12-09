@@ -797,7 +797,7 @@
           <td class="px-3.5 py-3 min-w-[200px]">${asistentesHtml || '<span class="text-xs text-slate-400 italic">Sin asistentes</span>'}</td>
           <td class="px-3.5 py-3 max-w-xs">${unidadesHtml || '<span class="text-xs text-slate-400 italic">General</span>'}</td>
           <td class="px-3.5 py-3 whitespace-nowrap text-xs">
-            <span class="bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded border border-indigo-200">${escapeHtml(c.codigo_proyecto)}</span>
+            <span class="bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded border border-indigo-200">${escapeHtml(c.codigo_proyecto || "Sin proyecto")}</span>
             <div class="text-slate-600 mt-1 font-semibold">${escapeHtml(c.area_pif)}</div>
           </td>
           <td data-montos class="px-3.5 py-3 text-right whitespace-nowrap">
@@ -867,6 +867,25 @@
       };
     }
 
+    function tarjetaPresupuesto(titulo, aprobado, ejecutado) {
+      const { registrado, disponible, pct } = resumenPresupuesto(aprobado, ejecutado);
+      return `
+          <div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50">
+            <div class="flex justify-between items-center text-sm font-bold">
+              <span>${titulo}</span>
+              ${disponible === null ? "" : `<span class="${disponible >= 0 ? 'text-emerald-700' : 'text-rose-700'}">Disponible: ${formatUsd(disponible)}</span>`}
+            </div>
+            <div class="text-xs text-slate-500 mt-1 flex justify-between font-medium">
+              <span>Monto aprobado: ${registrado ? formatUsd(aprobado) : "no registrado"}</span>
+              <span>Invertido: ${formatUsd(ejecutado)}${pct === null ? "" : ` (${pct}%)`}</span>
+            </div>
+            ${pct === null ? "" : `<div class="w-full bg-slate-200 h-2.5 rounded-full mt-2 overflow-hidden">
+              <div class="bg-blue-600 h-2.5 rounded-full transition-all duration-500" style="width: ${pct}%"></div>
+            </div>`}
+          </div>
+        `;
+    }
+
     function renderPresupuesto() {
       const proyContainer = document.getElementById("presupuestoProyectosContainer");
       const areasContainer = document.getElementById("presupuestoAreasContainer");
@@ -877,13 +896,18 @@
       if (!canViewCostos()) return;  // sin autorización financiera no se calcula ningún monto
 
       const gastoPorProyecto = {};
+      let gastoSinProyecto = null;  // null: no hay eventos sin proyecto
       const gastoPorArea = {};
       let totCostoPub = 0, totHon = 0, totMat = 0, totAlim = 0, totTrans = 0, totAloj = 0, totGen = 0;
 
       capacitaciones.forEach(c => {
         if (c.estado === "Cancelada") return;
-        const cod = c.codigo_proyecto || "SIN-CODIGO";
-        gastoPorProyecto[cod] = (gastoPorProyecto[cod] || 0) + Number(c.total_invertido || 0);
+        if (c.codigo_proyecto) {
+          gastoPorProyecto[c.codigo_proyecto] = (gastoPorProyecto[c.codigo_proyecto] || 0) + Number(c.total_invertido || 0);
+        } else {
+          // Sin proyecto (D13-A): grupo propio, nunca imputado al presupuesto de un proyecto.
+          gastoSinProyecto = (gastoSinProyecto || 0) + Number(c.total_invertido || 0);
+        }
 
         const area = c.area_pif || "General";
         gastoPorArea[area] = (gastoPorArea[area] || 0) + Number(c.total_invertido || 0);
@@ -899,29 +923,13 @@
 
       const allCodes = new Set([...Object.keys(PROYECTOS_PRESUPUESTO), ...Object.keys(gastoPorProyecto)]);
       allCodes.forEach(code => {
-        const meta = PROYECTOS_PRESUPUESTO[code] || {
-          nombre: code === "SIN-CODIGO" ? "Evento sin código de proyecto" : "Proyecto no registrado",
-          aprobado: null,
-        };
-        const ejecutado = gastoPorProyecto[code] || 0;
-        const { registrado, disponible, pct } = resumenPresupuesto(meta.aprobado, ejecutado);
-
-        proyContainer.innerHTML += `
-          <div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50">
-            <div class="flex justify-between items-center text-sm font-bold">
-              <span>${escapeHtml(code)} · ${escapeHtml(meta.nombre)}${meta.activo === false ? " (inactivo)" : ""}</span>
-              ${disponible === null ? "" : `<span class="${disponible >= 0 ? 'text-emerald-700' : 'text-rose-700'}">Disponible: ${formatUsd(disponible)}</span>`}
-            </div>
-            <div class="text-xs text-slate-500 mt-1 flex justify-between font-medium">
-              <span>Monto aprobado: ${registrado ? formatUsd(meta.aprobado) : "no registrado"}</span>
-              <span>Invertido: ${formatUsd(ejecutado)}${pct === null ? "" : ` (${pct}%)`}</span>
-            </div>
-            ${pct === null ? "" : `<div class="w-full bg-slate-200 h-2.5 rounded-full mt-2 overflow-hidden">
-              <div class="bg-blue-600 h-2.5 rounded-full transition-all duration-500" style="width: ${pct}%"></div>
-            </div>`}
-          </div>
-        `;
+        const meta = PROYECTOS_PRESUPUESTO[code] || { nombre: "Proyecto no registrado", aprobado: null };
+        const titulo = `${escapeHtml(code)} · ${escapeHtml(meta.nombre)}${meta.activo === false ? " (inactivo)" : ""}`;
+        proyContainer.innerHTML += tarjetaPresupuesto(titulo, meta.aprobado, gastoPorProyecto[code] || 0);
       });
+      if (gastoSinProyecto !== null) {
+        proyContainer.innerHTML += tarjetaPresupuesto("Sin proyecto asignado", null, gastoSinProyecto);
+      }
 
       Object.entries(gastoPorArea).forEach(([area, monto]) => {
         const pct = totGen > 0 ? ((monto / totGen) * 100).toFixed(1) : "0.0";
@@ -1269,7 +1277,7 @@
         `${c.fecha_inicio}\n${c.horas_totales} h programadas`,
         (c.asistentes || []).map(a => `${a.nombre} (${a.puesto}) · ${a.horas_completadas ?? 'Sin registrar'} completadas · ${a.horas_acreditadas} acreditadas · ${a.estado_horas}`).join("\n"),
         (c.unidades || []).join("\n"),
-        `${c.codigo_proyecto}\n${c.area_pif}`,
+        `${c.codigo_proyecto || "Sin proyecto"}\n${c.area_pif}`,
         canViewCostos() ? formatUsd(c.total_invertido) : '—'
       ]);
 

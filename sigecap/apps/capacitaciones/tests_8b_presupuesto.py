@@ -93,7 +93,8 @@ class PresupuestoConsolaTests(TestCase):
             self.skipTest('Node.js no está disponible: la lógica JavaScript se verifica en QA.')
         dinero = (Path(settings.BASE_DIR) / 'static' / 'js' / 'money.js').read_text(encoding='utf-8')
         funciones = '\n'.join(extraer_funcion(html, nombre)
-                              for nombre in ('escapeHtml', 'resumenPresupuesto', 'renderPresupuesto'))
+                              for nombre in ('escapeHtml', 'resumenPresupuesto', 'tarjetaPresupuesto',
+                                             'renderPresupuesto'))
         programa = f"""
             const contenedores = {{}};
             const document = {{ getElementById: id => (contenedores[id] ||= {{ innerHTML: "" }}) }};
@@ -114,7 +115,7 @@ class PresupuestoConsolaTests(TestCase):
     @staticmethod
     def tarjetas(html_proyectos):
         partes = re.split(r'<div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50">', html_proyectos)
-        return {re.search(r'<span>([^ <]+) ·', parte).group(1): parte for parte in partes[1:]}
+        return {re.search(r'<span>([^<]+)</span>', parte).group(1).split(' · ')[0]: parte for parte in partes[1:]}
 
     def test_logica_javascript_por_caso(self):
         html = self.consola(self.admin).content.decode()
@@ -132,7 +133,7 @@ class PresupuestoConsolaTests(TestCase):
         for prohibido in ('NaN', 'Infinity', 'undefined', 'null', '2,000', '2000'):
             self.assertNotIn(prohibido, todo)
         tarjetas = self.tarjetas(salida['presupuestoProyectosContainer'])
-        self.assertEqual(set(tarjetas), {'PRY-POS', 'PRY-CERO', 'PRY-INA', 'PRY-NUEVO', 'SIN-CODIGO'})
+        self.assertEqual(set(tarjetas), {'PRY-POS', 'PRY-CERO', 'PRY-INA', 'PRY-NUEVO', 'Sin proyecto asignado'})
 
         positivo = tarjetas['PRY-POS']
         self.assertIn('Monto aprobado: $5,000.00', positivo)
@@ -151,7 +152,7 @@ class PresupuestoConsolaTests(TestCase):
         self.assertIn('Monto aprobado: $3,000.00', inactivo)
         self.assertIn('(17%)', inactivo)
 
-        for codigo, nombre in (('PRY-NUEVO', 'Proyecto no registrado'), ('SIN-CODIGO', 'Evento sin código de proyecto')):
+        for codigo, nombre in (('PRY-NUEVO', 'Proyecto no registrado'), ('Sin proyecto asignado', 'Sin proyecto asignado')):
             with self.subTest(codigo=codigo):
                 tarjeta = tarjetas[codigo]
                 self.assertIn(nombre, tarjeta)
@@ -159,7 +160,7 @@ class PresupuestoConsolaTests(TestCase):
                 self.assertNotIn('Disponible', tarjeta)
                 self.assertNotIn('%', tarjeta)
         self.assertIn('Invertido: $70.00<', tarjetas['PRY-NUEVO'])
-        self.assertIn('Invertido: $30.00<', tarjetas['SIN-CODIGO'])
+        self.assertIn('Invertido: $30.00<', tarjetas['Sin proyecto asignado'])
 
     def test_logica_javascript_sin_autorizacion_financiera(self):
         html = self.consola(self.coord).content.decode()

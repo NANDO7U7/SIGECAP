@@ -19,11 +19,11 @@ rechaza DTD con entidades (XXE, «billion laughs»).
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from xml.etree.ElementTree import ParseError
 
 import openpyxl
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.utils import timezone
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils.exceptions import InvalidFileException
@@ -258,11 +258,15 @@ def _importar_hoja_registro(request, wb):
 
         area = resolver_area_pif(request, _texto(row[14], 'Especialidad'))
 
-        cod_proy = _texto(row[13], 'IGA004')
-        proy, _ = catalog_get_or_create(
-            request, Proyecto, codigo=cod_proy,
-            defaults={'nombre': f'Proyecto {cod_proy}', 'presupuesto_asignado': Decimal('2000.00')},
-        )
+        # Celda vacía = sin proyecto (D13-A). Un código desconocido no crea un proyecto con un
+        # presupuesto inventado (D13-B): se rechaza la importación completa.
+        cod_proy = _texto(row[13])
+        proy = None
+        if cod_proy:
+            proy = Proyecto.objects.filter(codigo=cod_proy).only('pk').first()
+            if proy is None:
+                raise ValidationError(f'Fila {numero_fila}, columna 14: el proyecto «{cod_proy}» no está '
+                                      'registrado. Regístrelo en Catálogos antes de importar.')
 
         prov, _ = catalog_get_or_create(
             request, Proveedor, nombre=_texto(row[1], 'No especificado'),

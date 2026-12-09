@@ -52,3 +52,14 @@ def validar_monto(valor, *, etiqueta='El monto', actual=None):
 def monto_guardado(form, campo):
     """Importe guardado de `campo` en la instancia que edita un ModelForm (None si es nueva)."""
     return getattr(form.instance, campo) if form.instance.pk else None
+
+
+def historico_sin_traslado(form, campos_monto, campos_identidad):
+    """Excepción D4 en un ModelForm: un importe histórico sobre el límite solo se conserva si
+    el registro sigue siendo el mismo (no cambia de capacitación, rubro, proyecto o año)."""
+    historicos = [campo for campo in campos_monto
+                  if (form.cleaned_data.get(campo) or 0) > MAX_MONTO_INSTITUCIONAL]
+    trasladados = [campo for campo in campos_identidad if campo in form.changed_data]
+    if historicos and trasladados:
+        raise ValidationError('Un importe histórico superior al límite institucional no se puede '
+                              'trasladar a otro registro, rubro o proyecto.')

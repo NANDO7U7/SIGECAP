@@ -125,6 +125,15 @@ class CompatibilidadExcelPifTests(ExcelPifBase):
         self.assertEqual(nueva.gastos.get(rubro='Materiales y Didácticos').monto_ejecutado, Decimal('45.50'))
 
     def test_plantilla_sintetica_se_importa(self):
+        # Tarea 8b (D13-B): un código de proyecto no registrado ya no crea un proyecto con un
+        # presupuesto inventado de 2000; la plantilla usa SYN001, que primero se rechaza entera.
+        response = self.importar(PLANTILLA_SINTETICA.read_bytes(), nombre=PLANTILLA_SINTETICA.name)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('SYN001', response.json()['message'])
+        self.assertFalse(Capacitacion.objects.exists())
+        self.assertFalse(Proyecto.objects.filter(codigo='SYN001').exists())
+
+        Proyecto.objects.create(codigo='SYN001', nombre='Proyecto sintético', presupuesto_asignado=Decimal('500.00'))
         response = self.importar(PLANTILLA_SINTETICA.read_bytes(), nombre=PLANTILLA_SINTETICA.name)
 
         self.assertEqual(response.status_code, 200, response.content)

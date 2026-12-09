@@ -2,7 +2,7 @@ from django import forms
 from django.contrib import admin
 
 from apps.core.money import format_usd
-from apps.core.montos import monto_guardado, validar_monto
+from apps.core.montos import historico_sin_traslado, monto_guardado, validar_monto
 
 from .models import PresupuestoAnual, GastoCapacitacion
 
@@ -16,6 +16,11 @@ class PresupuestoAnualForm(forms.ModelForm):
     def clean_monto_total_asignado(self):
         return validar_monto(self.cleaned_data['monto_total_asignado'], etiqueta='El monto asignado',
                              actual=monto_guardado(self, 'monto_total_asignado'))
+
+    def clean(self):
+        datos = super().clean()
+        historico_sin_traslado(self, ('monto_total_asignado',), ('anio', 'proyecto'))
+        return datos
 
 
 class GastoCapacitacionForm(forms.ModelForm):
@@ -34,6 +39,11 @@ class GastoCapacitacionForm(forms.ModelForm):
     def clean_monto_ejecutado(self):
         return validar_monto(self.cleaned_data['monto_ejecutado'], etiqueta='El monto ejecutado',
                              actual=monto_guardado(self, 'monto_ejecutado'))
+
+    def clean(self):
+        datos = super().clean()
+        historico_sin_traslado(self, ('monto_planificado', 'monto_ejecutado'), ('capacitacion', 'rubro'))
+        return datos
 
 
 @admin.register(PresupuestoAnual)

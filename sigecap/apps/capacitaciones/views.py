@@ -5,7 +5,6 @@ import logging
 from pathlib import Path
 import qrcode
 from datetime import MAXYEAR, MINYEAR, datetime, timedelta
-from decimal import Decimal
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
@@ -15,6 +14,7 @@ from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
 from apps.core.consultas import contar
+from apps.core.montos import MAX_MONTO_INSTITUCIONAL
 from apps.core.filtros import filtros_por_id
 from apps.core.paginacion import paginar
 from apps.core.permissions import (
@@ -761,7 +761,8 @@ def serialize_capacitacion_pif(c, *, incluir_montos):
         'horas_acreditadas': sum(a['horas_acreditadas'] for a in asistentes),
         'asistentes': asistentes,
         'unidades': [f.nombre for f in c.facultades.all()],
-        'codigo_proyecto': c.proyecto.codigo if c.proyecto else 'IGA004',
+        # Sin proyecto, cadena vacía: nunca un código de respaldo como IGA004 (D13-A).
+        'codigo_proyecto': c.proyecto.codigo if c.proyecto else '',
         'area_pif': c.area_formacion.nombre if c.area_formacion else 'Especialidad',
         'estado': c.estado,
         'comentarios': comentarios
@@ -992,27 +993,56 @@ def guardar_capacitacion_pif_api(request):
 
 
 def _montos_guardados_pif(cap_id):
-    """Importes PIF ya guardados de la capacitación, en Decimal (D4: un histórico superior
-    al límite que se reenvía sin cambios se admite). None si el ID no es válido o no existe:
-    ese error se notifica después, al bloquear la capacitación para editarla."""
+    """Importes PIF persistidos de la capacitación, en Decimal, para la excepción histórica de D4.
+
+    Solo cuentan los rubros con un único gasto (sin ambigüedad sobre qué importe se reenvía);
+    el valor es el que muestra la consola (montos_capacitacion_pif). La capacitación y sus
+    gastos quedan bloqueados hasta el final de la transacción: el importe no puede cambiar
+    entre la comparación y la escritura. None si el ID no es válido o no existe: ese error se
+    notifica después, al bloquear la capacitación para editarla.
+    """
     try:
         cap = bloquear_capacitacion(cap_id)
     except (Capacitacion.DoesNotExist, ValidationError, TypeError, ValueError):
         return None
-    return {campo: Decimal(str(valor)) for campo, valor in montos_capacitacion_pif(cap).items()}
+    gastos = list(cap.gastos.select_for_update())
+    actuales = {}
+    for campo, rubro, _, _ in RUBROS_PIF:
+        filas = [g for g in gastos if g.rubro == rubro]
+        if len(filas) == 1:
+            gasto = filas[0]
+            if rubro == 'Otro':  # costo publicado: el planificado, o el ejecutado si es cero
+                actuales[campo] = gasto.monto_planificado or gasto.monto_ejecutado
+            else:
+                actuales[campo] = gasto.monto_ejecutado
+    return actuales
+
+
+def _con_historico_sobre_limite(cap):
+    return cap.gastos.filter(Q(monto_planificado__gt=MAX_MONTO_INSTITUCIONAL)
+                             | Q(monto_ejecutado__gt=MAX_MONTO_INSTITUCIONAL)).exists()
 
 
 def _guardar_capacitacion_pif(request, data, entrada, cap):
     """Escrituras de guardar_capacitacion_pif_api sobre una entrada ya validada."""
+    # Proyecto (D13-A/B): vacío = sin proyecto; un código desconocido no crea un proyecto con
+    # un presupuesto inventado. Se resuelve antes de escribir nada.
+    proy = None
+    if entrada.codigo_proyecto:
+        proy = Proyecto.objects.filter(codigo=entrada.codigo_proyecto).only('pk', 'codigo').first()
+        if proy is None:
+            raise ValidationError(f'El proyecto «{entrada.codigo_proyecto}» no está registrado. '
+                                  'Regístrelo en Catálogos antes de asignarlo.')
+    # D4: un gasto histórico sobre el límite no se traslada a otro proyecto.
+    if cap is not None and cap.proyecto_id != (proy.pk if proy else None) and _con_historico_sobre_limite(cap):
+        raise ValidationError('La capacitación tiene importes históricos superiores al límite '
+                              'institucional: no se puede cambiar su proyecto.')
+
     tipo_mod = TipoModalidad.objects.filter(tipo__iexact=entrada.tipo, modalidad__iexact=entrada.modalidad).first()
     if not tipo_mod:
         tipo_mod, _ = catalog_get_or_create(request, TipoModalidad, tipo=entrada.tipo, modalidad=entrada.modalidad)
 
     area = resolver_area_pif(request, entrada.area)
-
-    proy = Proyecto.objects.filter(codigo=entrada.codigo_proyecto).only('pk', 'codigo').first()
-    if not proy:
-        proy, _ = catalog_get_or_create(request, Proyecto, codigo=entrada.codigo_proyecto, defaults={'nombre': f'Proyecto {entrada.codigo_proyecto}', 'presupuesto_asignado': Decimal('2000.00')})
 
     prov_nombre, contacto, localidad = entrada.proveedor, entrada.contacto, entrada.localidad
     proveedor = Proveedor.objects.filter(nombre__iexact=prov_nombre).first()
@@ -1097,10 +1127,13 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
 
     if entrada.montos is not None:
         # Sustitución total de los rubros (contrato existente), con los seis montos ya validados.
-        cap.gastos.all().delete()
+        # Un rubro histórico sobre el límite reenviado intacto se conserva tal cual (mismo
+        # registro, planificado, ejecutado y estado): no se borra ni se reconstruye.
+        conservados = {rubro for campo, rubro, _, _ in RUBROS_PIF if campo in entrada.montos_historicos}
+        cap.gastos.exclude(rubro__in=conservados).delete()
         for campo, rubro, estado_gasto, descripcion in RUBROS_PIF:
             monto = entrada.montos[campo]
-            if monto > 0:
+            if monto > 0 and rubro not in conservados:
                 GastoCapacitacion.objects.create(
                     capacitacion=cap, rubro=rubro, monto_planificado=monto, monto_ejecutado=monto,
                     estado=estado_gasto, **({'descripcion': descripcion} if descripcion else {}),

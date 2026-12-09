@@ -17,7 +17,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, TipoModalidad
-from apps.core.montos import validar_monto
+from apps.core.montos import MAX_MONTO_INSTITUCIONAL, validar_monto
 from apps.personas.models import Persona
 
 from .models import Capacitacion
@@ -148,8 +148,9 @@ def asistentes(data):
 def montos(data, actuales=None):
     """None si el payload no trae montos; si trae alguno, exige los seis y los valida (D1-D4).
 
-    `actuales` son los importes ya guardados por campo: un histórico superior al límite
-    institucional que se reenvía sin cambios no impide guardar la capacitación.
+    `actuales` son los importes persistidos por campo (solo de rubros con un único gasto):
+    un histórico superior al límite que se reenvía exactamente igual no impide guardar la
+    capacitación (excepción aprobada por Fernando para D4).
     """
     presentes = [campo for campo in CAMPOS_MONTOS_ENTRADA_PIF if campo in data]
     if not presentes:
@@ -184,6 +185,11 @@ class EntradaPif:
     asistentes: list = field(default_factory=list)
     montos: dict | None = None
 
+    @property
+    def montos_historicos(self):
+        """Campos que solo pasaron la validación por ser un histórico intacto (sobre el límite)."""
+        return frozenset(campo for campo, monto in (self.montos or {}).items() if monto > MAX_MONTO_INSTITUCIONAL)
+
 
 def validar_entrada_pif(data, montos_actuales=None):
     """Valida el payload completo; los valores por defecto replican el contrato anterior."""
@@ -200,7 +206,8 @@ def validar_entrada_pif(data, montos_actuales=None):
                         etiqueta='La modalidad'),
         area=texto(data, 'area_pif', 'Especialidad', max_length=_max(AreaFormacion, 'nombre'),
                    etiqueta='El área PIF'),
-        codigo_proyecto=texto(data, 'codigo_proyecto', 'IGA004', max_length=_max(Proyecto, 'codigo'),
+        # Vacío = sin proyecto: no se asigna IGA004 ni otro proyecto por defecto (D13-A).
+        codigo_proyecto=texto(data, 'codigo_proyecto', max_length=_max(Proyecto, 'codigo'),
                               etiqueta='El código de proyecto').upper(),
         proveedor=texto(data, 'proveedor', 'No especificado', max_length=_max(Proveedor, 'nombre'),
                         etiqueta='El proveedor'),
