@@ -153,6 +153,10 @@ SECURE_HSTS_PRELOAD = True
 
 ## 4. Despliegue Seguro con Docker Compose
 
+El proceso web debe cargar el archivo de Gunicorn de SIGECAP. Antes de habilitar
+los reenvíos desde el proxy, confirma el contrato TCP y los valores de producción
+según la [guía de seguridad](../seguridad.md#arranque-oficial-de-gunicorn).
+
 ```yaml
 version: '3.8'
 
@@ -174,7 +178,8 @@ services:
     build: .
     restart: always
     user: "1000:1000" # Ejecución como usuario sin privilegios root
-    command: gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 60
+    working_dir: /app/sigecap
+    command: gunicorn --config ./gunicorn.conf.py sigecap.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 60
     environment:
       DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@db:5432/capacitaciones_db
       SECRET_KEY: ${DJANGO_SECRET_KEY}

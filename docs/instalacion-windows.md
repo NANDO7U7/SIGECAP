@@ -10,7 +10,8 @@
    pide a soporte una copia del archivo SQLite, de `sigecap/.env` y de
    `sigecap/media`.
 3. Abre la carpeta y haz doble clic en **instalar.bat**. El instalador prepara
-   `.venv`, instala las dependencias y crea `sigecap/.env` si hace falta.
+   `.venv`, instala las dependencias con hashes desde `sigecap/requirements.lock`
+   y crea `sigecap/.env` si hace falta. [Mantenimiento del lock](dependencias-python.md).
 4. Si el instalador indica que va a crear una base nueva, revisa la ruta que
    muestra y escribe `s` para autorizar las migraciones iniciales. La ruta
    predeterminada es `sigecap/db.sqlite3`. Si esperabas reutilizar una base,

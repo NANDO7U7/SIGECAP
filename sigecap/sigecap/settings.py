@@ -10,11 +10,12 @@ import os
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv(BASE_DIR / '.env')
-except ImportError:
-    pass
+if os.environ.get('SIGECAP_ENV', '').lower() != 'test':
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(BASE_DIR / '.env')
+    except ImportError:
+        pass
 
 from .environment import configuration
 
@@ -41,6 +42,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'sigecap.proxy.TrustedProxyMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -153,9 +155,9 @@ AUTHENTICATION_BACKENDS = [
 # django-axes: limita los intentos de inicio de sesión fallidos.
 # 5 fallos para la misma combinación usuario + IP bloquean esa combinación 15 minutos;
 # así un atacante no puede bloquear a un usuario legítimo desde otra IP. Un acceso
-# correcto reinicia el contador. Sin django-ipware, la IP es REMOTE_ADDR, que no se
-# puede falsificar con cabeceras; detrás de un proxy inverso hay que configurar
-# AXES_CLIENT_IP_CALLABLE (ver docs/seguridad.md).
+# correcto reinicia el contador. Axes usa la IP validada por el middleware
+# de proxy o la del transporte (ver docs/seguridad.md).
+AXES_CLIENT_IP_CALLABLE = 'sigecap.proxy.axes_client_ip'
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = timedelta(minutes=15)
 AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
