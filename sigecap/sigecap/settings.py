@@ -142,3 +142,51 @@ SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 LOGIN_URL = '/login/'
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/login/'
+
+
+# Registro de eventos (logging)
+# - local:      consola, nivel DEBUG para las apps de SIGECAP.
+# - production: archivo rotativo (5 MB x 5) + consola desde WARNING (útil en contenedores).
+# - test:       silencioso; las pruebas inspeccionan el log con assertLogs.
+# Los errores 500 los registra Django en el logger 'django.request' con su traza.
+LOG_DIR = Path(os.environ.get('SIGECAP_LOG_DIR', BASE_DIR / 'logs'))
+
+_LOG_FORMATTERS = {
+    'detallado': {
+        'format': '{asctime} {levelname} {name} pid={process:d} {message}',
+        'style': '{',
+    },
+}
+
+if SIGECAP_ENV == 'production':  # noqa: F821 (definido por configuration())
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    _LOG_HANDLERS = {
+        'consola': {'class': 'logging.StreamHandler', 'formatter': 'detallado', 'level': 'WARNING'},
+        'archivo': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': LOG_DIR / 'sigecap.log',
+            'maxBytes': 5 * 1024 * 1024,
+            'backupCount': 5,
+            'encoding': 'utf-8',
+            'formatter': 'detallado',
+            'level': 'INFO',
+        },
+    }
+    _LOG_DESTINOS, _NIVEL_APPS, _NIVEL_DJANGO = ['consola', 'archivo'], 'INFO', 'WARNING'
+elif SIGECAP_ENV == 'test':  # noqa: F821
+    _LOG_HANDLERS = {'nulo': {'class': 'logging.NullHandler'}}
+    _LOG_DESTINOS, _NIVEL_APPS, _NIVEL_DJANGO = ['nulo'], 'DEBUG', 'WARNING'
+else:
+    _LOG_HANDLERS = {'consola': {'class': 'logging.StreamHandler', 'formatter': 'detallado'}}
+    _LOG_DESTINOS, _NIVEL_APPS, _NIVEL_DJANGO = ['consola'], 'DEBUG', 'INFO'
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': _LOG_FORMATTERS,
+    'handlers': _LOG_HANDLERS,
+    'loggers': {
+        'django': {'handlers': _LOG_DESTINOS, 'level': _NIVEL_DJANGO, 'propagate': False},
+        'apps': {'handlers': _LOG_DESTINOS, 'level': _NIVEL_APPS, 'propagate': False},
+    },
+}

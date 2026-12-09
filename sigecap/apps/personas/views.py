@@ -1,7 +1,9 @@
 from django.contrib.auth.decorators import permission_required
 import os
 import io
+import re
 from datetime import datetime
+from xml.sax.saxutils import escape
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.db import IntegrityError, transaction
@@ -112,6 +114,16 @@ def portal_docente_view(request):
     return render(request, 'personas/portal_docente.html', context)
 
 
+def texto_pdf(valor):
+    """Escapa un dato dinámico para el mini-marcado XML de los Paragraph de ReportLab."""
+    return escape(str(valor))
+
+
+def nombre_archivo_seguro(texto):
+    """Reduce un texto a caracteres seguros para la cabecera Content-Disposition."""
+    return re.sub(r'[^\w.-]+', '_', str(texto)).strip('_') or 'docente'
+
+
 @permission_required('personas.view_persona', raise_exception=True)
 def descargar_constancia_pdf(request, pk):
     """
@@ -206,14 +218,15 @@ def descargar_constancia_pdf(request, pk):
     # Título del Documento
     elements.append(Paragraph("CONSTANCIA OFICIAL DE TRAYECTORIA FORMATIVA Y DESARROLLO DOCENTE", doc_header_style))
     
-    # Texto Legal
+    # Texto Legal: todo dato de la base se escapa; solo las etiquetas <b> son marcado fijo.
+    # .upper() antes de escapar: al revés convertiría "&amp;" en la entidad inválida "&AMP;".
     texto_constancia = f"""
-    La Dirección de Talento Humano y la Unidad de Capacitación Docente de la Institución Universitaria, 
-    por medio de la presente <b>HACE CONSTAR</b> que el(la) profesional <b>{persona.nombre_completo.upper()}</b>, 
-    identificado(a) con Código de Empleado <b>{persona.codigo_empleado}</b>
-    {f' y Documento de Identidad <b>{persona.documento_identidad}</b>' if persona.documento_identidad else ''}, 
-    adscrito(a) a la <b>{persona.facultad.nombre if persona.facultad else "Unidad Académica Central"}</b> 
-    en calidad de <b>{persona.tipo_personal} ({persona.tipo_contrato})</b>, ha cursado y aprobado satisfactoriamente 
+    La Dirección de Talento Humano y la Unidad de Capacitación Docente de la Institución Universitaria,
+    por medio de la presente <b>HACE CONSTAR</b> que el(la) profesional <b>{texto_pdf(persona.nombre_completo.upper())}</b>,
+    identificado(a) con Código de Empleado <b>{texto_pdf(persona.codigo_empleado)}</b>
+    {f' y Documento de Identidad <b>{texto_pdf(persona.documento_identidad)}</b>' if persona.documento_identidad else ''},
+    adscrito(a) a la <b>{texto_pdf(persona.facultad.nombre if persona.facultad else "Unidad Académica Central")}</b>
+    en calidad de <b>{texto_pdf(persona.tipo_personal)} ({texto_pdf(persona.tipo_contrato)})</b>, ha cursado y aprobado satisfactoriamente
     los siguientes programas de formación, actualización pedagógica, científica y tecnológica:
     """
     elements.append(Paragraph(texto_constancia, body_style))
@@ -237,17 +250,21 @@ def descargar_constancia_pdf(request, pk):
         
         table_data.append([
             Paragraph(str(idx), table_cell_style),
-            Paragraph(f"<b>{cap.codigo}</b>", table_cell_style),
-            Paragraph(f"<b>{cap.nombre}</b><br/><font color='#64748b'>{cap.tipo_modalidad.tipo} ({cap.tipo_modalidad.modalidad})</font>", table_cell_style),
-            Paragraph(cap.area_formacion.nombre, table_cell_style),
-            Paragraph(fecha_str, table_cell_style),
+            Paragraph(f"<b>{texto_pdf(cap.codigo)}</b>", table_cell_style),
             Paragraph(
-                f'{cap.horas_duracion} programadas<br/>'
-                f'{part.horas_completadas if part.horas_completadas is not None else "Sin registrar"} completadas<br/>'
-                f'<b>{part.horas_reconocidas} acreditadas</b><br/>{part.estado_horas}',
+                f"<b>{texto_pdf(cap.nombre)}</b><br/><font color='#64748b'>"
+                f"{texto_pdf(cap.tipo_modalidad.tipo)} ({texto_pdf(cap.tipo_modalidad.modalidad)})</font>",
                 table_cell_style,
             ),
-            Paragraph(calif_str, table_cell_style),
+            Paragraph(texto_pdf(cap.area_formacion.nombre), table_cell_style),
+            Paragraph(texto_pdf(fecha_str), table_cell_style),
+            Paragraph(
+                f'{texto_pdf(cap.horas_duracion)} programadas<br/>'
+                f'{texto_pdf(part.horas_completadas if part.horas_completadas is not None else "Sin registrar")} completadas<br/>'
+                f'<b>{texto_pdf(part.horas_reconocidas)} acreditadas</b><br/>{texto_pdf(part.estado_horas)}',
+                table_cell_style,
+            ),
+            Paragraph(texto_pdf(calif_str), table_cell_style),
         ])
 
     if not participaciones:
@@ -313,7 +330,10 @@ def descargar_constancia_pdf(request, pk):
     doc.build(elements)
     buffer.seek(0)
 
-    filename = f"Constancia_Formativa_{persona.codigo_empleado}_{persona.apellidos.replace(' ', '_')}.pdf"
+    filename = (
+        f"Constancia_Formativa_{nombre_archivo_seguro(persona.codigo_empleado)}_"
+        f"{nombre_archivo_seguro(persona.apellidos)}.pdf"
+    )
     response = HttpResponse(buffer, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
     return response
