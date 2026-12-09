@@ -154,6 +154,29 @@ El menú de `base.html` y los botones «Nueva Capacitación» solo se muestran s
 vista destino los autorizaría; para Catálogos y Panel se usa la misma regla que
 la vista (`admin_panel_tabs`, `can_view_catalogs`), que incluye `is_staff`.
 
+## Límite de intentos de inicio de sesión (django-axes)
+
+`axes` está en `INSTALLED_APPS`, `AxesMiddleware` es el último middleware y
+`AxesStandaloneBackend` va primero en `AUTHENTICATION_BACKENDS`. Cubre el
+formulario `/login/` y la API `capacitaciones/api/auth-login/` de la consola PIF.
+
+| Parámetro | Valor | Motivo |
+| --- | --- | --- |
+| `AXES_FAILURE_LIMIT` | 5 | El 5.º fallo ya responde 429 y bloquea. |
+| `AXES_COOLOFF_TIME` | 15 minutos | Después, la combinación vuelve a poder intentarlo. |
+| `AXES_LOCKOUT_PARAMETERS` | usuario + IP | Un atacante no puede bloquear la cuenta de otro desde una IP distinta. |
+| `AXES_RESET_ON_SUCCESS` | Sí | Un acceso correcto reinicia el contador. |
+
+La contraseña no se guarda en el registro de intentos. Desbloqueo manual:
+`python manage.py axes_reset_username <usuario>` o `axes_reset_ip <ip>`; también
+desde Django Admin (Axes → Access attempts).
+
+Detrás de un proxy inverso todas las peticiones llegan con la IP del proxy en
+`REMOTE_ADDR`. En ese caso configure `AXES_CLIENT_IP_CALLABLE` con una función
+que lea la IP real solo desde la cabecera que fija su proxy de confianza. No
+active la lectura genérica de `X-Forwarded-For`: el cliente podría falsificarla
+y cambiar de IP en cada intento para esquivar el bloqueo.
+
 ## seed_users retirado
 
 El comando se conserva como un aviso compatible con scripts antiguos: termina
