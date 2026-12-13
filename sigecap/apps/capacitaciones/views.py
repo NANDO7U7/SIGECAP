@@ -1046,6 +1046,8 @@ def _guardar_gastos_pif(cap, montos):
     - Varios gastos, o uno cancelado: se rechaza y se corrige en Django Admin.
     - Estado: al registrar un ejecutado pasa a Ejecutado, y al quitarlo vuelve a Planificado.
     - Los rubros sin campo en la consola nunca se tocan.
+    - «Otro»: el costo publicado es el gasto con planificado. Un ejecutado propio nunca se cambia
+      ni se borra; si el costo publicado va a coincidir con él, pasa a un registro aparte.
     """
     gastos = list(cap.gastos.select_for_update())
     visibles = importes_visibles_pif(gastos)
@@ -1053,7 +1055,7 @@ def _guardar_gastos_pif(cap, montos):
         monto = montos[campo]
         if monto == visibles[campo]:
             continue
-        filas = [g for g in gastos if g.rubro == rubro]
+        filas = [g for g in gastos if g.rubro == rubro and (rubro != 'Otro' or g.monto_planificado)]
         if len(filas) > 1:
             raise ValidationError(f'El rubro «{rubro}» tiene varios gastos registrados: modifíquelos uno por uno '
                                   'en la administración de gastos. No se guardó ningún cambio.')
@@ -1067,6 +1069,20 @@ def _guardar_gastos_pif(cap, montos):
         if gasto.estado == 'Cancelado':
             raise ValidationError(f'El gasto de «{rubro}» está cancelado: modifíquelo o reactívelo en la '
                                   'administración de gastos. No se guardó ningún cambio.')
+        if rubro == 'Otro' and gasto.monto_ejecutado:
+            if gasto.monto_ejecutado == gasto.monto_planificado:
+                # Solo es la copia del costo publicado si está como la guardan la consola y el Excel.
+                if gasto.estado != estado_gasto or gasto.numero_comprobante:
+                    raise ValidationError('El costo publicado está registrado como un gasto real: modifíquelo en la '
+                                          'administración de gastos. No se guardó ningún cambio.')
+            elif monto == gasto.monto_ejecutado:
+                # Iguales en una fila, el gasto real se confundiría con el costo publicado.
+                gasto.monto_planificado = Decimal('0.00')
+                gasto.save(update_fields=['monto_planificado'])
+                GastoCapacitacion.objects.create(
+                    capacitacion=cap, rubro=rubro, monto_planificado=monto, monto_ejecutado=monto,
+                    estado=estado_gasto, descripcion=descripcion)
+                continue
         visible = campo_visible_pif(rubro)
         otro = 'monto_planificado' if visible == 'monto_ejecutado' else 'monto_ejecutado'
         anterior = getattr(gasto, visible)

@@ -332,7 +332,7 @@ base con bloqueo, y solo escribe las diferencias:
 | Formulario abierto antes de otra edición | La consola envía también los importes que mostraba al abrirse (`montos_originales`). Los que el usuario no cambió quedan como están en la base. Si cambió uno que otra persona también cambió, responde 409 sin guardar nada. |
 | Gasto cancelado | Cambiar su importe responde 400 sin cambios: se modifica o reactiva en Django Admin. |
 | Estado del gasto | Registrar un ejecutado donde no había lo pasa a Ejecutado; ponerlo en cero, si conserva un planificado, lo devuelve a Planificado. Corregir el importe no cambia el estado. |
-| Costo publicado (rubro «Otro») | La consola muestra y cambia el planificado. Un ejecutado distinto se conserva siempre. |
+| Costo publicado (rubro «Otro») | La consola muestra y cambia el planificado. Un ejecutado distinto es un gasto real: la consola nunca lo cambia ni lo borra, y si el costo publicado pasa a coincidir con él, se guarda en un registro aparte. Si ambos son iguales, pero el gasto no está en Planificado o tiene comprobante, cambiarlo responde 400: se modifica en Django Admin. |
 | Importe en cero | Elimina el gasto, salvo que tenga otro importe distinto que la consola no muestra. |
 | Rubros sin campo en la consola (certificación, alquiler) | Nunca se tocan. Su ejecutado cuenta en el total invertido. |
 

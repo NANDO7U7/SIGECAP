@@ -145,8 +145,41 @@ class RubroOtroTests(BaseConsola):
 
     def test_publicar_un_costo_conserva_el_ejecutado_existente(self):
         gasto = self.gasto('Otro', 0, 20)
-        self.assertEqual(self.guardar(costo_publicado=300).status_code, 200)
-        self.assertEqual(self.importes(gasto), (Decimal('300.00'), Decimal('20.00'), 'Ejecutado'))
+        for valor in (300, 20, 0):  # 20: igual que el gasto real
+            with self.subTest(valor=valor):
+                self.assertEqual(self.guardar(costo_publicado=valor).status_code, 200)
+                self.assertEqual(self.importes(gasto), (Decimal('0.00'), Decimal('20.00'), 'Ejecutado'))
+                evento = self.evento()
+                self.assertEqual((evento['costo_publicado'], evento['total_invertido']), (valor, 20))
+        self.assertEqual(self.cap.gastos.count(), 1)
+
+    def test_igualar_el_costo_publicado_al_ejecutado_no_pierde_el_gasto_real(self):
+        for estado in ('Planificado', 'Comprometido', 'Ejecutado'):
+            with self.subTest(estado=estado):
+                self.cap.gastos.all().delete()
+                self.gasto(HONORARIOS, 20, 20)
+                gasto = self.gasto('Otro', 100, 150, estado=estado, descripcion='Imprenta', numero_comprobante='F-7')
+                for valor in (150, 180, 150, 0, 0):
+                    self.assertEqual(self.guardar(costo_publicado=valor).status_code, 200)
+                    self.assertEqual(self.importes(gasto), (Decimal('0.00'), Decimal('150.00'), estado))
+                    self.assertEqual((gasto.descripcion, gasto.numero_comprobante), ('Imprenta', 'F-7'))
+                    evento = self.evento()
+                    self.assertEqual((evento['costo_publicado'], evento['total_invertido']), (valor, 170))
+                self.assertEqual(self.cap.gastos.filter(rubro='Otro').count(), 1)
+
+    def test_un_gasto_real_con_importes_iguales_no_se_cambia_desde_la_consola(self):
+        for extra in ({'estado': 'Ejecutado'}, {'estado': 'Comprometido'},
+                      {'estado': 'Planificado', 'numero_comprobante': 'F-8'}):
+            with self.subTest(extra=extra):
+                self.cap.gastos.all().delete()
+                self.gasto('Otro', 150, 150, **extra)
+                antes = self.foto()
+                for valor in (0, 200):
+                    response = self.guardar(costo_publicado=valor, inv_honorarios=20)
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertIn('administración de gastos', response.json()['message'])
+                    self.assertEqual(self.foto(), antes)
+                self.assertEqual(self.guardar(inv_honorarios=20).status_code, 200)  # lo demás sí se edita
 
     def test_costo_publicado_creado_en_la_consola_se_edita_y_se_quita(self):
         self.assertEqual(self.guardar(costo_publicado=300).status_code, 200)
