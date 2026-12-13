@@ -3,13 +3,20 @@
 - capacitaciones.delete_evidencia: eliminar evidencias ahora exige este permiso (D6).
 - personas.add_matriculamatrizdocente: crear una matrícula nueva lo exige (D8).
 
-Migración de datos, sin cambios de esquema. Idempotente: permissions.add no duplica.
-Solo añade estos dos permisos al grupo existente; no crea el grupo si falta ni toca otros
-permisos, grupos o usuarios. La vuelta atrás quita únicamente estos dos permisos del
-Coordinador (el estado definido en 0005). Ver docs/seguridad.md, «Roles y asignación de permisos».
+Idempotente. Solo añade estos dos permisos al grupo existente; no crea el grupo si falta ni toca
+otros permisos, grupos o usuarios. La tabla PermisoAgregadoMigracion guarda cuáles faltaban y
+añadió esta migración: la vuelta atrás retira solo esos y conserva los que el Coordinador ya
+tenía. Sin ese registro no retira nada y lo avisa en el log. Ver docs/seguridad.md, «Roles y
+asignación de permisos».
 """
+import logging
+
 from django.contrib.auth.management import create_permissions
-from django.db import migrations
+from django.db import migrations, models
+
+logger = logging.getLogger('apps.core.migraciones')
+
+MIGRACION = 'core.0006'
 
 COORDINADOR = 'Coordinador de capacitación'
 PERMISOS_AGREGADOS = [
@@ -37,15 +44,26 @@ def _permisos(apps):
 
 def agregar_permisos(apps, schema_editor):
     _asegurar_permisos(apps)
+    Registro = apps.get_model('core', 'PermisoAgregadoMigracion')
     grupo = apps.get_model('auth', 'Group').objects.filter(name=COORDINADOR).first()
-    if grupo is not None:
-        grupo.permissions.add(*_permisos(apps))
+    if grupo is None:
+        return
+    for permiso in _permisos(apps):
+        if not grupo.permissions.filter(pk=permiso.pk).exists():
+            grupo.permissions.add(permiso)
+            Registro.objects.get_or_create(migracion=MIGRACION, grupo_id=grupo.pk, permiso_id=permiso.pk)
 
 
 def quitar_permisos(apps, schema_editor):
-    grupo = apps.get_model('auth', 'Group').objects.filter(name=COORDINADOR).first()
-    if grupo is not None:
-        grupo.permissions.remove(*_permisos(apps))
+    registros = apps.get_model('core', 'PermisoAgregadoMigracion').objects.filter(migracion=MIGRACION)
+    Group = apps.get_model('auth', 'Group')
+    if not registros.exists():
+        logger.warning('Reversión de core/0006: no consta ningún permiso añadido; no se retira ninguno.')
+    for registro in registros:
+        grupo = Group.objects.filter(pk=registro.grupo_id).first()
+        if grupo is not None:
+            grupo.permissions.remove(registro.permiso_id)
+    registros.delete()
 
 
 class Migration(migrations.Migration):
@@ -55,5 +73,22 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.CreateModel(
+            name='PermisoAgregadoMigracion',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('migracion', models.CharField(max_length=100, verbose_name='Migración')),
+                ('grupo_id', models.BigIntegerField(verbose_name='ID del grupo')),
+                ('permiso_id', models.BigIntegerField(verbose_name='ID del permiso')),
+            ],
+            options={
+                'verbose_name': 'Permiso agregado por migración',
+                'verbose_name_plural': 'Permisos agregados por migraciones',
+                'db_table': 'permisos_agregados_migracion',
+                'default_permissions': (),
+                'constraints': [models.UniqueConstraint(
+                    fields=('migracion', 'grupo_id', 'permiso_id'), name='permiso_agregado_migracion_uniq')],
+            },
+        ),
         migrations.RunPython(agregar_permisos, quitar_permisos),
     ]
