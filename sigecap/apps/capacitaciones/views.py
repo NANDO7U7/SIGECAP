@@ -823,15 +823,15 @@ def sistema_gestion_view(request):
     serialized_caps = [serialize_capacitacion_pif(c, incluir_montos=ver_montos) for c in caps]
 
     # Presupuesto aprobado por proyecto: también es un monto. Van los activos y los inactivos
-    # que usan los eventos mostrados, con su presupuesto real (D13). Un código sin proyecto
-    # registrado no figura: la consola lo presenta como «no registrado», sin inventar cifras.
+    # que usan los eventos mostrados, con su presupuesto real (D13). Un presupuesto no
+    # registrado (NULL) viaja como null: la consola lo distingue de un cero real.
     proyectos_dict = {}
     if ver_montos:
         codigos_eventos = {c['codigo_proyecto'] for c in serialized_caps}
         for p in Proyecto.objects.filter(Q(activo=True) | Q(codigo__in=codigos_eventos)):
             proyectos_dict[p.codigo] = {
                 'nombre': p.nombre,
-                'aprobado': float(p.presupuesto_asignado),
+                'aprobado': None if p.presupuesto_asignado is None else float(p.presupuesto_asignado),
                 'activo': p.activo,
             }
 
@@ -904,6 +904,23 @@ def resolver_area_pif(request, nombre):
     if nombre_normalizado(area.nombre) != nombre_normalizado(nombre):
         raise ValidationError(f'El código {code} ya corresponde a «{area.nombre}». Seleccione el nombre exacto del catálogo.')
     return area
+
+
+def resolver_proyecto_pif(request, codigo):
+    """Proyecto de un código del PIF o del Excel; vacío = sin proyecto (D13-A).
+
+    Un código desconocido se da de alta con el permiso de catálogo (403 sin él) y con el
+    presupuesto «no registrado» (NULL): nunca con una cifra inventada ni con cero (D13-B).
+    El presupuesto existente no se consulta ni se modifica.
+    """
+    if not codigo:
+        return None
+    proyectos = Proyecto.objects.only('pk', 'codigo')
+    proyecto = proyectos.filter(codigo=codigo).first()
+    if proyecto is None:
+        require_administrative_permission(request.user, 'catalogos.add_proyecto')
+        proyecto, _ = proyectos.get_or_create(codigo=codigo, defaults={'nombre': f'Proyecto {codigo}'})
+    return proyecto
 
 
 def _obtener_o_crear_docente(
@@ -1025,14 +1042,7 @@ def _con_historico_sobre_limite(cap):
 
 def _guardar_capacitacion_pif(request, data, entrada, cap):
     """Escrituras de guardar_capacitacion_pif_api sobre una entrada ya validada."""
-    # Proyecto (D13-A/B): vacío = sin proyecto; un código desconocido no crea un proyecto con
-    # un presupuesto inventado. Se resuelve antes de escribir nada.
-    proy = None
-    if entrada.codigo_proyecto:
-        proy = Proyecto.objects.filter(codigo=entrada.codigo_proyecto).only('pk', 'codigo').first()
-        if proy is None:
-            raise ValidationError(f'El proyecto «{entrada.codigo_proyecto}» no está registrado. '
-                                  'Regístrelo en Catálogos antes de asignarlo.')
+    proy = resolver_proyecto_pif(request, entrada.codigo_proyecto)
     # D4: un gasto histórico sobre el límite no se traslada a otro proyecto.
     if cap is not None and cap.proyecto_id != (proy.pk if proy else None) and _con_historico_sobre_limite(cap):
         raise ValidationError('La capacitación tiene importes históricos superiores al límite '

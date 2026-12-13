@@ -186,8 +186,9 @@ def eliminar_con_bitacora(request, obj, tabla, detalles):
         registrar_log(request, 'DELETE', tabla, registro_id, detalles)
 
 
-def presupuesto_proyecto(request, actual=None):
-    """Presupuesto enviado al crear o editar un proyecto, o None si no viene.
+def presupuesto_proyecto(request, proyecto=None):
+    """Presupuesto enviado al crear o editar (`proyecto`) un proyecto; None si no viene o está
+    vacío, que significa «no registrado» (NULL) y no cero (D13-B).
 
     Es un monto: modificarlo exige permiso de escritura de costos (puede_editar_montos),
     además del permiso del catálogo. Un valor no válido lanza ValidationError.
@@ -197,7 +198,8 @@ def presupuesto_proyecto(request, actual=None):
         return None
     if not puede_editar_montos(request.user):
         raise PermissionDenied
-    return validar_monto(valor, etiqueta='El presupuesto asignado', actual=actual)
+    return validar_monto(valor, etiqueta='El presupuesto asignado',
+                         actual=proyecto.presupuesto_asignado if proyecto else None)
 
 
 def catalogo_crud_view(request, modelo, accion):
@@ -345,8 +347,6 @@ def catalogo_crud_view(request, modelo, accion):
                 nombre = request.POST.get('nombre', '').strip()
                 fuente = request.POST.get('fuente_financiamiento', '').strip()
                 presupuesto = presupuesto_proyecto(request)
-                if presupuesto is None:
-                    presupuesto = 0
                 if codigo and nombre:
                     obj = Proyecto.objects.create(
                         codigo=codigo, nombre=nombre, fuente_financiamiento=fuente,
@@ -356,12 +356,15 @@ def catalogo_crud_view(request, modelo, accion):
                     messages.success(request, f"Proyecto/Fondo '{nombre}' creado exitosamente.")
             elif accion == 'editar':
                 obj_id = request.POST.get('id')
-                obj = get_object_or_404(Proyecto, pk=obj_id)
+                # Sin permiso de montos el presupuesto queda diferido: ni se lee ni se reescribe.
+                obj = get_object_or_404(proyectos_sin_montos(Proyecto.objects.all(), request.user), pk=obj_id)
                 obj.codigo = request.POST.get('codigo', obj.codigo).strip()
                 obj.nombre = request.POST.get('nombre', obj.nombre).strip()
                 obj.fuente_financiamiento = request.POST.get('fuente_financiamiento', '').strip()
-                presupuesto = presupuesto_proyecto(request, actual=obj.presupuesto_asignado)
-                if presupuesto is not None:
+                presupuesto = presupuesto_proyecto(request, obj)
+                # Vaciar el campo es «no registrado», solo para quien puede editar montos; si el
+                # campo no viene, el presupuesto guardado se conserva.
+                if 'presupuesto_asignado' in request.POST and puede_editar_montos(request.user):
                     obj.presupuesto_asignado = presupuesto
                 obj.activo = request.POST.get('activo') == 'on'
                 obj.save()

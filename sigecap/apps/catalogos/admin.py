@@ -35,7 +35,9 @@ class ProyectoForm(forms.ModelForm):
 
     def clean_presupuesto_asignado(self):
         valor = self.cleaned_data.get('presupuesto_asignado')
-        return validar_monto(valor if valor is not None else '', etiqueta='El presupuesto asignado',
+        if valor is None:
+            return None  # vacío = no registrado; no es lo mismo que cero (D13-B)
+        return validar_monto(valor, etiqueta='El presupuesto asignado',
                              actual=monto_guardado(self, 'presupuesto_asignado'))
 
 
@@ -71,7 +73,7 @@ class ProyectoAdmin(admin.ModelAdmin):
 
     @admin.display(description='Presupuesto Asignado (USD)', ordering='presupuesto_asignado')
     def presupuesto_asignado_usd(self, obj):
-        return format_usd(obj.presupuesto_asignado)
+        return 'No registrado' if obj.presupuesto_asignado is None else format_usd(obj.presupuesto_asignado)
 
 @admin.register(Proveedor)
 class ProveedorAdmin(admin.ModelAdmin):

@@ -2,7 +2,7 @@
 
 - D4: excepción de importes históricos superiores al límite cuando permanecen intactos.
 - D13-A: un evento sin proyecto no se imputa a IGA004 ni a ningún otro proyecto.
-- D13-B: la Consola PIF y el Excel no crean proyectos con un presupuesto inventado de 2000.
+- D13-B: el PIF y el Excel crean proyectos sin presupuesto registrado (NULL), no con 2000 ni con cero.
 """
 import io
 import json
@@ -11,7 +11,7 @@ from decimal import Decimal
 from unittest import skipUnless
 
 import openpyxl
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import Group, Permission, User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import TestCase
@@ -73,8 +73,8 @@ class Base(TestCase):
         return self.client.post(reverse('capacitaciones:guardar_pif'), json.dumps(payload),
                                 content_type='application/json')
 
-    def importar(self, *filas):
-        self.client.force_login(self.admin)
+    def importar(self, *filas, user=None):
+        self.client.force_login(user or self.admin)
         archivo = SimpleUploadedFile('p.xlsx', libro_registro(list(filas)), content_type=CONTENT_TYPE_XLSX)
         return self.client.post(reverse('capacitaciones:importar_excel_pif'), {'excel_file': archivo})
 
@@ -302,44 +302,116 @@ class SinProyectoTests(Base):
 
 
 class SinPresupuestoFicticioTests(Base):
-    """D13-B: un código desconocido no crea un proyecto con presupuesto inventado."""
+    """D13-B: un código desconocido crea el proyecto con presupuesto no registrado (NULL)."""
 
-    def test_pif_codigo_desconocido_400_sin_crear_nada(self):
-        catalogos = (Proyecto.objects.count(), TipoModalidad.objects.count(), AreaFormacion.objects.count(),
-                     Proveedor.objects.count())
-        superusuario = User.objects.create_superuser('c_super')
-        for user in (self.admin, superusuario):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.staff = User.objects.create_user('c_staff', is_staff=True)
+        cls.staff.groups.add(Group.objects.get(name='Administrador'))
+        # Puede crear proyectos, pero no ver ni editar montos.
+        cls.catalogo = User.objects.create_user('c_catalogo', is_staff=True)
+        cls.catalogo.groups.add(Group.objects.get(name='Coordinador de capacitación'))
+        cls.catalogo.user_permissions.add(Permission.objects.get(codename='add_proyecto'))
+
+    def foto_proyectos(self):
+        return list(Proyecto.objects.order_by('codigo').values_list('pk', 'codigo', 'nombre', 'presupuesto_asignado',
+                                                                    'activo'))
+
+    def selects_con_presupuesto(self, accion):
+        with CaptureQueriesContext(connection) as ctx:
+            response = accion()
+        return response, [q['sql'] for q in ctx.captured_queries
+                          if q['sql'].startswith('SELECT') and 'presupuesto_asignado' in q['sql']]
+
+    def test_pif_crea_el_proyecto_sin_presupuesto(self):
+        antes = self.foto_proyectos()
+        for n, user in enumerate((self.staff, self.catalogo)):
             with self.subTest(user=user.username):
-                response = self.guardar({'codigo_proyecto': 'NUEVO-01', 'tipo': 'Curso', 'modalidad': 'Mixta',
-                                         'area_pif': 'Área nueva', 'proveedor': 'Proveedor nuevo'}, user=user)
+                codigo = f'NUEVO-{n}'
+                response, selects = self.selects_con_presupuesto(
+                    lambda: self.guardar({'codigo_proyecto': codigo.lower()}, user=user, nombre=codigo))
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(selects, [])  # el presupuesto no se consulta al resolver el proyecto
+                proyecto = Proyecto.objects.get(codigo=codigo)
+                self.assertIsNone(proyecto.presupuesto_asignado)
+                self.assertEqual(proyecto.nombre, f'Proyecto {codigo}')
+                self.assertEqual(Capacitacion.objects.get(nombre=codigo).proyecto, proyecto)
+                # Volver a usarlo no lo duplica.
+                self.assertEqual(self.guardar({'codigo_proyecto': codigo}, user=self.coord).status_code, 200)
+                self.assertEqual(Proyecto.objects.filter(codigo=codigo).count(), 1)
+        self.assertEqual([p for p in self.foto_proyectos() if not p[1].startswith('NUEVO')], antes)
+
+    def test_pif_con_montos_no_asigna_presupuesto(self):
+        response = self.guardar({**CEROS, 'codigo_proyecto': 'NUEVO-M', 'inv_honorarios': '300'}, user=self.staff)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIsNone(Proyecto.objects.get(codigo='NUEVO-M').presupuesto_asignado)
+
+    def test_sin_permiso_de_catalogo_403_sin_cambios(self):
+        antes, cap = self.foto_proyectos(), self.nueva_cap(proyecto=self.iga004)
+        # c_admin tiene add_proyecto pero no es staff; c_coord no tiene add_proyecto.
+        for user in (self.admin, self.coord):
+            for destino in (None, cap):
+                with self.subTest(user=user.username, edicion=destino is not None):
+                    response = self.guardar({'codigo_proyecto': 'NUEVO-X'}, destino, user)
+                    self.assertEqual(response.status_code, 403)
+                    self.assertEqual(self.foto_proyectos(), antes)
+                    self.assertEqual(Capacitacion.objects.count(), 1)
+                    cap.refresh_from_db()
+                    self.assertEqual((cap.nombre, cap.proyecto), ('Original', self.iga004))
+        response = self.importar(fila_registro('Valida', col13='IGA004'), fila_registro('Otra', col13='NUEVO-X'))
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.foto_proyectos(), antes)
+        self.assertEqual(Capacitacion.objects.count(), 1)
+
+    def test_excel_crea_el_proyecto_sin_presupuesto(self):
+        antes = self.foto_proyectos()
+        response = self.importar(fila_registro('A', col13='NUEVO-E', col16=10), fila_registro('B', col13='NUEVO-E'),
+                                 user=self.staff)
+        self.assertEqual(response.status_code, 200, response.content)
+        proyecto = Proyecto.objects.get(codigo='NUEVO-E')
+        self.assertIsNone(proyecto.presupuesto_asignado)
+        self.assertEqual(proyecto.capacitaciones.count(), 2)
+        self.assertEqual([p for p in self.foto_proyectos() if p[1] != 'NUEVO-E'], antes)
+
+    def test_error_posterior_revierte_el_proyecto_nuevo(self):
+        antes = self.foto_proyectos()
+        malas = {'monto': fila_registro('Mala', col16='1000000.01'), 'codigo': fila_registro('Mala', col13='X' * 51)}
+        for nombre, mala in malas.items():
+            with self.subTest(excel=nombre):
+                response = self.importar(fila_registro('A', col13='NUEVO-R'), mala, user=self.staff)
                 self.assertEqual(response.status_code, 400, response.content)
-                self.assertIn('NUEVO-01', response.json()['message'])
+                self.assertEqual(self.foto_proyectos(), antes)
                 self.assertFalse(Capacitacion.objects.exists())
-                self.assertEqual((Proyecto.objects.count(), TipoModalidad.objects.count(),
-                                  AreaFormacion.objects.count(), Proveedor.objects.count()), catalogos)
-
-    def test_pif_edicion_con_codigo_desconocido_conserva_la_capacitacion(self):
+        # PIF: cambiar de proyecto con un histórico sobre el límite se rechaza tras resolverlo.
         cap = self.nueva_cap(proyecto=self.iga004)
-        self.assertEqual(self.guardar({'codigo_proyecto': 'NUEVO-02'}, cap).status_code, 400)
-        cap.refresh_from_db()
-        self.assertEqual((cap.nombre, cap.proyecto), ('Original', self.iga004))
+        self.gasto(cap, 'Otro', HISTORICO)
+        self.assertEqual(self.guardar({'codigo_proyecto': 'NUEVO-R'}, cap, self.staff).status_code, 400)
+        self.assertEqual(self.foto_proyectos(), antes)
 
-    def test_excel_codigo_desconocido_rechaza_toda_la_importacion(self):
-        response = self.importar(fila_registro('Valida', col13='IGA004', col16=10),
-                                 fila_registro('Desconocido', col13='NUEVO-03', col16=10))
-        self.assertEqual(response.status_code, 400, response.content)
-        self.assertIn('Fila 3, columna 14', response.json()['message'])
-        self.assertFalse(Capacitacion.objects.exists())
-        self.assertFalse(GastoCapacitacion.objects.exists())
-        self.assertFalse(Proyecto.objects.filter(codigo='NUEVO-03').exists())
+    def test_consola_distingue_no_registrado_de_cero_real(self):
+        Proyecto.objects.create(codigo='PRY-CERO', nombre='Cero', presupuesto_asignado=Decimal('0.00'))
+        self.assertEqual(self.guardar({**CEROS, 'codigo_proyecto': 'NUEVO-C', 'inv_honorarios': '300'},
+                                      user=self.staff).status_code, 200)
+        self.client.force_login(self.staff)
+        response = self.client.get(reverse('capacitaciones:sistema_gestion'), {'anio': 'todos'})
+        proyectos = json.loads(response.context['proyectos_json'])
+        self.assertIsNone(proyectos['NUEVO-C']['aprobado'])
+        self.assertEqual(proyectos['PRY-CERO']['aprobado'], 0.0)
+        salida = consola.PresupuestoConsolaTests.ejecutar_render(
+            self, response.content.decode(), json.loads(response.context['capacitaciones_json']), proyectos, True)
+        tarjetas = consola.PresupuestoConsolaTests.tarjetas(salida['presupuestoProyectosContainer'])
+        nuevo = tarjetas['NUEVO-C']
+        self.assertIn('Monto aprobado: no registrado', nuevo)
+        self.assertIn('Invertido: $300.00<', nuevo)
+        for ausente in ('Disponible', '%', 'NaN', 'null', '$0.00'):
+            self.assertNotIn(ausente, nuevo)
+        self.assertIn('Monto aprobado: $0.00', tarjetas['PRY-CERO'])
+        self.assertIn('Disponible: $0.00', tarjetas['PRY-CERO'])
 
     def test_proyectos_existentes_se_conservan(self):
         # PRY-B tiene 2000 desde su alta: un importe legítimo que no se toca.
-        cap = self.nueva_cap(proyecto=self.otro)
+        antes, cap = self.foto_proyectos(), self.nueva_cap(proyecto=self.otro)
         self.assertEqual(self.guardar({'codigo_proyecto': 'PRY-B'}, cap).status_code, 200)
         self.assertEqual(self.importar(fila_registro('Excel', col13='PRY-B')).status_code, 200)
-        self.otro.refresh_from_db()
-        self.iga004.refresh_from_db()
-        self.assertEqual((self.otro.presupuesto_asignado, self.iga004.presupuesto_asignado),
-                         (Decimal('2000.00'), Decimal('10000.00')))
-        self.assertEqual(Proyecto.objects.count(), 2)
+        self.assertEqual(self.foto_proyectos(), antes)

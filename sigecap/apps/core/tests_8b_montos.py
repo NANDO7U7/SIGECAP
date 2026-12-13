@@ -133,7 +133,8 @@ class PresupuestoProyectoTests(TestCase):
         self.proyecto.refresh_from_db()
         self.assertEqual((self.proyecto.nombre, self.proyecto.presupuesto_asignado), ('Renombrado', PRESUPUESTO))
         self.client.post(reverse('core:catalogo_crud', args=['proyecto', 'crear']), {'codigo': 'PRY-Y', 'nombre': 'Y'})
-        self.assertEqual(Proyecto.objects.get(codigo='PRY-Y').presupuesto_asignado, Decimal('0.00'))
+        # D13-B: sin presupuesto es «no registrado» (NULL), no un cero real.
+        self.assertIsNone(Proyecto.objects.get(codigo='PRY-Y').presupuesto_asignado)
 
     def test_admin_django_sin_montos_conserva_el_presupuesto_al_guardar(self):
         self.client.force_login(self.coord_staff)

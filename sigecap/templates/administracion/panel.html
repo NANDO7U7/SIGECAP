@@ -482,7 +482,7 @@
                         <td><strong>{{ p.codigo }}</strong></td>
                         <td style="font-weight: 700; color: var(--color-primary);">{{ p.nombre }}</td>
                         <td>{{ p.fuente_financiamiento|default:"Fondos Institucionales" }}</td>
-                        {% if puede_ver_montos %}<td style="font-weight: 600; color: var(--color-secondary);">{{ p.presupuesto_asignado|usd }}</td>{% endif %}
+                        {% if puede_ver_montos %}<td style="font-weight: 600; color: var(--color-secondary);">{% if p.presupuesto_asignado is None %}No registrado{% else %}{{ p.presupuesto_asignado|usd }}{% endif %}</td>{% endif %}
                         <td>
                             {% if p.activo %}
                             <span class="badge badge-finalizada">Activo</span>
@@ -491,7 +491,7 @@
                             {% endif %}
                         </td>
                         <td style="text-align: right;">
-                            <button type="button" class="action-btn-sm" onclick="openEditarProyecto('{{ p.id }}', '{{ p.codigo|escapejs }}', '{{ p.nombre|escapejs }}', '{{ p.fuente_financiamiento|default:''|escapejs }}', '{% if puede_editar_montos %}{{ p.presupuesto_asignado|unlocalize }}{% endif %}', {{ p.activo|yesno:'true,false' }})">
+                            <button type="button" class="action-btn-sm" onclick="openEditarProyecto('{{ p.id }}', '{{ p.codigo|escapejs }}', '{{ p.nombre|escapejs }}', '{{ p.fuente_financiamiento|default:''|escapejs }}', '{% if puede_editar_montos and p.presupuesto_asignado is not None %}{{ p.presupuesto_asignado|unlocalize }}{% endif %}', {{ p.activo|yesno:'true,false' }})">
                                 <span class="material-symbols-outlined" style="font-size: 14px;">edit</span>
                                 <span>Editar</span>
                             </button>

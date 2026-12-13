@@ -224,7 +224,7 @@ def importar_registro_pif(request, archivo):
 def _importar_hoja_registro(request, wb):
     # Utilidades compartidas con la Consola PIF; se importan aquí para no crear un ciclo
     # con views.py, que a su vez importa este servicio dentro de sus funciones.
-    from apps.capacitaciones.views import _obtener_o_crear_docente, resolver_area_pif
+    from apps.capacitaciones.views import _obtener_o_crear_docente, resolver_area_pif, resolver_proyecto_pif
 
     sheet_name = "Registro" if "Registro" in wb.sheetnames else wb.sheetnames[0]
     ws = wb[sheet_name]
@@ -258,15 +258,14 @@ def _importar_hoja_registro(request, wb):
 
         area = resolver_area_pif(request, _texto(row[14], 'Especialidad'))
 
-        # Celda vacía = sin proyecto (D13-A). Un código desconocido no crea un proyecto con un
-        # presupuesto inventado (D13-B): se rechaza la importación completa.
+        # Celda vacía = sin proyecto; un código desconocido se da de alta con permiso de catálogo
+        # y presupuesto no registrado (D13-A, D13-B). Sin permiso se revierte la importación.
         cod_proy = _texto(row[13])
-        proy = None
-        if cod_proy:
-            proy = Proyecto.objects.filter(codigo=cod_proy).only('pk').first()
-            if proy is None:
-                raise ValidationError(f'Fila {numero_fila}, columna 14: el proyecto «{cod_proy}» no está '
-                                      'registrado. Regístrelo en Catálogos antes de importar.')
+        largo_codigo = Proyecto._meta.get_field('codigo').max_length
+        if len(cod_proy) > largo_codigo:
+            raise ValidationError(f'Fila {numero_fila}, columna 14: el código de proyecto admite como '
+                                  f'máximo {largo_codigo} caracteres.')
+        proy = resolver_proyecto_pif(request, cod_proy)
 
         prov, _ = catalog_get_or_create(
             request, Proveedor, nombre=_texto(row[1], 'No especificado'),
