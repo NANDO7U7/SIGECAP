@@ -11,7 +11,7 @@ import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.utils import timezone
@@ -145,12 +145,43 @@ def asistentes(data):
     return resultado
 
 
+class ConflictoEdicion(ValidationError):
+    """Otra edición cambió el mismo importe después de abrir el formulario (409)."""
+
+
+def montos_originales(data):
+    """Importes que mostraba el formulario al abrirse; None si el cliente no los envía.
+
+    Solo sirven para saber qué cambió el usuario: nunca autorizan un importe ni se guardan.
+    """
+    if 'montos_originales' not in data:
+        return None
+    valores = data['montos_originales']
+    if not isinstance(valores, dict):
+        raise ValidationError('Los importes originales no son válidos.')
+    originales = {}
+    for campo in CAMPOS_MONTOS_ENTRADA_PIF:
+        valor = valores.get(campo)
+        try:
+            if isinstance(valor, bool) or not isinstance(valor, (int, float, Decimal, str)):
+                raise InvalidOperation
+            originales[campo] = Decimal(str(valor))
+        except InvalidOperation:
+            raise ValidationError('Los importes originales no son válidos.') from None
+        if not originales[campo].is_finite():
+            raise ValidationError('Los importes originales no son válidos.')
+    return originales
+
+
 def montos(data, actuales=None):
     """None si el payload no trae montos; si trae alguno, exige los seis y los valida (D1-D4).
 
     `actuales` son los importes guardados que muestra la consola por campo: un histórico
-    (o la suma de varios gastos) superior al límite que se reenvía exactamente igual no impide guardar la
-    capacitación (excepción aprobada por Fernando para D4).
+    (o la suma de varios gastos) superior al límite que se reenvía exactamente igual no impide
+    guardar la capacitación (excepción aprobada por Fernando para D4).
+
+    Con `montos_originales`, solo cuentan los importes que el usuario cambió: los demás quedan
+    como están en la base, y cambiar uno que otra persona también cambió es un conflicto.
     """
     presentes = [campo for campo in CAMPOS_MONTOS_ENTRADA_PIF if campo in data]
     if not presentes:
@@ -159,11 +190,20 @@ def montos(data, actuales=None):
     if faltan:
         raise ValidationError('Para modificar los gastos se deben enviar los seis rubros: falta '
                               + ', '.join(faltan) + '.')
-    return {
-        campo: validar_monto(data[campo], etiqueta=f'El monto «{campo}»',
-                             actual=(actuales or {}).get(campo))
-        for campo in CAMPOS_MONTOS_ENTRADA_PIF
-    }
+    originales = montos_originales(data) if actuales is not None else None
+    resultado = {}
+    for campo in CAMPOS_MONTOS_ENTRADA_PIF:
+        actual = (actuales or {}).get(campo)
+        # Un histórico que el formulario ya mostraba puede volver igual aunque supere el límite.
+        conocidos = actual if originales is None or originales[campo] == actual else originales[campo]
+        monto = validar_monto(data[campo], etiqueta=f'El monto «{campo}»', actual=conocidos)
+        if originales is not None and monto == originales[campo]:
+            monto = actual  # el usuario no lo tocó: rige lo guardado
+        elif originales is not None and originales[campo] != actual and monto != actual:
+            raise ConflictoEdicion('Otra persona cambió los gastos de esta capacitación mientras la editaba. '
+                                   'Recargue la página y vuelva a aplicar su cambio. No se guardó nada.')
+        resultado[campo] = monto
+    return resultado
 
 
 @dataclass

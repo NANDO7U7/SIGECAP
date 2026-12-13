@@ -37,7 +37,9 @@ from .forms import (
     primer_mensaje_error,
 )
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
-from .entrada_pif import CAMPOS_MONTOS_ENTRADA_PIF, horas as horas_pif, leer_cuerpo, validar_entrada_pif
+from .entrada_pif import (
+    CAMPOS_MONTOS_ENTRADA_PIF, ConflictoEdicion, horas as horas_pif, leer_cuerpo, validar_entrada_pif,
+)
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
 from apps.personas.models import Persona
@@ -970,7 +972,8 @@ def _obtener_o_crear_docente(
 
 def _respuesta_invalida(error):
     transaction.set_rollback(True)
-    return JsonResponse({'status': 'error', 'message': mensaje_validacion(error)}, status=400)
+    estado = 409 if isinstance(error, ConflictoEdicion) else 400
+    return JsonResponse({'status': 'error', 'message': mensaje_validacion(error)}, status=estado)
 
 
 @require_http_methods(["POST"])

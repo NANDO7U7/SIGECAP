@@ -999,10 +999,12 @@
     }
 
     // Los seis importes en un alta o si alguno cambió; si no, nada: el servidor conserva los gastos.
+    // En una edición van también los iniciales, para que el servidor distinga qué cambió el usuario.
     function montosParaEnviar(iniciales) {
       const montos = leerMontosFormulario();
       const cambio = !iniciales || Object.keys(montos).some(campo => montos[campo] !== iniciales[campo]);
-      return cambio ? montos : {};
+      if (!cambio) return {};
+      return iniciales ? { ...montos, montos_originales: iniciales } : montos;
     }
 
     function recalcTotalModal() {
