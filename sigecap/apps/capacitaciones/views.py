@@ -668,6 +668,8 @@ CAMPOS_MONTOS_PIF = (
 )
 
 
+DESCRIPCION_COSTO_PUBLICADO = 'Costo Publicado Institucional'
+
 # Rubro, estado y descripción de cada campo de monto del PIF (contrato existente).
 RUBROS_PIF = (
     ('inv_honorarios', 'Inscripción / Honorarios', 'Ejecutado', None),
@@ -675,7 +677,7 @@ RUBROS_PIF = (
     ('viaticos_alimentacion', 'Alimentación / Coffee Break', 'Ejecutado', None),
     ('gastos_transporte', 'Transporte / Pasajes', 'Ejecutado', None),
     ('gastos_alojamiento', 'Viáticos y Hospedaje', 'Ejecutado', None),
-    ('costo_publicado', 'Otro', 'Planificado', 'Costo Publicado Institucional'),
+    ('costo_publicado', 'Otro', 'Planificado', DESCRIPCION_COSTO_PUBLICADO),
 )
 
 
@@ -1037,6 +1039,14 @@ def _montos_guardados_pif(cap_id):
     return importes_visibles_pif(list(cap.gastos.select_for_update()))
 
 
+def _gasto_documentado(gasto):
+    """Tiene comprobante o una descripción propia: alguien lo registró fuera de la consola, que
+    solo escribe la descripción del costo publicado."""
+    descripcion = (gasto.descripcion or '').strip().casefold()
+    return bool((gasto.numero_comprobante or '').strip()
+                or (descripcion and descripcion != DESCRIPCION_COSTO_PUBLICADO.casefold()))
+
+
 def _guardar_gastos_pif(cap, montos):
     """Aplica los seis importes ya validados cambiando solo los rubros que difieren de lo guardado.
 
@@ -1046,6 +1056,7 @@ def _guardar_gastos_pif(cap, montos):
     - Varios gastos, o uno cancelado: se rechaza y se corrige en Django Admin.
     - Estado: al registrar un ejecutado pasa a Ejecutado, y al quitarlo vuelve a Planificado.
     - Los rubros sin campo en la consola nunca se tocan.
+    - Cero quita el rubro, salvo que el gasto tenga comprobante o descripción propia: se rechaza.
     - «Otro»: el costo publicado es el gasto con planificado. Un ejecutado propio nunca se cambia
       ni se borra; si el costo publicado va a coincidir con él, pasa a un registro aparte.
     """
@@ -1072,7 +1083,7 @@ def _guardar_gastos_pif(cap, montos):
         if rubro == 'Otro' and gasto.monto_ejecutado:
             if gasto.monto_ejecutado == gasto.monto_planificado:
                 # Solo es la copia del costo publicado si está como la guardan la consola y el Excel.
-                if gasto.estado != estado_gasto or gasto.numero_comprobante:
+                if gasto.estado != estado_gasto or _gasto_documentado(gasto):
                     raise ValidationError('El costo publicado está registrado como un gasto real: modifíquelo en la '
                                           'administración de gastos. No se guardó ningún cambio.')
             elif monto == gasto.monto_ejecutado:
@@ -1090,6 +1101,10 @@ def _guardar_gastos_pif(cap, montos):
             setattr(gasto, otro, monto)
         setattr(gasto, visible, monto)
         if not gasto.monto_planificado and not gasto.monto_ejecutado:
+            if _gasto_documentado(gasto):
+                raise ValidationError(f'El gasto de «{rubro}» tiene comprobante o descripción: no se puede quitar '
+                                      'desde la consola. Elimínelo en la administración de gastos. No se guardó '
+                                      'ningún cambio.')
             gasto.delete()  # cero = sin rubro
             continue
         if visible == 'monto_ejecutado' and not anterior:

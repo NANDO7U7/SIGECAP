@@ -20,6 +20,7 @@ from openpyxl import load_workbook
 from apps.capacitaciones.entrada_pif import CAMPOS_MONTOS_ENTRADA_PIF
 from apps.capacitaciones.models import Capacitacion
 from apps.capacitaciones.tests_8b_presupuesto import extraer_funcion
+from apps.capacitaciones.views import RUBROS_PIF
 from apps.catalogos.models import AreaFormacion, Proyecto, TipoModalidad
 
 from .models import PresupuestoAnual
@@ -222,6 +223,65 @@ class RubroOtroTests(BaseConsola):
         self.assertEqual(self.importes(gasto), (Decimal('350.00'), Decimal('350.00'), 'Planificado'))
         self.assertEqual(self.guardar(costo_publicado=0).status_code, 200)
         self.assertFalse(self.cap.gastos.exists())
+
+
+class GastosDocumentadosTests(BaseConsola):
+    """La consola nunca borra un gasto con comprobante o descripción propia."""
+
+    DOCUMENTOS = ({'numero_comprobante': 'F-1'}, {'descripcion': 'Contrato 12'})
+
+    def assertRechazado(self, **cambios):
+        antes = self.foto()
+        response = self.guardar(**cambios)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('administración de gastos', response.json()['message'])
+        self.assertEqual(self.foto(), antes)
+        self.cap.refresh_from_db()
+        self.assertEqual(self.cap.nombre, 'Original')
+
+    def test_poner_en_cero_un_gasto_documentado_se_rechaza(self):
+        campos = [(rubro, campo) for campo, rubro, _, _ in RUBROS_PIF if rubro != 'Otro']
+        for documento in self.DOCUMENTOS:
+            for rubro, campo in campos:
+                with self.subTest(rubro=rubro, documento=documento):
+                    self.cap.gastos.all().delete()
+                    self.gasto(rubro, 200, 200, **documento)
+                    self.assertRechazado(**{campo: 0})
+
+    def test_corregir_el_ejecutado_y_ponerlo_en_cero_no_borra_el_gasto(self):
+        for documento in self.DOCUMENTOS:
+            with self.subTest(documento=documento):
+                self.cap.gastos.all().delete()
+                gasto = self.gasto(HONORARIOS, 200, 180, **documento)
+                self.assertEqual(self.guardar(inv_honorarios=200).status_code, 200)
+                Capacitacion.objects.filter(pk=self.cap.pk).update(nombre='Original')
+                self.assertRechazado(inv_honorarios=0)
+                self.assertEqual(self.importes(gasto), (Decimal('200.00'), Decimal('200.00'), 'Ejecutado'))
+
+    def test_otro_documentado_no_se_borra_ni_se_altera(self):
+        for documento in self.DOCUMENTOS:
+            for planificado, ejecutado, valores in ((150, 150, (0, 200)), (150, 0, (0,))):
+                for valor in valores:
+                    with self.subTest(documento=documento, ejecutado=ejecutado, valor=valor):
+                        self.cap.gastos.all().delete()
+                        self.gasto('Otro', planificado, ejecutado, estado='Planificado', **documento)
+                        self.assertRechazado(costo_publicado=valor)
+
+    def test_un_gasto_sin_documentar_se_quita_como_siempre(self):
+        for extra in ({}, {'descripcion': ''}, {'descripcion': '  ', 'numero_comprobante': ' '}):
+            with self.subTest(extra=extra):
+                self.cap.gastos.all().delete()
+                self.gasto(HONORARIOS, 200, 200, **extra)
+                self.gasto('Otro', 300, 300, estado='Planificado',
+                           **{'descripcion': 'Costo publicado institucional', **extra})
+                self.assertEqual(self.guardar(inv_honorarios=0, costo_publicado=0).status_code, 200)
+                self.assertFalse(self.cap.gastos.exists())
+
+    def test_un_gasto_documentado_se_corrige_y_no_impide_editar_lo_demas(self):
+        gasto = self.gasto(HONORARIOS, 200, 200, numero_comprobante='F-1', descripcion='Contrato 12')
+        self.assertEqual(self.guardar(inv_honorarios=210, inv_materiales=5).status_code, 200)
+        self.assertEqual(self.importes(gasto), (Decimal('210.00'), Decimal('210.00'), 'Ejecutado'))
+        self.assertEqual((gasto.numero_comprobante, gasto.descripcion), ('F-1', 'Contrato 12'))
 
 
 class EstadoDelGastoTests(BaseConsola):
