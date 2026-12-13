@@ -161,7 +161,7 @@ sección siguiente.
 | Eliminar evidencias | `capacitaciones.change_capacitacion` y `capacitaciones.delete_evidencia` (D6). El archivo se borra después de confirmar la transacción. |
 | Eliminar capacitaciones (web, API PIF y Django Admin) | `capacitaciones.delete_capacitacion` y, si los tiene, el permiso de borrar lo que cae en cascada: `costos.delete_gastocapacitacion`, `capacitaciones.delete_encuestasatisfaccion` y `capacitaciones.delete_evidencia` (D9). Si falta alguno se rechaza toda la operación. Con inscripciones, la capacitación se conserva. |
 | PIF: guardar e importar | Alta exige `add_capacitacion`, edición `change_capacitacion`, eliminación `delete_capacitacion`. Un ID de edición inexistente no se convierte en un alta. Todo el payload se valida antes de escribir (`apps/capacitaciones/entrada_pif.py`); un dato mal formado responde 400 sin cambios. Sin código de proyecto, la capacitación queda sin proyecto; un código desconocido da de alta el proyecto, en el PIF y en el Excel, si el usuario es staff con `catalogos.add_proyecto` (403 y reversión completa si no), con el presupuesto no registrado (D13-A y D13-B). |
-| PIF: montos al guardar | Si el payload trae algún campo de montos se exige `costos.add/change/delete_gastocapacitacion` (403 sin ellos, aunque los importes sean cero) y deben venir los seis rubros (400 si falta alguno). Se validan antes de borrar gastos (ver «Validación de montos»); seis válidos sustituyen todos los rubros del evento. Sin campos de montos, los gastos se conservan intactos. La consola solo envía montos a quien puede editarlos. |
+| PIF: montos al guardar | Si el payload trae algún campo de montos se exige `costos.add/change/delete_gastocapacitacion` (403 sin ellos, aunque los importes sean cero) y deben venir los seis rubros (400 si falta alguno). Se validan antes de escribir (ver «Validación de montos») y solo cambian los rubros cuyo importe difiere del guardado (ver «Gastos al guardar en la Consola PIF»). Sin campos de montos, los gastos se conservan intactos. La consola solo envía montos a quien puede editarlos y, en una edición, solo si cambió alguno. |
 | PIF: montos al importar | Una fila con algún importe mayor que cero exige `costos.add_gastocapacitacion`; si falta, se revierte toda la importación (403). Un importe no válido rechaza la importación completa (400, con fila y columna). |
 | Presupuesto de un proyecto (catálogo y Django Admin) | Crear un proyecto no exige permisos de montos, pero sin ellos no se le asigna presupuesto. Verlo exige `costos.view_gastocapacitacion`; modificarlo exige además los permisos de escritura de costos (`puede_editar_montos`). Sin permiso de lectura la columna no se consulta ni se envía; con lectura y sin escritura es de solo lectura. |
 
@@ -188,8 +188,13 @@ a cada operación. La política no concede privilegios por nombres de usuario.
 
 La migración `core/0006_coordinador_eliminar_evidencia_alta_matricula` (Tarea 8b,
 decisiones D6 y D8) añade al Coordinador `capacitaciones.delete_evidencia` y
-`personas.add_matriculamatrizdocente`. Es idempotente y reversible: la vuelta
-atrás (`migrate core 0005`) quita solo esos dos permisos del Coordinador.
+`personas.add_matriculamatrizdocente`. Es idempotente y reversible: la tabla
+`permisos_agregados_migracion` guarda cuáles de los dos faltaban y añadió la
+migración, y la vuelta atrás (`migrate core 0005`) retira solo esos. Los que el
+Coordinador ya tenía se conservan. Si una base aplicó la primera versión de
+`0006` (hasta `20257fc`, nunca integrada en `nando`), no existe esa tabla: hay que
+recrear la base de pruebas, o revertir a `0005` con aquella versión antes de
+actualizar el código y revisar los permisos del Coordinador.
 
 La migración `core/0005_grupos_roles` crea cinco grupos con permisos nativos. Es
 idempotente: al reaplicarla, cada grupo queda exactamente con su lista (corrige
@@ -235,6 +240,7 @@ plantilla):
 | Consola PIF | Los eventos llegan sin las claves de montos, `proyectos_json` va vacío y se ocultan la tarjeta de inversión, la columna, la pestaña de presupuesto y la sección de costos del formulario. El presupuesto del proyecto no se consulta (`proyectos_sin_montos`). |
 | Detalle, formularios de capacitación y exportación | No se consultan los gastos ni el presupuesto del proyecto. |
 | Panel, Catálogos y Django Admin (proyectos) | El presupuesto no se consulta ni se envía; la columna y los campos solo existen con permiso (cambio mínimo autorizado en `panel.html`, D12). |
+| Django Admin (capacitaciones y presupuestos anuales) | El selector, el detalle, el listado, el filtro y la validación del proyecto no consultan su presupuesto (`apps/core/admin_proyectos.py`). |
 | Exportar Excel | Las siete columnas de costos quedan vacías; se conserva el formato de la plantilla para reimportarla. La hoja de participantes nunca lleva montos. |
 
 Supuestos: las horas, la satisfacción y el número de participantes no son
@@ -293,11 +299,10 @@ campo o rubro, el mismo valor exacto y con los permisos financieros exigidos.
 Se compara siempre con el valor persistido, nunca con un valor anterior que
 declare el cliente:
 
-- Consola PIF: solo para rubros con un único gasto; la capacitación y sus gastos
-  quedan bloqueados (`select_for_update`) entre la comparación y la escritura. El
-  gasto histórico se conserva tal cual (mismo registro, planificado, ejecutado,
-  estado y descripción), sin borrarlo ni reconstruirlo; los demás rubros se
-  sustituyen como siempre. Una capacitación con importes históricos sobre el
+- Consola PIF: la capacitación y sus gastos quedan bloqueados
+  (`select_for_update`) entre la comparación y la escritura. El gasto histórico se
+  conserva tal cual (mismo registro, planificado, ejecutado, estado y
+  descripción), sin borrarlo ni reconstruirlo. Una capacitación con importes históricos sobre el
   límite no puede cambiar de proyecto, ni siquiera en una edición sin montos.
 - Django Admin: el gasto no puede cambiar de capacitación ni de rubro, y el
   presupuesto anual no puede cambiar de proyecto ni de año, mientras conserve el
@@ -308,6 +313,19 @@ declare el cliente:
 No se admite incrementarlo, reducirlo a otro valor que siga sobre el límite,
 trasladarlo a otro rubro, copiarlo o duplicarlo en otro registro, ni crear un
 registro nuevo sobre el límite. Las ediciones sin montos conservan los históricos.
+
+### Gastos al guardar en la Consola PIF
+
+El servidor compara cada importe recibido con el que muestra la consola, leído de la
+base con bloqueo, y solo escribe las diferencias:
+
+| Caso | Resultado |
+|---|---|
+| Importe igual al guardado | No se toca ninguna fila del rubro, aunque haya varias. |
+| Rubro con un gasto | Se actualiza esa fila; conserva comprobante y descripción. Si planificado y ejecutado eran iguales cambian los dos; si eran distintos, solo el que muestra la consola. |
+| Rubro con varios gastos | La consola muestra la suma. Cambiarla responde 400 sin cambios: se corrigen uno por uno en Django Admin. |
+| Importe en cero | Elimina el gasto, salvo que tenga otro importe distinto que la consola no muestra. |
+| Rubros sin campo en la consola (certificación, alquiler) | Nunca se tocan. Su ejecutado cuenta en el total invertido. |
 
 ### Eliminaciones, archivos y bitácora
 
