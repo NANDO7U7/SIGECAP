@@ -161,7 +161,7 @@ sección siguiente.
 | Eliminar evidencias | `capacitaciones.change_capacitacion` y `capacitaciones.delete_evidencia` (D6). El archivo se borra después de confirmar la transacción. |
 | Eliminar capacitaciones (web, API PIF y Django Admin) | `capacitaciones.delete_capacitacion` y, si los tiene, el permiso de borrar lo que cae en cascada: `costos.delete_gastocapacitacion`, `capacitaciones.delete_encuestasatisfaccion` y `capacitaciones.delete_evidencia` (D9). Si falta alguno se rechaza toda la operación. Con inscripciones, la capacitación se conserva. |
 | PIF: guardar e importar | Alta exige `add_capacitacion`, edición `change_capacitacion`, eliminación `delete_capacitacion`. Un ID de edición inexistente no se convierte en un alta. Todo el payload se valida antes de escribir (`apps/capacitaciones/entrada_pif.py`); un dato mal formado responde 400 sin cambios. Sin código de proyecto, la capacitación queda sin proyecto; un código desconocido da de alta el proyecto, en el PIF y en el Excel, si el usuario es staff con `catalogos.add_proyecto` (403 y reversión completa si no), con el presupuesto no registrado (D13-A y D13-B). |
-| PIF: montos al guardar | Si el payload trae algún campo de montos se exige `costos.add/change/delete_gastocapacitacion` (403 sin ellos, aunque los importes sean cero) y deben venir los seis rubros (400 si falta alguno). Se validan antes de escribir (ver «Validación de montos») y solo cambian los rubros cuyo importe difiere del guardado (ver «Gastos al guardar en la Consola PIF»). Sin campos de montos, los gastos se conservan intactos. La consola solo envía montos a quien puede editarlos y, en una edición, solo si cambió alguno. |
+| PIF: montos al guardar | Si el payload trae algún campo de montos se exige `costos.view_gastocapacitacion` y `costos.add/change/delete_gastocapacitacion` (403 sin alguno de los cuatro y sin consultar los gastos, aunque los importes sean cero) y deben venir los seis rubros (400 si falta alguno). Se validan antes de escribir (ver «Validación de montos») y solo cambian los rubros cuyo importe difiere del guardado (ver «Gastos al guardar en la Consola PIF»). Sin campos de montos, los gastos se conservan intactos. La consola solo envía montos a quien puede editarlos y, en una edición, solo si cambió alguno. |
 | PIF: montos al importar | Una fila con algún importe mayor que cero exige `costos.add_gastocapacitacion`; si falta, se revierte toda la importación (403). Un importe no válido rechaza la importación completa (400, con fila y columna). |
 | Presupuesto de un proyecto (catálogo y Django Admin) | Crear un proyecto no exige permisos de montos, pero sin ellos no se le asigna presupuesto. Verlo exige `costos.view_gastocapacitacion`; modificarlo exige además los permisos de escritura de costos (`puede_editar_montos`). Sin permiso de lectura la columna no se consulta ni se envía; con lectura y sin escritura es de solo lectura. |
 
@@ -305,7 +305,9 @@ declare el cliente:
   (`select_for_update`) entre la comparación y la escritura. El gasto histórico se
   conserva tal cual (mismo registro, planificado, ejecutado, estado y
   descripción), sin borrarlo ni reconstruirlo. Una capacitación con importes históricos sobre el
-  límite no puede cambiar de proyecto, ni siquiera en una edición sin montos.
+  límite no puede cambiar de proyecto, ni siquiera en una edición sin montos. Quien no
+  puede ver montos no puede cambiar el proyecto de una capacitación con gastos, sean
+  cuales sean: así la respuesta no revela si superan el límite ni se consultan importes.
 - Django Admin: el gasto no puede cambiar de capacitación ni de rubro, y el
   presupuesto anual no puede cambiar de proyecto ni de año, mientras conserve el
   importe histórico.
@@ -413,6 +415,12 @@ quedan vacías sin `costos.view_gastocapacitacion`. Al reimportar un archivo
 exportado, `desanitizar_celda()` quita solo ese primer apóstrofo cuando va seguido
 de uno de esos caracteres, así el dato vuelve exacto a la base (y se protege de
 nuevo al exportarlo). Un texto como `'Taller'` no cambia.
+
+La plantilla no tiene columnas para certificación, alquiler ni para un «Otro» ejecutado
+distinto del costo publicado: solo cuentan en el TOTAL. Al importar no se puede saber a
+qué rubro corresponden, así que no se crean; la respuesta avisa de las filas cuyo TOTAL
+supera la suma de sus rubros (`advertencia`) para registrarlos en Django Admin. El Excel
+no sirve, por tanto, como copia de seguridad de los gastos.
 
 ## seed_users retirado
 

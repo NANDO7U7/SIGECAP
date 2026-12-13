@@ -1264,6 +1264,8 @@
         const resData = await response.json();
         if (response.ok && resData.status === "success") {
           showAlert(resData.message, "success");
+          // La recarga borraría el aviso: se espera a que el usuario lo cierre.
+          if (resData.advertencia) window.alert(resData.advertencia);
           setTimeout(() => window.location.reload(), 1500);
         } else {
           showAlert("Error en la importación: " + (resData.message || "Error al procesar el archivo."), "error");

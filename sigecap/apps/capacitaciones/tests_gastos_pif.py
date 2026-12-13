@@ -27,7 +27,7 @@ class ProteccionGastosPifTests(TestCase):
     def setUpTestData(cls):
         cls.area = AreaFormacion.objects.create(codigo='PIF-ESP', nombre='Especialidad')
         cls.modalidad = TipoModalidad.objects.create(tipo='Taller', modalidad='Virtual')
-        Proyecto.objects.create(codigo='IGA004', nombre='Proyecto')
+        cls.proyecto = Proyecto.objects.create(codigo='IGA004', nombre='Proyecto')
         Proveedor.objects.create(nombre='No especificado')
         User = get_user_model()
         cls.coordinador = User.objects.create_user('coord_gastos')
@@ -38,6 +38,7 @@ class ProteccionGastosPifTests(TestCase):
     def setUp(self):
         self.cap = Capacitacion.objects.create(
             codigo='CAP-GAS-1', nombre='Original', area_formacion=self.area, tipo_modalidad=self.modalidad,
+            proyecto=self.proyecto,
             fecha_inicio=date(2026, 3, 2), fecha_fin=date(2026, 3, 2),
         )
         GastoCapacitacion.objects.create(capacitacion=self.cap, rubro='Materiales y Didácticos',

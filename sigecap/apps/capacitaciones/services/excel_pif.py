@@ -112,6 +112,10 @@ RUBROS_IMPORTACION = (
 )
 
 
+COLUMNA_COSTO_PUBLICADO = 15
+COLUMNA_TOTAL = 21
+
+
 class ArchivoExcelNoValido(Exception):
     """Rechazo del archivo. `mensaje` es apto para el usuario: nunca lleva detalles internos."""
 
@@ -124,6 +128,19 @@ class ArchivoExcelNoValido(Exception):
 class ResultadoImportacion:
     importadas: int
     notas_omitidas: int
+    filas_sin_desglose: tuple = ()
+
+    @property
+    def advertencia(self):
+        """Aviso para el usuario si hay gastos en el TOTAL que el archivo no permite recuperar."""
+        if not self.filas_sin_desglose:
+            return ''
+        filas = ', '.join(map(str, self.filas_sin_desglose[:10]))
+        if len(self.filas_sin_desglose) > 10:
+            filas += ' y otras'
+        palabra = 'la fila' if len(self.filas_sin_desglose) == 1 else 'las filas'
+        return (f'Atención: en {palabra} {filas} el TOTAL es mayor que la suma de sus rubros. La diferencia '
+                '(certificación, alquiler u otros gastos) no se importó: regístrela en la administración de gastos.')
 
 
 def validar_archivo_excel(archivo, *, nombre=None, tamano=None):
@@ -200,6 +217,14 @@ def completar_fila(fila, columnas):
     return tuple(fila) + (None,) * (columnas - len(fila))
 
 
+def _total_sin_desglosar(celda_total, montos):
+    """True si el TOTAL de la fila incluye gastos que no están en las columnas de rubros."""
+    if isinstance(celda_total, bool) or not isinstance(celda_total, (int, float)):
+        return False
+    rubros = sum(monto for columna, monto in montos.items() if columna != COLUMNA_COSTO_PUBLICADO)
+    return celda_total - float(rubros or montos[COLUMNA_COSTO_PUBLICADO]) >= 0.005
+
+
 def _texto(valor, por_defecto=''):
     return str(valor or por_defecto).strip()
 
@@ -232,6 +257,7 @@ def _importar_hoja_registro(request, wb):
 
     importadas = 0
     notas_omitidas = 0
+    filas_sin_desglose = []
     for numero_fila, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
         if not row or not any(row):
             continue
@@ -323,6 +349,9 @@ def _importar_hoja_registro(request, wb):
                 and not request.user.has_perm('costos.add_gastocapacitacion'):
             raise PermissionDenied
 
+        if _total_sin_desglosar(row[COLUMNA_TOTAL], montos):
+            filas_sin_desglose.append(numero_fila)
+
         for columna, rubro, estado in RUBROS_IMPORTACION:
             monto = montos[columna]
             if monto > 0:
@@ -333,7 +362,8 @@ def _importar_hoja_registro(request, wb):
 
         importadas += 1
 
-    return ResultadoImportacion(importadas=importadas, notas_omitidas=notas_omitidas)
+    return ResultadoImportacion(importadas=importadas, notas_omitidas=notas_omitidas,
+                                filas_sin_desglose=tuple(filas_sin_desglose))
 
 
 def sanitizar_celda(valor):

@@ -1107,10 +1107,16 @@ def _con_historico_sobre_limite(cap):
 def _guardar_capacitacion_pif(request, data, entrada, cap):
     """Escrituras de guardar_capacitacion_pif_api sobre una entrada ya validada."""
     proy = resolver_proyecto_pif(request, entrada.codigo_proyecto)
-    # D4: un gasto histórico sobre el límite no se traslada a otro proyecto.
-    if cap is not None and cap.proyecto_id != (proy.pk if proy else None) and _con_historico_sobre_limite(cap):
-        raise ValidationError('La capacitación tiene importes históricos superiores al límite '
-                              'institucional: no se puede cambiar su proyecto.')
+    # D4: un gasto histórico sobre el límite no se traslada a otro proyecto. Sin permiso de montos
+    # no se consultan los importes ni se revela si lo superan: basta con que haya gastos.
+    if cap is not None and cap.proyecto_id != (proy.pk if proy else None):
+        if not puede_ver_montos(request.user):
+            if cap.gastos.exists():
+                raise ValidationError('La capacitación tiene gastos registrados: cambiar su proyecto '
+                                      'requiere permiso para consultar montos.')
+        elif _con_historico_sobre_limite(cap):
+            raise ValidationError('La capacitación tiene importes históricos superiores al límite '
+                                  'institucional: no se puede cambiar su proyecto.')
 
     tipo_mod = TipoModalidad.objects.filter(tipo__iexact=entrada.tipo, modalidad__iexact=entrada.modalidad).first()
     if not tipo_mod:
@@ -1300,8 +1306,10 @@ def importar_excel_pif_api(request):
         'status': 'success',
         'imported_count': resultado.importadas,
         'skipped_notes': resultado.notas_omitidas,
+        'advertencia': resultado.advertencia,
         'message': f'Se importaron {resultado.importadas} capacitaciones a PostgreSQL exitosamente '
                    f'({resultado.notas_omitidas} notas administrativas omitidas).'
+                   f'{" " if resultado.advertencia else ""}{resultado.advertencia}'
     })
 
 

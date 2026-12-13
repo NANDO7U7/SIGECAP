@@ -44,9 +44,13 @@ def validar_monto(valor, *, etiqueta='El monto', actual=None):
         raise ValidationError(f'{etiqueta} no puede ser negativo.')
     if monto > MAX_MONTO_INSTITUCIONAL and (actual is None or monto != actual):
         raise ValidationError(f'{etiqueta} supera el máximo permitido ({MAX_MONTO_INSTITUCIONAL} USD).')
-    if monto != monto.quantize(CENTAVO):
+    try:
+        redondeado = monto.quantize(CENTAVO)
+    except InvalidOperation:  # más dígitos de los que admite el contexto decimal
+        raise ValidationError(f'{etiqueta} supera el máximo permitido ({MAX_MONTO_INSTITUCIONAL} USD).') from None
+    if monto != redondeado:
         raise ValidationError(f'{etiqueta} admite como máximo dos decimales.')
-    return monto.quantize(CENTAVO)
+    return redondeado
 
 
 def monto_guardado(form, campo):

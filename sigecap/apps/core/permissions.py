@@ -107,8 +107,9 @@ PERMISOS_EDITAR_MONTOS = (
 
 
 def puede_editar_montos(user):
-    """Reescribir los rubros de gasto de un evento (borra y crea) exige los tres permisos."""
-    return user.has_perms(PERMISOS_EDITAR_MONTOS)
+    """Editar montos exige los tres permisos de escritura y poder verlos: la validación compara
+    con el importe guardado, que sin permiso de lectura no se consulta."""
+    return puede_ver_montos(user) and user.has_perms(PERMISOS_EDITAR_MONTOS)
 
 
 # Columnas de Proyecto que son montos (docs/seguridad.md, «Montos y costos»).
