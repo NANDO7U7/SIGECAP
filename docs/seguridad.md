@@ -354,8 +354,8 @@ base con bloqueo, y solo escribe las diferencias:
 | Formulario abierto antes de otra edición | La consola envía también los importes que mostraba al abrirse (`montos_originales`). Los que el usuario no cambió quedan como están en la base. Si cambió uno que otra persona también cambió, responde 409 sin guardar nada. |
 | Gasto cancelado | Cambiar su importe responde 400 sin cambios: se modifica o reactiva en Django Admin. |
 | Estado del gasto | Registrar un ejecutado donde no había lo pasa a Ejecutado. Corregir el importe no cambia el estado. |
-| Costo publicado (rubro «Otro») | La consola muestra y cambia el planificado. Un ejecutado distinto es un gasto real: la consola nunca lo cambia ni lo borra, y si el costo publicado pasa a coincidir con él, se guarda en un registro aparte. Si ambos son iguales, pero el gasto no está en Planificado o tiene comprobante o descripción propia, cambiarlo responde 400: se modifica en Django Admin. |
-| Importe en cero | Solo quita el costo publicado. Un gasto ejecutado, con comprobante o con descripción propia responde 400 sin cambios, aunque su planificado sea distinto: se corrige o elimina en Django Admin. |
+| Costo publicado (rubro «Otro») | La consola muestra el planificado. Solo cambia el registro del costo publicado: el que guardan ella y el Excel, o uno en Planificado con la descripción «Costo Publicado Institucional» y nada ejecutado. Si el planificado pertenece a cualquier otro «Otro», cambiarlo responde 400 sin cambios: se modifica en Django Admin. Un «Otro» sin planificado no se toca y el costo publicado se guarda aparte. |
+| Importe en cero | Solo quita el registro del costo publicado. En cualquier otro gasto responde 400 sin cambios, aunque su planificado sea distinto: se corrige o elimina en Django Admin. |
 | Rubros sin campo en la consola (certificación, alquiler) | Nunca se tocan. Su ejecutado cuenta en el total invertido. |
 
 El total invertido es el mismo en la consola, el modal, el Excel y el Dashboard
@@ -393,7 +393,8 @@ gastos que caerían en cascada, pero la página no muestra sus importes.
   ya no existe y el logger `apps.capacitaciones.archivos` deja un `ERROR` con la
   ruta. Procedimiento: buscar esas entradas en el log, comprobar que ninguna
   `Evidencia` apunta a la ruta (`Evidencia.objects.filter(archivo=ruta)`) y
-  borrar el archivo de `MEDIA_ROOT` manualmente. Los archivos que dejaron los
+  borrar el archivo de `MEDIA_ROOT` manualmente. Si se revierte una transacción que ya había
+  escrito un archivo nuevo, ese archivo también queda sin registro. Los archivos que dejaron los
   borrados en cascada anteriores a la Tarea 8b pueden quedar en `MEDIA_ROOT`
   sin registro; se revisan con el mismo criterio.
 
@@ -446,7 +447,8 @@ exige `capacitaciones.add_participacion`. Los textos más largos que su columna 
 horas no numéricas, negativas o fuera de rango responden 400 con la fila y la columna; una
 celda de horas vacía o en cero sigue valiendo 8. Una fórmula sin
 resultado guardado en el archivo también se rechaza, porque se leería como vacía; en el TOTAL
-solo se avisa. No se revisa en las filas que no son eventos (sin tipo), que se omiten.
+solo se avisa. Las filas sin tipo no son eventos: se omiten sin revisar sus fórmulas. Si el tipo
+es una fórmula sin resultado, el archivo se rechaza, porque la fila podría ser un evento.
 
 En la exportación, `sanitizar_celda()` antepone `'` a todo texto que empiece por
 `=`, `+`, `-`, `@`, tabulador o retorno de carro (inyección de fórmulas). Números

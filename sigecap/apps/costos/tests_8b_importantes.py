@@ -159,17 +159,16 @@ class DashboardConReglaPifTests(BaseConsola):
 
 
 class RubroOtroTests(BaseConsola):
-    def test_guardar_cero_dos_veces_conserva_el_ejecutado(self):
+    def test_guardar_cero_dos_veces_conserva_el_gasto_real(self):
         for estado in ('Planificado', 'Ejecutado'):
             with self.subTest(estado=estado):
                 self.cap.gastos.all().delete()
                 gasto = self.gasto('Otro', 100, 150, estado=estado)
-                self.assertEqual(self.evento()['costo_publicado'], 100)
                 for _ in range(2):
-                    self.assertEqual(self.guardar(costo_publicado=0).status_code, 200)
-                    self.assertEqual(self.importes(gasto), (Decimal('0.00'), Decimal('150.00'), estado))
+                    self.assertEqual(self.guardar(costo_publicado=0).status_code, 400)
+                    self.assertEqual(self.importes(gasto), (Decimal('100.00'), Decimal('150.00'), estado))
                     evento = self.evento()
-                    self.assertEqual((evento['costo_publicado'], evento['total_invertido']), (0, 150))
+                    self.assertEqual((evento['costo_publicado'], evento['total_invertido']), (100, 150))
 
     def test_un_gasto_con_planificado_no_oculta_el_ejecutado_de_otro(self):
         self.gasto('Otro', 100, 100)
@@ -188,18 +187,18 @@ class RubroOtroTests(BaseConsola):
                 self.assertEqual((evento['costo_publicado'], evento['total_invertido']), (valor, 20))
         self.assertEqual(self.cap.gastos.count(), 1)
 
-    def test_igualar_el_costo_publicado_al_ejecutado_no_pierde_el_gasto_real(self):
+    def test_un_gasto_real_con_importes_distintos_no_se_cambia_desde_la_consola(self):
         for estado in ('Planificado', 'Comprometido', 'Ejecutado'):
             with self.subTest(estado=estado):
                 self.cap.gastos.all().delete()
                 self.gasto(HONORARIOS, 20, 20)
                 gasto = self.gasto('Otro', 100, 150, estado=estado, descripcion='Imprenta', numero_comprobante='F-7')
-                for valor in (150, 180, 150, 0, 0):
-                    self.assertEqual(self.guardar(costo_publicado=valor).status_code, 200)
-                    self.assertEqual(self.importes(gasto), (Decimal('0.00'), Decimal('150.00'), estado))
+                for valor in (150, 180, 0):
+                    self.assertEqual(self.guardar(costo_publicado=valor).status_code, 400)
+                    self.assertEqual(self.importes(gasto), (Decimal('100.00'), Decimal('150.00'), estado))
                     self.assertEqual((gasto.descripcion, gasto.numero_comprobante), ('Imprenta', 'F-7'))
                     evento = self.evento()
-                    self.assertEqual((evento['costo_publicado'], evento['total_invertido']), (valor, 170))
+                    self.assertEqual((evento['costo_publicado'], evento['total_invertido']), (100, 170))
                 self.assertEqual(self.cap.gastos.filter(rubro='Otro').count(), 1)
 
     def test_un_gasto_real_con_importes_iguales_no_se_cambia_desde_la_consola(self):
@@ -289,7 +288,7 @@ class GastosDocumentadosTests(BaseConsola):
 
     def test_otro_documentado_no_se_borra_ni_se_altera(self):
         for documento in self.DOCUMENTOS:
-            for planificado, ejecutado, valores in ((150, 150, (0, 200)), (150, 0, (0,))):
+            for planificado, ejecutado, valores in ((150, 150, (0, 200)), (150, 0, (0, 200))):
                 for valor in valores:
                     with self.subTest(documento=documento, ejecutado=ejecutado, valor=valor):
                         self.cap.gastos.all().delete()

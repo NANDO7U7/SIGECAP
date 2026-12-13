@@ -124,6 +124,8 @@ class ExcepcionHistoricaPifTests(Base):
             sorted(self.cap.gastos.values_list('rubro', 'monto_planificado', 'monto_ejecutado')),
             [('Inscripción / Honorarios', Decimal('1600000.00'), Decimal('900000.00')),
              ('Materiales y Didácticos', Decimal('50.00'), Decimal('50.00'))])
+        self.historico.refresh_from_db()  # el mismo registro, sin reconstruir
+        self.assertEqual(self.historico.monto_ejecutado, Decimal('900000.00'))
 
     def test_4_a_9_rechazos_conservan_todo(self):
         otra = self.nueva_cap('Otra', proyecto=self.iga004)

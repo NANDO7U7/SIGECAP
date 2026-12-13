@@ -28,6 +28,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.utils import timezone
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils.exceptions import InvalidFileException
+from openpyxl.worksheet._reader import FORMULA_TAG, VALUE_TAG, WorkSheetParser
 
 from apps.catalogos.codigos_proyecto import esperar_turno_de_alta
 from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, TipoModalidad
@@ -355,31 +356,43 @@ def importar_registro_pif(request, archivo):
     """
     validar_archivo_excel(archivo)
     try:
-        contenido = archivo.read()
-        # Segunda lectura con las fórmulas, solo para saber qué celdas no tienen resultado guardado.
-        wb_formulas = openpyxl.load_workbook(io.BytesIO(contenido), read_only=True)
+        wb = abrir_libro_seguro(archivo)
         try:
-            wb = abrir_libro_seguro(io.BytesIO(contenido))
-            try:
-                return _importar_hoja_registro(request, wb, wb_formulas)
-            finally:
-                wb.close()
+            return _importar_hoja_registro(request, wb)
         finally:
-            wb_formulas.close()
+            wb.close()
     except ERRORES_DE_FORMATO as error:
         raise ArchivoExcelNoValido(MENSAJE_PLANTILLA_NO_VALIDA) from error
 
 
-def _formulas_sin_resultado(celdas, formulas):
-    """Columnas con una fórmula cuyo resultado no está guardado en el archivo: se leen vacías.
+class _LectorDeFormulas(WorkSheetParser):
+    """Anota las celdas con una fórmula cuyo resultado no está guardado: se leen vacías.
 
-    El tipo «str» distingue la fórmula cuyo resultado guardado es un texto vacío, que es válida.
+    Un texto vacío guardado (t="str" con la etiqueta <v>) sí es un resultado. openpyxl entrega
+    ambos casos como None, por eso se mira la celda del XML.
     """
-    return {indice for indice, (celda, formula) in enumerate(zip(celdas, formulas))
-            if formula is not None and celda.value is None and celda.data_type != 'str'}
+
+    def __init__(self, origen, textos):
+        super().__init__(origen, textos, data_only=True)
+        self.sin_resultado = {}  # número de fila -> columnas (índice 0)
+
+    def parse_cell(self, element):
+        celda = super().parse_cell(element)
+        if celda['value'] is None and element.find(FORMULA_TAG) is not None:
+            if element.find(VALUE_TAG) is None or element.get('t') != 'str':
+                self.sin_resultado.setdefault(celda['row'], set()).add(celda['column'] - 1)
+        return celda
 
 
-def _importar_hoja_registro(request, wb, wb_formulas):
+def _formulas_sin_resultado(hoja):
+    with hoja._get_source() as origen:
+        lector = _LectorDeFormulas(origen, hoja._shared_strings)
+        for _ in lector.parse():
+            pass
+    return lector.sin_resultado
+
+
+def _importar_hoja_registro(request, wb):
     # Utilidades compartidas con la Consola PIF; se importan aquí para no crear un ciclo
     # con views.py, que a su vez importa este servicio dentro de sus funciones.
     from apps.capacitaciones.views import _obtener_o_crear_docente, resolver_area_pif, resolver_proyecto_pif
@@ -395,10 +408,9 @@ def _importar_hoja_registro(request, wb, wb_formulas):
     eventos_sin_columna = _eventos_con_gastos_sin_columna(wb)
     # Mismo orden que la consola: primero el turno de proyectos y después el contador de códigos.
     esperar_turno_de_alta()
-    filas = zip(ws.iter_rows(min_row=2), wb_formulas[sheet_name].iter_rows(min_row=2, values_only=True))
-    for numero_fila, (celdas, formulas) in enumerate(filas, start=2):
-        row = tuple(celda.value for celda in celdas)
-        sin_resultado = _formulas_sin_resultado(celdas, formulas)
+    formulas = _formulas_sin_resultado(ws)
+    for numero_fila, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+        sin_resultado = formulas.get(numero_fila, set())
         if not any(row) and not sin_resultado:
             continue
         row = tuple(desanitizar_celda(valor) for valor in completar_fila(row, len(ENCABEZADOS_REGISTRO)))
@@ -406,12 +418,11 @@ def _importar_hoja_registro(request, wb, wb_formulas):
         nombre_evento = _texto(row[5])
         fila = _Fila(numero_fila, row)
 
-        # Antes de decidir si es una nota: sin el tipo o el nombre calculados, parecería serlo.
-        fila.comprobar_formulas(sin_resultado & {COLUMNA_TIPO, COLUMNA_NOMBRE})
-        if not tipo and not nombre_evento:
-            continue
-        if not tipo and nombre_evento:
-            notas_omitidas += 1
+        # Antes de decidir si es una nota: sin el tipo calculado, un evento parecería serlo.
+        fila.comprobar_formulas(sin_resultado & {COLUMNA_TIPO})
+        if not tipo:
+            if nombre_evento or COLUMNA_NOMBRE in sin_resultado:
+                notas_omitidas += 1
             continue
 
         fecha_val = row[7]

@@ -91,12 +91,31 @@ class CeroNoBorraGastosRealesTests(BaseGastos):
         self.assertEqual(gasto.descripcion, INSTITUCIONAL)
 
     def test_el_costo_publicado_si_se_quita(self):
-        for ejecutado, descripcion in ((300, INSTITUCIONAL), (300, None), (0, None)):
+        for ejecutado, descripcion in ((300, INSTITUCIONAL), (300, None), (0, INSTITUCIONAL)):
             with self.subTest(ejecutado=ejecutado, descripcion=descripcion):
                 self.cap.gastos.all().delete()
                 self.otro_gasto('Otro', 300, ejecutado, estado='Planificado', descripcion=descripcion)
                 self.assertEqual(self.guardar_montos().status_code, 200)
                 self.assertFalse(self.cap.gastos.exists())
+
+    def test_la_consola_no_cambia_el_planificado_de_un_otro_real(self):
+        casos = ((200, 0, {'estado': 'Comprometido'}), (200, 0, {'estado': 'Planificado'}),
+                 (200, 0, {'estado': 'Planificado', 'descripcion': 'Imprenta'}),
+                 (200, 0, {'estado': 'Comprometido', 'descripcion': INSTITUCIONAL}),
+                 (200, 100, {}), (200, 100, {'estado': 'Planificado', 'descripcion': INSTITUCIONAL}))
+        for planificado, ejecutado, extra in casos:
+            for valor in (0, 100, 120):
+                with self.subTest(ejecutado=ejecutado, extra=extra, valor=valor):
+                    self.cap.gastos.all().delete()
+                    gasto = self.otro_gasto('Otro', planificado, ejecutado, **extra)
+                    response = self.guardar_montos(costo_publicado=valor)
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertIn('administración de gastos', response.json()['message'])
+                    gasto.refresh_from_db()
+                    self.assertEqual((gasto.monto_planificado, gasto.monto_ejecutado), (planificado, ejecutado))
+                    self.assertEqual(self.cap.gastos.count(), 1)
+                    self.assertEqual(self.guardar_montos(costo_publicado=planificado, inv_honorarios=20).status_code,
+                                     200)  # lo demás sí se edita
 
     def test_un_otro_cancelado_o_comprometido_cuenta_aunque_lleve_la_descripcion_institucional(self):
         for estado, total in (('Cancelado', 170), ('Comprometido', 170), ('Ejecutado', 20), ('Planificado', 20)):
@@ -176,6 +195,25 @@ class ExcelTests(BaseGastos):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual((response.json()['imported_count'], response.json()['skipped_notes']), (1, 1))
 
+    def test_un_pie_de_totales_con_el_rotulo_calculado_se_omite(self):
+        response = self.importar(fila_registro('Buena'), fila_registro('=A1', col0=None, col16='=SUM(Q2:Q2)'))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()['imported_count'], response.json()['skipped_notes']), (1, 1))
+
+    def test_una_formula_de_texto_sin_valor_no_es_un_resultado_vacio(self):
+        for valor, estado in ((None, 400), ('', 200), ('Taller', 200)):
+            with self.subTest(valor=valor):
+                contenido = libro_registro([fila_registro('Buena'), fila_registro('Calculada', col0='=A2')])
+                contenido = self.con_resultados(contenido, {'A3': (' t="str"', valor)})
+                self.client.force_login(self.admin)
+                response = self.client.post(reverse('capacitaciones:importar_excel_pif'),
+                                            {'excel_file': SimpleUploadedFile('pif.xlsx', contenido)})
+                self.assertEqual(response.status_code, estado, response.content)
+                if estado == 400:
+                    self.assertIn('Fila 3, columna 1:', response.json()['message'])
+                else:
+                    self.assertEqual(response.json()['skipped_notes'], 0 if valor else 1)
+
     @skipUnless(connection.features.has_select_for_update, 'La base no admite SELECT FOR UPDATE')
     def test_la_importacion_toma_el_turno_de_proyectos_antes_que_el_de_codigos(self):
         with CaptureQueriesContext(connection) as ctx:
@@ -210,8 +248,9 @@ class ExcelTests(BaseGastos):
                 if parte.filename == 'xl/worksheets/sheet1.xml':
                     texto = datos.decode('utf-8')
                     for celda, (tipo, valor) in celdas.items():
+                        guardado = '' if valor is None else f'<v>{valor}</v>'
                         texto, n = re.subn(rf'<c r="{celda}"[^>]*>(<f>.*?</f>)<v\s*/?>(</v>)?</c>',
-                                           rf'<c r="{celda}"{tipo}>\g<1><v>{valor}</v></c>', texto)
+                                           rf'<c r="{celda}"{tipo}>\g<1>{guardado}</c>', texto)
                         self.assertEqual(n, 1, celda)
                     datos = texto.encode('utf-8')
                 destino.writestr(parte.filename, datos)

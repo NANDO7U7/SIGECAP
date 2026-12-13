@@ -49,7 +49,7 @@ from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Provee
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
 from apps.costos.totales import (
-    DESCRIPCION_COSTO_PUBLICADO, es_copia_del_costo_publicado, gasto_documentado, total_invertido,
+    DESCRIPCION_COSTO_PUBLICADO, editable_como_costo_publicado, es_copia_del_costo_publicado, total_invertido,
 )
 
 logger = logging.getLogger(__name__)
@@ -1062,10 +1062,10 @@ def _guardar_gastos_pif(cap, montos):
     - Varios gastos, o uno cancelado: se rechaza y se corrige en Django Admin.
     - Estado: al registrar un ejecutado donde no había pasa a Ejecutado.
     - Los rubros sin campo en la consola nunca se tocan.
-    - Cero solo quita el costo publicado: un gasto ejecutado, con comprobante o con descripción
-      propia no se borra ni se pone en cero desde la consola.
-    - «Otro»: el costo publicado es el planificado. Un ejecutado propio nunca se cambia
-      ni se borra; si el costo publicado va a coincidir con él, pasa a un registro aparte.
+    - Cero solo quita el costo publicado: ningún otro gasto se borra ni se pone en cero
+      desde la consola.
+    - «Otro»: solo se cambia o se quita el registro del costo publicado
+      (editable_como_costo_publicado). Si es un gasto real se rechaza.
     """
     gastos = list(cap.gastos.select_for_update())
     visibles = importes_visibles_pif(gastos)
@@ -1095,28 +1095,15 @@ def _guardar_gastos_pif(cap, montos):
             gasto.monto_ejecutado = monto
             gasto.save(update_fields=['monto_ejecutado', 'estado'])
             continue
-        if gasto.monto_ejecutado:
-            if gasto.monto_ejecutado == gasto.monto_planificado:
-                # Solo es la copia del costo publicado si está como la guardan la consola y el Excel.
-                if gasto.estado != estado_gasto or gasto_documentado(gasto):
-                    raise ValidationError('El costo publicado está registrado como un gasto real: modifíquelo en la '
-                                          'administración de gastos. No se guardó ningún cambio.')
-            elif monto == gasto.monto_ejecutado:
-                # Iguales en una fila, el gasto real se confundiría con el costo publicado.
-                gasto.monto_planificado = Decimal('0.00')
-                gasto.save(update_fields=['monto_planificado'])
-                GastoCapacitacion.objects.create(
-                    capacitacion=cap, rubro=rubro, monto_planificado=monto, monto_ejecutado=monto,
-                    estado=estado_gasto, descripcion=descripcion)
-                continue
-        if gasto.monto_ejecutado == gasto.monto_planificado:
-            gasto.monto_ejecutado = monto  # copia del costo publicado
-        gasto.monto_planificado = monto
-        if not gasto.monto_planificado and not gasto.monto_ejecutado:
-            if gasto_documentado(gasto):
-                raise _gasto_no_removible(rubro)
+        if not editable_como_costo_publicado(gasto):
+            raise ValidationError('El costo publicado está registrado como un gasto real: modifíquelo en la '
+                                  'administración de gastos. No se guardó ningún cambio.')
+        if not monto:
             gasto.delete()  # cero = sin costo publicado
             continue
+        if gasto.monto_ejecutado:
+            gasto.monto_ejecutado = monto  # copia del costo publicado
+        gasto.monto_planificado = monto
         gasto.save(update_fields=['monto_planificado', 'monto_ejecutado'])
 
 

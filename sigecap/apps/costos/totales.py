@@ -40,6 +40,18 @@ def es_copia_del_costo_publicado(gasto):
                  or (gasto.estado == 'Ejecutado' and _es_descripcion_institucional(gasto))))
 
 
+def editable_como_costo_publicado(gasto):
+    """Registro «Otro» del costo publicado, el único que la consola puede cambiar o quitar.
+
+    Es la copia que guardan la consola y el Excel, o uno en Planificado con la descripción
+    institucional y nada ejecutado. Cualquier otro puede ser un gasto real y se edita en Django Admin.
+    """
+    return gasto.estado == 'Planificado' and (
+        es_copia_del_costo_publicado(gasto)
+        or (gasto.rubro == 'Otro' and not gasto.monto_ejecutado and _es_descripcion_institucional(gasto)
+            and not gasto_documentado(gasto)))
+
+
 def total_invertido(gastos):
     """Total de una capacitación a partir de sus gastos."""
     gastos = list(gastos)
