@@ -6,6 +6,7 @@ from django.db import transaction
 from apps.core.admin_edicion import BloqueoEdicionAdmin
 from apps.core.admin_proyectos import ProyectoSinMontosAdmin
 
+from .forms import EvidenciaAdminForm
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
 from .reglas import (
     DEPENDIENTES_CAPACITACION, MENSAJE_HISTORIAL, ConHistorial, comprobar_eliminacion, inscripciones_vigentes,
@@ -37,6 +38,8 @@ class ParticipacionInline(ParticipacionSinAcreditacionAdmin, admin.TabularInline
 
 class EvidenciaInline(admin.TabularInline):
     model = Evidencia
+    form = EvidenciaAdminForm
+    fields = ('tipo_evidencia', 'archivo', 'descripcion')
     extra = 1
 
 
@@ -52,9 +55,11 @@ class EncuestaSatisfaccionForm(forms.ModelForm):
         participante = self.cleaned_data.get('participante')
         capacitacion = self.cleaned_data.get('capacitacion')
         cambia = self.instance._state.adding or {'capacitacion', 'participante'} & set(self.changed_data)
-        if participante and capacitacion and cambia \
-                and not inscripciones_vigentes(capacitacion).filter(persona=participante).exists():
-            self.add_error('participante', 'El participante no tiene una inscripción vigente en la capacitación.')
+        if participante and capacitacion and cambia:
+            if not capacitacion._state.adding:
+                bloquear_capacitacion(capacitacion.pk)  # la retirada espera a que se guarde la encuesta
+            if not inscripciones_vigentes(capacitacion).filter(persona=participante).exists():
+                self.add_error('participante', 'El participante no tiene una inscripción vigente en la capacitación.')
         return datos
 
 
@@ -148,6 +153,8 @@ class ParticipacionAdmin(ParticipacionSinAcreditacionAdmin, admin.ModelAdmin):
 
 @admin.register(Evidencia)
 class EvidenciaAdmin(admin.ModelAdmin):
+    form = EvidenciaAdminForm
+    readonly_fields = ('nombre_original', 'tamano_bytes', 'mime_type')
     list_display = ('nombre_original', 'tipo_evidencia', 'capacitacion', 'tamano_bytes', 'created_at')
     list_filter = ('tipo_evidencia', 'created_at')
     search_fields = ('nombre_original', 'capacitacion__codigo', 'capacitacion__nombre')

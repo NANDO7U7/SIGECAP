@@ -16,6 +16,7 @@ Defensas de entrada (OWASP «Unrestricted File Upload» y XML External Entities)
 El XML lo analiza defusedxml (openpyxl lo usa automáticamente si está instalado), que
 rechaza DTD con entidades (XXE, «billion laughs»).
 """
+import io
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -118,7 +119,9 @@ RUBROS_IMPORTACION = (
 HOJA_GASTOS_SIN_COLUMNA = 'Gastos sin columna'
 ENCABEZADOS_GASTOS_SIN_COLUMNA = [
     'Evento', 'Fecha', 'Rubro', 'Planificado (USD)', 'Ejecutado (USD)', 'Estado', 'Comprobante', 'Descripción',
+    'TOTAL del evento (USD)',
 ]
+COLUMNA_HORAS = 9
 COLUMNA_COSTO_PUBLICADO = 15
 COLUMNA_TOTAL = 21
 
@@ -199,12 +202,13 @@ def abrir_libro_seguro(archivo):
     return openpyxl.load_workbook(archivo, read_only=True, data_only=True)
 
 
-def validar_dimensiones_hoja(hoja):
+def validar_dimensiones_hoja(hoja, max_filas=None):
     """Primera pasada, antes de escribir nada: filas con datos y ancho de las filas.
 
     En read_only cada fila llega con el ancho que declara la hoja (<dimension>), por lo
     que una hoja que declara miles de columnas se rechaza en la primera fila.
     """
+    max_filas = MAX_FILAS if max_filas is None else max_filas
     filas_con_datos = 0
     for recorridas, fila in enumerate(hoja.iter_rows(values_only=True), start=1):
         if len(fila) > MAX_COLUMNAS:
@@ -212,9 +216,9 @@ def validar_dimensiones_hoja(hoja):
                 f'La hoja «{hoja.title}» supera el máximo de {MAX_COLUMNAS} columnas.')
         if any(valor not in (None, '') for valor in fila):
             filas_con_datos += 1
-        if filas_con_datos > MAX_FILAS or recorridas > MAX_FILAS_RECORRIDAS:
+        if filas_con_datos > max_filas or recorridas > MAX_FILAS_RECORRIDAS:
             raise ArchivoExcelNoValido(
-                f'La hoja «{hoja.title}» supera el máximo de {MAX_FILAS} filas. '
+                f'La hoja «{hoja.title}» supera el máximo de {max_filas} filas. '
                 'Divida el archivo e impórtelo por partes.')
 
 
@@ -255,13 +259,44 @@ def _clave_evento(nombre, fecha):
 
 
 def _eventos_con_gastos_sin_columna(wb):
-    """Eventos de la hoja de detalle que añade la exportación; vacío si el libro no la trae."""
+    """Eventos de la hoja de detalle que añade la exportación, con su TOTAL: {clave: {totales}}.
+
+    Vacío si el libro no la trae. Solo sirve para avisar, así que admite más filas que «Registro».
+    """
     if HOJA_GASTOS_SIN_COLUMNA not in wb.sheetnames:
-        return set()
+        return {}
     hoja = wb[HOJA_GASTOS_SIN_COLUMNA]
-    validar_dimensiones_hoja(hoja)
-    return {_clave_evento(*map(desanitizar_celda, completar_fila(fila, 2)[:2]))
-            for fila in hoja.iter_rows(min_row=2, values_only=True) if any(fila)}
+    validar_dimensiones_hoja(hoja, MAX_FILAS_RECORRIDAS)
+    columnas = len(ENCABEZADOS_GASTOS_SIN_COLUMNA)
+    eventos = {}
+    for fila in hoja.iter_rows(min_row=2, values_only=True):
+        if any(fila):
+            fila = completar_fila(fila, columnas)
+            clave = _clave_evento(*map(desanitizar_celda, fila[:2]))
+            eventos.setdefault(clave, set()).add(_importe_celda(fila[columnas - 1]))
+    return eventos
+
+
+def _importe_celda(valor):
+    """Importe redondeado de una celda numérica; None si está vacía o no es un número."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    return round(float(valor), 2)
+
+
+def _filas_de_eventos(filas_por_clave, eventos):
+    """Filas de «Registro» que corresponden a eventos de la hoja de detalle.
+
+    Varios eventos pueden compartir nombre y fecha: se distinguen por su TOTAL y, si no basta,
+    se avisa de todos.
+    """
+    resultado = set()
+    for clave, filas in filas_por_clave.items():
+        totales = eventos[clave]
+        coinciden = [numero for numero, total in filas if total in totales]
+        distinguibles = None not in totales and len(coinciden) >= len(totales)
+        resultado.update(coinciden if distinguibles else (numero for numero, _ in filas))
+    return resultado
 
 
 def _texto(valor, por_defecto=''):
@@ -292,6 +327,8 @@ class _Fila:
     def horas(self, columna):
         """Vacío o cero: 8 horas, como siempre. Menos de una hora cuenta como una."""
         try:
+            if isinstance(self.valores[columna], bool):
+                raise TypeError
             horas = float(self.valores[columna] or 8)
         except (TypeError, ValueError, OverflowError):
             horas = -1
@@ -308,16 +345,31 @@ def importar_registro_pif(request, archivo):
     """
     validar_archivo_excel(archivo)
     try:
-        wb = abrir_libro_seguro(archivo)
+        contenido = archivo.read()
+        # Segunda lectura con las fórmulas, solo para saber qué celdas no tienen resultado guardado.
+        wb_formulas = openpyxl.load_workbook(io.BytesIO(contenido), read_only=True)
         try:
-            return _importar_hoja_registro(request, wb)
+            wb = abrir_libro_seguro(io.BytesIO(contenido))
+            try:
+                return _importar_hoja_registro(request, wb, wb_formulas)
+            finally:
+                wb.close()
         finally:
-            wb.close()
+            wb_formulas.close()
     except ERRORES_DE_FORMATO as error:
         raise ArchivoExcelNoValido(MENSAJE_PLANTILLA_NO_VALIDA) from error
 
 
-def _importar_hoja_registro(request, wb):
+def _formulas_sin_resultado(celdas, formulas):
+    """Columnas con una fórmula cuyo resultado no está guardado en el archivo: se leen vacías.
+
+    El tipo «str» distingue la fórmula cuyo resultado guardado es un texto vacío, que es válida.
+    """
+    return {indice for indice, (celda, formula) in enumerate(zip(celdas, formulas))
+            if formula is not None and celda.value is None and celda.data_type != 'str'}
+
+
+def _importar_hoja_registro(request, wb, wb_formulas):
     # Utilidades compartidas con la Consola PIF; se importan aquí para no crear un ciclo
     # con views.py, que a su vez importa este servicio dentro de sus funciones.
     from apps.capacitaciones.views import _obtener_o_crear_docente, resolver_area_pif, resolver_proyecto_pif
@@ -328,10 +380,13 @@ def _importar_hoja_registro(request, wb):
 
     importadas = 0
     notas_omitidas = 0
-    filas_sin_desglose = []
+    filas_sin_desglose = set()
+    filas_por_clave = {}
     eventos_sin_columna = _eventos_con_gastos_sin_columna(wb)
-    for numero_fila, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
-        if not row or not any(row):
+    filas = zip(ws.iter_rows(min_row=2), wb_formulas[sheet_name].iter_rows(min_row=2, values_only=True))
+    for numero_fila, (celdas, formulas) in enumerate(filas, start=2):
+        row = tuple(celda.value for celda in celdas)
+        if not any(row):
             continue
         row = tuple(desanitizar_celda(valor) for valor in completar_fila(row, len(ENCABEZADOS_REGISTRO)))
         tipo = _texto(row[0])
@@ -353,6 +408,11 @@ def _importar_hoja_registro(request, wb):
 
         # Todo se valida antes de escribir la fila; un error rechaza el archivo completo.
         fila = _Fila(numero_fila, row)
+        sin_resultado = _formulas_sin_resultado(celdas, formulas)
+        for columna in (COLUMNA_HORAS, *(c for c, _, _ in RUBROS_IMPORTACION)):
+            if columna in sin_resultado:
+                raise fila.error(columna, 'la fórmula no tiene un resultado guardado. Abra el archivo en Excel, '
+                                          'guárdelo y vuelva a importarlo.')
         fila.texto(0, TipoModalidad, 'tipo', 'el tipo')
         fila.texto(5, Capacitacion, 'nombre', 'el nombre del evento')
         modalidad = fila.texto(4, TipoModalidad, 'modalidad', 'la modalidad', 'Virtual')
@@ -362,7 +422,7 @@ def _importar_hoja_registro(request, wb):
         contacto = fila.texto(2, Proveedor, 'contacto_nombre', 'el contacto')
         localidad = fila.texto(3, Proveedor, 'pais', 'la localidad', 'Nacional')
         lugar = fila.texto(6, Capacitacion, 'lugar_o_enlace', 'el lugar', 'Campus Central')
-        horas = fila.horas(9)
+        horas = fila.horas(COLUMNA_HORAS)
         unidades, nombres, puestos = fila.lista(12), fila.lista(10), fila.lista(11)
         for unidad in unidades:
             fila.comprobar_largo(12, unidad, Facultad, 'nombre', 'el nombre de una unidad')
@@ -429,9 +489,12 @@ def _importar_hoja_registro(request, wb):
                 and not request.user.has_perm('costos.add_gastocapacitacion'):
             raise PermissionDenied
 
-        if _total_sin_desglosar(row[COLUMNA_TOTAL], montos) \
-                or _clave_evento(nombre_evento, row[7]) in eventos_sin_columna:
-            filas_sin_desglose.append(numero_fila)
+        # Sin el resultado de la fórmula del TOTAL no se sabe si falta algún gasto: también se avisa.
+        if COLUMNA_TOTAL in sin_resultado or _total_sin_desglosar(row[COLUMNA_TOTAL], montos):
+            filas_sin_desglose.add(numero_fila)
+        clave = _clave_evento(nombre_evento, row[7])
+        if clave in eventos_sin_columna:
+            filas_por_clave.setdefault(clave, []).append((numero_fila, _importe_celda(row[COLUMNA_TOTAL])))
 
         for columna, rubro, estado in RUBROS_IMPORTACION:
             monto = montos[columna]
@@ -443,8 +506,9 @@ def _importar_hoja_registro(request, wb):
 
         importadas += 1
 
+    filas_sin_desglose |= _filas_de_eventos(filas_por_clave, eventos_sin_columna)
     return ResultadoImportacion(importadas=importadas, notas_omitidas=notas_omitidas,
-                                filas_sin_desglose=tuple(filas_sin_desglose))
+                                filas_sin_desglose=tuple(sorted(filas_sin_desglose)))
 
 
 def sanitizar_celda(valor):
@@ -515,7 +579,7 @@ def construir_libro_pif(user, *, anio=None):
         if ver_montos:
             sin_columna += [
                 [data['nombre_evento'], data['fecha_inicio'], g.rubro, g.monto_planificado, g.monto_ejecutado,
-                 g.estado, g.numero_comprobante, g.descripcion]
+                 g.estado, g.numero_comprobante, g.descripcion, data['total_invertido']]
                 for g in c.gastos.all() if _sin_columna(g)]
         ws_reg.append(_fila_segura([
             data['tipo'],
@@ -569,8 +633,8 @@ def construir_libro_pif(user, *, anio=None):
         ws_gastos.append(_fila_segura(ENCABEZADOS_GASTOS_SIN_COLUMNA))
         for fila in sin_columna:
             ws_gastos.append(_fila_segura(fila))
-        for fila in ws_gastos.iter_rows(min_row=2, min_col=4, max_col=5):
-            for cell in fila:
+        for fila in ws_gastos.iter_rows(min_row=2):
+            for cell in (fila[3], fila[4], fila[-1]):
                 cell.number_format = USD_EXCEL_FORMAT
         hojas.append(ws_gastos)
 

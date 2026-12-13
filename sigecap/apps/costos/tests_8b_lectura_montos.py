@@ -121,7 +121,7 @@ class ReimportarExcelTests(BaseLectura):
         self.gasto('Otro', 100, 150, descripcion='Imprenta')
         self.gasto(MATERIALES, 5, 5)
         hoja = self.libro()['Gastos sin columna']
-        filas = sorted(tuple(c.value for c in fila)[2:] for fila in hoja.iter_rows(min_row=2))
+        filas = sorted(tuple(c.value for c in fila)[2:-1] for fila in hoja.iter_rows(min_row=2))
         self.assertEqual(filas, [(CERTIFICACION, 80, 75, 'Ejecutado', 'F-3', '\'=HYPERLINK("http://x")'),
                                  ('Otro', 100, 150, 'Ejecutado', None, 'Imprenta')])
 

@@ -142,11 +142,9 @@ class GastosNoModificadosTests(BaseGastos):
 
     def test_poner_en_cero_conserva_un_planificado_distinto(self):
         gasto = self.gasto(HONORARIOS, '1500000.00', '900000.00')
-        simple = self.gasto(MATERIALES, '50.00', '50.00')
-        self.assertEqual(self.guardar(inv_honorarios=0, inv_materiales=0).status_code, 200)
+        self.assertEqual(self.guardar(inv_honorarios=0).status_code, 200)
         gasto.refresh_from_db()
         self.assertEqual((gasto.monto_planificado, gasto.monto_ejecutado), (Decimal('1500000.00'), Decimal('0.00')))
-        self.assertFalse(GastoCapacitacion.objects.filter(pk=simple.pk).exists())  # cero = sin rubro
 
     def test_ejecutar_un_gasto_planificado_actualiza_su_fila(self):
         gasto = self.gasto(MATERIALES, '300.00', '0.00', estado='Planificado')

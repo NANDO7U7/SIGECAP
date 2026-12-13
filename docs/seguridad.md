@@ -160,7 +160,7 @@ sección siguiente.
 | Retirar participantes de un curso | `capacitaciones.change_capacitacion`. **Excepción institucional deliberada** (decisión D7 de la Tarea 8b): no se exige `change_participacion`. La retirada es lógica (estado Cancelado), conserva el historial y respeta las acreditaciones y el bloqueo del curso. |
 | Eliminar evidencias | `capacitaciones.change_capacitacion` y `capacitaciones.delete_evidencia` (D6), en la web y en Django Admin. El archivo se borra después de confirmar la transacción. |
 | Eliminar capacitaciones (web, API PIF y Django Admin) | `capacitaciones.delete_capacitacion` y, si los tiene, el permiso de borrar lo que cae en cascada: `costos.delete_gastocapacitacion`, `capacitaciones.delete_encuestasatisfaccion` y `capacitaciones.delete_evidencia` (D9). Si falta alguno se rechaza toda la operación. Con inscripciones, la capacitación se conserva. Django Admin repite la comprobación con la fila bloqueada, también en la acción masiva. |
-| Responder encuestas (web y Django Admin) | `capacitaciones.add_encuestasatisfaccion`. La encuesta es anónima o de alguien con inscripción vigente en la capacitación (D14): una inscripción cancelada no la habilita. Las encuestas ya guardadas se conservan y se pueden corregir. |
+| Responder encuestas (web y Django Admin) | `capacitaciones.add_encuestasatisfaccion`. La encuesta es anónima o de alguien con inscripción vigente en la capacitación (D14): una inscripción cancelada no la habilita. Se comprueba con la capacitación bloqueada, la misma fila que bloquea la retirada. Las encuestas ya guardadas se conservan y se pueden corregir. |
 | Gastos y presupuestos anuales en Django Admin | Además del permiso del modelo, `costos.view_gastocapacitacion`: sin él no se listan, abren ni escriben. Escribir un presupuesto anual exige `puede_editar_montos`, como el de un proyecto. |
 | PIF: guardar e importar | Alta exige `add_capacitacion`, edición `change_capacitacion`, eliminación `delete_capacitacion`. Un ID de edición inexistente no se convierte en un alta. Todo el payload se valida antes de escribir (`apps/capacitaciones/entrada_pif.py`); un dato mal formado responde 400 sin cambios. Sin código de proyecto, la capacitación queda sin proyecto; un código desconocido da de alta el proyecto, en el PIF y en el Excel, si el usuario es staff con `catalogos.add_proyecto` (403 y reversión completa si no), con el presupuesto no registrado (D13-A y D13-B). |
 | PIF: montos al guardar | Si el payload trae algún campo de montos se exige `costos.view_gastocapacitacion` y `costos.add/change/delete_gastocapacitacion` (403 sin alguno de los cuatro y sin consultar los gastos, aunque los importes sean cero) y deben venir los seis rubros (400 si falta alguno). Se validan antes de escribir (ver «Validación de montos») y solo cambian los rubros cuyo importe difiere del guardado (ver «Gastos al guardar en la Consola PIF»). Sin campos de montos, los gastos se conservan intactos. La consola solo envía montos a quien puede editarlos y, en una edición, solo si cambió alguno. |
@@ -251,12 +251,14 @@ Supuestos: las horas, la satisfacción y el número de participantes no son
 montos; el presupuesto aprobado por proyecto sí lo es. Editar montos exige
 además los permisos de escritura de costos (ver «PIF: montos al guardar»).
 
-Un código identifica a un solo proyecto sin distinguir mayúsculas
-(`apps/catalogos/codigos_proyecto.py`). El PIF y el Excel buscan primero el código exacto y
-después sin distinguirlas; los proyectos nuevos se guardan en mayúsculas. El catálogo y Django
-Admin no admiten otro proyecto que solo difiera en eso. Si ya existían varios, no se fusionan:
+Un código identifica a un solo proyecto sin distinguir mayúsculas, con o sin acento, ni
+espacios sobrantes (`apps/catalogos/codigos_proyecto.py`). El PIF y el Excel buscan primero el
+código exacto y después el equivalente; los proyectos nuevos se guardan en mayúsculas. El
+catálogo y Django Admin no admiten otro proyecto que solo difiera en eso. Las altas y los
+cambios de código esperan un mismo turno (fila `PROYECTO` de `contadores_codigo`), así dos
+simultáneos no crean el mismo código; la base por sí sola solo impide el código idéntico. Si ya existían varios, no se fusionan:
 un código que no coincida exactamente con ninguno responde 400, salvo que uno de ellos sea el
-que ya tiene el evento. Para localizarlos: agrupar `Proyecto` por `Upper('codigo')`.
+que ya tiene el evento. Para localizarlos: agrupar los proyectos por `clave_codigo(p.codigo)`.
 
 Un proyecto con capacitaciones o presupuestos anuales no se elimina (`on_delete=PROTECT`,
 migraciones `capacitaciones/0007` y `costos/0003`, que no cambian datos ni columnas): antes,
@@ -325,7 +327,8 @@ declare el cliente:
   (`validar_cambio_proyecto`, en `apps/capacitaciones/reglas.py`), con la fila bloqueada.
 - Django Admin: el gasto no puede cambiar de capacitación ni de rubro, y el
   presupuesto anual no puede cambiar de proyecto ni de año, mientras conserve el
-  importe histórico. La fila se bloquea antes de leerla (`BloqueoEdicionAdmin`).
+  importe histórico. Al guardar, la fila se bloquea y se vuelve a leer antes
+  de validar (`BloqueoEdicionAdmin`).
 - Panel de proyectos: el presupuesto histórico reenviado sin cambios permite
   editar el resto del proyecto. La fila queda bloqueada hasta guardar.
 
@@ -350,16 +353,23 @@ base con bloqueo, y solo escribe las diferencias:
 | Gasto cancelado | Cambiar su importe responde 400 sin cambios: se modifica o reactiva en Django Admin. |
 | Estado del gasto | Registrar un ejecutado donde no había lo pasa a Ejecutado; ponerlo en cero, si conserva un planificado, lo devuelve a Planificado. Corregir el importe no cambia el estado. |
 | Costo publicado (rubro «Otro») | La consola muestra y cambia el planificado. Un ejecutado distinto es un gasto real: la consola nunca lo cambia ni lo borra, y si el costo publicado pasa a coincidir con él, se guarda en un registro aparte. Si ambos son iguales, pero el gasto no está en Planificado o tiene comprobante o descripción propia, cambiarlo responde 400: se modifica en Django Admin. |
-| Importe en cero | Elimina el gasto, salvo que tenga otro importe distinto que la consola no muestra. Si tiene comprobante o descripción propia, responde 400 sin cambios: solo se elimina en Django Admin. |
+| Importe en cero | Solo quita el costo publicado. Un gasto ejecutado, con comprobante o con descripción propia responde 400 sin cambios: se elimina en Django Admin. Si el planificado es distinto del ejecutado, la fila se conserva con su planificado. |
 | Rubros sin campo en la consola (certificación, alquiler) | Nunca se tocan. Su ejecutado cuenta en el total invertido. |
 
 El total invertido es el mismo en la consola, el modal, el Excel y el Dashboard
 (`apps/costos/totales.py`): todo lo ejecutado, también en gastos cancelados, o, si no hay
 nada ejecutado, el costo publicado. La consola y el Excel guardan el costo publicado como
-un gasto «Otro» con planificado y ejecutado iguales, en Planificado y sin documentar, o con
-la descripción «Costo Publicado Institucional»: ese ejecutado no se suma. Cualquier otro
-«Otro» (importes distintos, con comprobante, con descripción propia o en otro estado) es un
-gasto real y sí cuenta.
+un gasto «Otro» con planificado y ejecutado iguales, en Planificado y sin documentar: ese
+ejecutado no se suma. Tampoco si está en Ejecutado con la descripción «Costo Publicado
+Institucional» y sin comprobante, como en los datos de ejemplo. Cualquier otro «Otro»
+(importes distintos, con comprobante, con descripción propia, comprometido, cancelado o
+ejecutado sin esa descripción) es un gasto real y sí cuenta. En otro rubro esa descripción
+no tiene ningún efecto.
+
+Los textos con que Django Admin nombra un gasto o un presupuesto anual no llevan el importe:
+aparecen en confirmaciones de borrado e historiales que puede ver quien no tiene permiso de
+montos. Al confirmar el borrado de una capacitación, Django Admin carga en el servidor los
+gastos que caerían en cascada, pero la página no muestra sus importes.
 
 ### Eliminaciones, archivos y bitácora
 
@@ -370,6 +380,9 @@ gasto real y sí cuenta.
   receptor `post_delete` (`apps/capacitaciones/archivos.py`), que cubre la vista,
   el borrado en cascada, Django Admin y sus acciones masivas. Si la transacción
   se revierte, el archivo queda intacto.
+- Django Admin valida las evidencias con los mismos controles que la web (extensión, firma y
+  tamaño) y toma del archivo el nombre, el tamaño y el tipo. Al reemplazar un archivo, el
+  anterior se borra tras confirmar la transacción.
 - Archivos huérfanos: si el almacenamiento falla después del commit, el registro
   ya no existe y el logger `apps.capacitaciones.archivos` deja un `ERROR` con la
   ruta. Procedimiento: buscar esas entradas en el log, comprobar que ninguna
@@ -425,7 +438,9 @@ en el log (`WARNING`). Importar importes exige
 Cada importe se valida con `apps/core/montos.py`; inscribir participantes nuevos
 exige `capacitaciones.add_participacion`. Los textos más largos que su columna y las
 horas no numéricas, negativas o fuera de rango responden 400 con la fila y la columna; una
-celda de horas vacía o en cero sigue valiendo 8.
+celda de horas vacía o en cero sigue valiendo 8. Una fórmula de horas o de importe sin
+resultado guardado en el archivo también se rechaza, porque se leería como vacía; en el TOTAL
+solo se avisa.
 
 En la exportación, `sanitizar_celda()` antepone `'` a todo texto que empiece por
 `=`, `+`, `-`, `@`, tabulador o retorno de carro (inyección de fórmulas). Números
@@ -439,7 +454,8 @@ La plantilla no tiene columnas para certificación, alquiler ni para un «Otro»
 que sea un gasto real: solo cuentan en el TOTAL. Si los hay, y solo con permiso de montos, la
 exportación añade la hoja «Gastos sin columna» con su detalle. La importación no los crea:
 avisa (`advertencia`) de todas las filas cuyo evento figura en esa hoja o cuyo TOTAL no
-corresponde a sus rubros, para registrarlos en Django Admin. Sin esa hoja, un gasto igual al
+corresponde a sus rubros, para registrarlos en Django Admin. El evento se reconoce por nombre
+y fecha; si varios coinciden, por su TOTAL, y si tampoco basta se avisa de todos. Sin esa hoja, un gasto igual al
 costo publicado no se puede detectar. El Excel no sirve como copia de seguridad de los gastos.
 
 ## seed_users retirado

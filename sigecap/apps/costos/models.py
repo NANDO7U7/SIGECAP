@@ -2,7 +2,6 @@ import uuid
 from django.db import models
 from apps.capacitaciones.models import Capacitacion
 from apps.catalogos.models import Proyecto
-from apps.core.money import format_usd
 
 class PresupuestoAnual(models.Model):
     """Presupuesto anual asignado a la unidad de capacitación o por proyecto."""
@@ -24,7 +23,8 @@ class PresupuestoAnual(models.Model):
 
     def __str__(self):
         proj_name = f" - {self.proyecto.codigo}" if self.proyecto else ""
-        return f"Presupuesto {self.anio}{proj_name}: {format_usd(self.monto_total_asignado)}"
+        # Sin el importe: este texto sale en confirmaciones e historial de Admin sin permiso de montos.
+        return f"Presupuesto {self.anio}{proj_name}"
 
 
 class GastoCapacitacion(models.Model):
@@ -68,4 +68,4 @@ class GastoCapacitacion(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.capacitacion.codigo} - {self.rubro}: {format_usd(self.monto_ejecutado)}"
+        return f"{self.capacitacion.codigo} - {self.rubro}"  # sin el importe, como PresupuestoAnual

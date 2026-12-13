@@ -18,20 +18,26 @@ def _es_descripcion_institucional(gasto):
 
 
 def gasto_documentado(gasto):
-    """Tiene comprobante o una descripción propia: es un gasto real, no una cifra de la consola."""
+    """Tiene comprobante o una descripción propia: es un gasto real, no una cifra de la consola.
+
+    La descripción institucional solo es de la consola en «Otro», el rubro del costo publicado.
+    """
     return bool((gasto.numero_comprobante or '').strip()
-                or ((gasto.descripcion or '').strip() and not _es_descripcion_institucional(gasto)))
+                or ((gasto.descripcion or '').strip()
+                    and not (gasto.rubro == 'Otro' and _es_descripcion_institucional(gasto))))
 
 
 def es_copia_del_costo_publicado(gasto):
     """Gasto «Otro» cuyo ejecutado solo repite el costo publicado y por eso no se suma.
 
-    Es el que guardan la consola y el Excel: importes iguales, sin documentar y en Planificado, o
-    con la descripción institucional. Cualquier otro «Otro» es un gasto real.
+    Es el que guardan la consola y el Excel: importes iguales, sin documentar y en Planificado. Con
+    la descripción institucional también vale en Ejecutado, como lo guardan los datos de ejemplo.
+    Cualquier otro «Otro», incluido el cancelado o comprometido, es un gasto real.
     """
     return (gasto.rubro == 'Otro' and gasto.monto_ejecutado == gasto.monto_planificado
             and not gasto_documentado(gasto)
-            and (gasto.estado == 'Planificado' or _es_descripcion_institucional(gasto)))
+            and (gasto.estado == 'Planificado'
+                 or (gasto.estado == 'Ejecutado' and _es_descripcion_institucional(gasto))))
 
 
 def total_invertido(gastos):

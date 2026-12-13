@@ -296,15 +296,17 @@ class GastosDocumentadosTests(BaseConsola):
                         self.gasto('Otro', planificado, ejecutado, estado='Planificado', **documento)
                         self.assertRechazado(costo_publicado=valor)
 
-    def test_un_gasto_sin_documentar_se_quita_como_siempre(self):
+    def test_sin_documentar_se_quita_el_costo_publicado_pero_no_un_gasto_ejecutado(self):
         for extra in ({}, {'descripcion': ''}, {'descripcion': '  ', 'numero_comprobante': ' '}):
             with self.subTest(extra=extra):
                 self.cap.gastos.all().delete()
                 self.gasto(HONORARIOS, 200, 200, **extra)
                 self.gasto('Otro', 300, 300, estado='Planificado',
                            **{'descripcion': 'Costo publicado institucional', **extra})
-                self.assertEqual(self.guardar(inv_honorarios=0, costo_publicado=0).status_code, 200)
-                self.assertFalse(self.cap.gastos.exists())
+                self.assertRechazado(inv_honorarios=0, costo_publicado=0)
+                self.assertEqual(self.guardar(costo_publicado=0).status_code, 200)
+                self.assertEqual([g.rubro for g in self.cap.gastos.all()], [HONORARIOS])
+                Capacitacion.objects.filter(pk=self.cap.pk).update(nombre='Original')
 
     def test_un_gasto_documentado_se_corrige_y_no_impide_editar_lo_demas(self):
         gasto = self.gasto(HONORARIOS, 200, 200, numero_comprobante='F-1', descripcion='Contrato 12')

@@ -117,10 +117,11 @@ class ExcepcionHistoricaPifTests(Base):
         self.assertEqual(self.cap.gastos.count(), 2)
 
     def test_3_modificar_el_historico_a_un_valor_permitido(self):
-        response = self.guardar({**CEROS, 'codigo_proyecto': 'IGA004', 'inv_honorarios': '900000.00'}, self.cap)
+        response = self.guardar({**CEROS, 'codigo_proyecto': 'IGA004', 'inv_honorarios': '900000.00',
+                                 'inv_materiales': '50.00'}, self.cap)
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(list(self.cap.gastos.values_list('rubro', 'monto_ejecutado')),
-                         [('Inscripción / Honorarios', Decimal('900000.00'))])
+        self.historico.refresh_from_db()
+        self.assertEqual(self.historico.monto_ejecutado, Decimal('900000.00'))
 
     def test_4_a_9_rechazos_conservan_todo(self):
         otra = self.nueva_cap('Otra', proyecto=self.iga004)

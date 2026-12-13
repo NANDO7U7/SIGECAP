@@ -347,11 +347,12 @@ def catalogo_crud_view(request, modelo, accion):
                 fuente = request.POST.get('fuente_financiamiento', '').strip()
                 presupuesto = presupuesto_proyecto(request)
                 if codigo and nombre:
-                    validar_codigo_nuevo(codigo)
-                    obj = Proyecto.objects.create(
-                        codigo=codigo, nombre=nombre, fuente_financiamiento=fuente,
-                        presupuesto_asignado=presupuesto
-                    )
+                    with transaction.atomic():
+                        validar_codigo_nuevo(codigo)
+                        obj = Proyecto.objects.create(
+                            codigo=codigo, nombre=nombre, fuente_financiamiento=fuente,
+                            presupuesto_asignado=presupuesto
+                        )
                     registrar_log(request, 'INSERT', 'proyectos', obj.id, {'codigo': codigo, 'nombre': nombre})
                     messages.success(request, f"Proyecto/Fondo '{nombre}' creado exitosamente.")
             elif accion == 'editar':

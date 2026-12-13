@@ -109,6 +109,9 @@ class GastosPifTests(TestCase):
                 self.assertSinCambios(antes)
 
     def test_seis_campos_validos_sustituyen_todo(self):
+        # Un gasto ejecutado no se quita con un cero desde la consola.
+        self.assertEqual(self.post({**SEIS, 'inv_honorarios': 12.35, 'inv_materiales': '0'}).status_code, 400)
+        self.cap.gastos.filter(rubro='Materiales y Didácticos').delete()
         response = self.post({**SEIS, 'inv_honorarios': 12.35, 'inv_materiales': '0'})
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(self.rubros(), [('Inscripción / Honorarios', Decimal('12.35')),

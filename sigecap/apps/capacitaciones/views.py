@@ -14,7 +14,7 @@ from django.db import IntegrityError, connection, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
-from apps.catalogos.codigos_proyecto import buscar_proyecto
+from apps.catalogos.codigos_proyecto import buscar_proyecto, crear_proyecto
 from apps.core.consultas import contar
 from apps.core.filtros import filtros_por_id
 from apps.core.paginacion import paginar
@@ -639,16 +639,21 @@ def responder_encuesta(request, pk):
             dominio = puntaje_encuesta(request.POST, 'dominio_tema')
             utilidad = puntaje_encuesta(request.POST, 'utilidad_practica')
             materiales = puntaje_encuesta(request.POST, 'materiales_recursos')
-            EncuestaSatisfaccion.objects.create(
-                capacitacion=capacitacion,
-                participante=docente,
-                claridad_facilitador=claridad,
-                dominio_tema=dominio,
-                utilidad_practica=utilidad,
-                materiales_recursos=materiales,
-                aspectos_positivos=aspectos_pos,
-                aspectos_mejora=aspectos_mej,
-            )
+            with transaction.atomic():
+                # La retirada bloquea la misma fila: no puede cancelarse entre comprobar y guardar.
+                bloquear_capacitacion(capacitacion.pk)
+                if docente and not inscripciones_vigentes(capacitacion).filter(persona=docente).exists():
+                    raise ValidationError('La inscripción del participante está cancelada.')
+                EncuestaSatisfaccion.objects.create(
+                    capacitacion=capacitacion,
+                    participante=docente,
+                    claridad_facilitador=claridad,
+                    dominio_tema=dominio,
+                    utilidad_practica=utilidad,
+                    materiales_recursos=materiales,
+                    aspectos_positivos=aspectos_pos,
+                    aspectos_mejora=aspectos_mej,
+                )
             messages.success(request, "¡Muchas gracias! Tu evaluación y retroalimentación han sido registradas exitosamente.")
             
             if docente:
@@ -954,8 +959,7 @@ def resolver_proyecto_pif(request, codigo, actual_id=None):
     proyecto = buscar_proyecto(codigo, actual_id)
     if proyecto is None:
         require_administrative_permission(request.user, 'catalogos.add_proyecto')
-        codigo = codigo.upper()
-        proyecto, _ = Proyecto.objects.only('pk', 'codigo').get_or_create(codigo=codigo, defaults={'nombre': f'Proyecto {codigo}'})
+        proyecto = crear_proyecto(codigo)
     return proyecto
 
 
@@ -1058,7 +1062,8 @@ def _guardar_gastos_pif(cap, montos):
     - Varios gastos, o uno cancelado: se rechaza y se corrige en Django Admin.
     - Estado: al registrar un ejecutado pasa a Ejecutado, y al quitarlo vuelve a Planificado.
     - Los rubros sin campo en la consola nunca se tocan.
-    - Cero quita el rubro, salvo que el gasto tenga comprobante o descripción propia: se rechaza.
+    - Cero solo quita el costo publicado: un gasto ejecutado, con comprobante o con descripción
+      propia no se borra desde la consola.
     - «Otro»: el costo publicado es el gasto con planificado. Un ejecutado propio nunca se cambia
       ni se borra; si el costo publicado va a coincidir con él, pasa a un registro aparte.
     """
@@ -1099,12 +1104,13 @@ def _guardar_gastos_pif(cap, montos):
         visible = campo_visible_pif(rubro)
         otro = 'monto_planificado' if visible == 'monto_ejecutado' else 'monto_ejecutado'
         anterior = getattr(gasto, visible)
+        ejecutado_real = gasto.monto_ejecutado and not es_copia_del_costo_publicado(gasto)
         if getattr(gasto, otro) == anterior:
             setattr(gasto, otro, monto)
         setattr(gasto, visible, monto)
         if not gasto.monto_planificado and not gasto.monto_ejecutado:
-            if gasto_documentado(gasto):
-                raise ValidationError(f'El gasto de «{rubro}» tiene comprobante o descripción: no se puede quitar '
+            if ejecutado_real or gasto_documentado(gasto):
+                raise ValidationError(f'El gasto de «{rubro}» está ejecutado o documentado: no se puede quitar '
                                       'desde la consola. Elimínelo en la administración de gastos. No se guardó '
                                       'ningún cambio.')
             gasto.delete()  # cero = sin rubro
