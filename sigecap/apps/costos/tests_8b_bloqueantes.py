@@ -292,7 +292,7 @@ class FormularioAntiguoTests(BaseGastos):
               querySelectorAll: () => [],
             };
             const currentUser = { can_edit_costos: true, rol: "ADMIN" }, CSRF_TOKEN = "x";
-            let capacitaciones = [], montosIniciales = null;
+            let capacitaciones = [], montosIniciales = null, ejecutadoSinCampo = 0;
             const canEdit = () => true, canCreate = () => true, formatUsd = String;
             const showAlert = () => {}, closeCapacitacionModal = () => {}, renderAll = () => {};
             const cuerpos = [];

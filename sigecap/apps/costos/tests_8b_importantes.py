@@ -1,0 +1,253 @@
+"""Tarea 8b: regresiones de los hallazgos importantes de la auditoría de 70432d5.
+
+Totales de la consola, el modal y el Excel; rubro «Otro»; estado de los gastos; y lecturas o
+filtros del presupuesto del proyecto sin permiso de montos.
+"""
+import json
+import os
+import shutil
+import subprocess
+from datetime import date
+from decimal import Decimal
+from io import BytesIO
+
+from django.contrib.auth.models import Permission, User
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from openpyxl import load_workbook
+
+from apps.capacitaciones.entrada_pif import CAMPOS_MONTOS_ENTRADA_PIF
+from apps.capacitaciones.models import Capacitacion
+from apps.capacitaciones.tests_8b_presupuesto import extraer_funcion
+from apps.catalogos.models import AreaFormacion, Proyecto, TipoModalidad
+
+from .models import PresupuestoAnual
+from .tests_8b_bloqueantes import HONORARIOS, MATERIALES, Base, BaseGastos
+
+CERTIFICACION = 'Certificación'
+COLUMNA_TOTAL_EXCEL = 22
+
+
+class BaseConsola(BaseGastos):
+    def guardar(self, **cambios):
+        """Edición con datos vigentes, tal como la envía la consola."""
+        evento = self.evento()
+        originales = {campo: evento[campo] for campo in CAMPOS_MONTOS_ENTRADA_PIF}
+        payload = {'id': evento['id'], 'nombre_evento': 'Renombrado', 'codigo_proyecto': 'IGA004',
+                   **originales, **cambios, 'montos_originales': originales}
+        return self.client.post(reverse('capacitaciones:guardar_pif'), json.dumps(payload),
+                                content_type='application/json')
+
+    def importes(self, gasto):
+        gasto.refresh_from_db()
+        return gasto.monto_planificado, gasto.monto_ejecutado, gasto.estado
+
+
+class TotalesCoherentesTests(BaseConsola):
+    def total_modal(self, evento):
+        """Abre el modal real de edición con el JSON de la consola y devuelve su total."""
+        if shutil.which('node') is None:
+            if os.environ.get('SIGECAP_EXIGIR_NODE') == '1':
+                self.fail('SIGECAP_EXIGIR_NODE=1 y Node.js no está disponible.')
+            self.skipTest('Node.js no está disponible.')
+        html = self.client.get(reverse('capacitaciones:sistema_gestion')).content.decode()
+        funciones = '\n'.join(extraer_funcion(html, nombre) for nombre in (
+            'leerMontosFormulario', 'recalcTotalModal', 'openCapacitacionModal'))
+        programa = """
+            const campos = {};
+            const document = { getElementById: id => (campos[id] ||= {
+              value: "0", options: [], classList: { add() {}, remove() {} }, querySelector: () => null, add() {}, reset() {},
+            }) };
+            class Option { constructor() { this.dataset = {}; } }
+            const canEdit = () => true, canCreate = () => true, addAsistenteRow = () => {};
+            const formatUsd = n => Number(n).toFixed(2);
+            const capacitaciones = [EVENTO];
+            let montosIniciales = null, ejecutadoSinCampo = 0;
+            FUNCIONES
+            openCapacitacionModal(capacitaciones[0].id);
+            const edicion = campos.fTotalCalculado.textContent;
+            for (const id of ["fCostoPub", "fInvHon", "fInvMat", "fViatAlim", "fGastTrans", "fGastAloj"]) campos[id].value = "0";
+            openCapacitacionModal();
+            process.stdout.write(JSON.stringify([edicion, campos.fTotalCalculado.textContent]));
+        """.replace('EVENTO', json.dumps(evento)).replace('FUNCIONES', funciones)
+        resultado = subprocess.run(['node', '-'], input=programa, capture_output=True, text=True,
+                                   encoding='utf-8', timeout=60)
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        edicion, alta = json.loads(resultado.stdout)
+        self.assertEqual(alta, '0.00')  # un alta no arrastra los gastos del evento anterior
+        return Decimal(edicion)
+
+    def total_excel(self):
+        response = self.client.get(reverse('capacitaciones:exportar_excel_pif'))
+        self.assertEqual(response.status_code, 200)
+        contenido = b''.join(response.streaming_content) if response.streaming else response.content
+        for hoja in load_workbook(BytesIO(contenido), data_only=True):
+            for fila in hoja.iter_rows(min_row=2, values_only=True):
+                if 'Original' in fila:
+                    return Decimal(str(fila[COLUMNA_TOTAL_EXCEL - 1]))
+        self.fail('El Excel no contiene el evento.')
+
+    def test_consola_modal_y_excel_muestran_el_mismo_total(self):
+        casos = (
+            ([(HONORARIOS, 100, 100), (MATERIALES, 50, 50), (CERTIFICACION, 80, 75)], 225),
+            ([(HONORARIOS, '40.10', '40.10'), (HONORARIOS, '10.20', '10.20')], '50.30'),
+            ([('Otro', 500, 500)], 500),                        # solo costo publicado
+            ([('Otro', 500, 500), (HONORARIOS, 100, 100)], 100),  # el costo publicado no se suma
+            ([('Otro', 100, 150), (HONORARIOS, 100, 100)], 250),  # «Otro» con un ejecutado propio
+            ([('Otro', 100, 100), ('Otro', 0, 20)], 20),
+            ([('Otro', 0, 7)], 7),
+            ([('Otro', 300, 0)], 300),
+            ([], 0),
+        )
+        for gastos, total in casos:
+            with self.subTest(gastos=gastos):
+                self.cap.gastos.all().delete()
+                for gasto in gastos:
+                    self.gasto(*gasto)
+                evento = self.evento()
+                total = Decimal(total)
+                self.assertEqual(Decimal(str(evento['total_invertido'])), total)
+                self.assertEqual(self.total_modal(evento), total)
+                self.assertEqual(self.total_excel(), total)
+
+    def test_sin_permiso_no_llega_el_ejecutado_sin_campo(self):
+        self.gasto(CERTIFICACION, 80, 75)
+        self.assertEqual(self.evento()['ejecutado_sin_campo'], 75)
+        lector = User.objects.create_user('i_lector')
+        lector.user_permissions.add(Permission.objects.get(codename='view_capacitacion'))
+        self.client.force_login(lector)
+        response = self.client.get(reverse('capacitaciones:sistema_gestion'), {'anio': 'todos'})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('CAP-8B-B', response.context['capacitaciones_json'])
+        self.assertNotIn('ejecutado_sin_campo', response.context['capacitaciones_json'])
+
+
+class RubroOtroTests(BaseConsola):
+    def test_guardar_cero_dos_veces_conserva_el_ejecutado(self):
+        for estado in ('Planificado', 'Ejecutado'):
+            with self.subTest(estado=estado):
+                self.cap.gastos.all().delete()
+                gasto = self.gasto('Otro', 100, 150, estado=estado)
+                self.assertEqual(self.evento()['costo_publicado'], 100)
+                for _ in range(2):
+                    self.assertEqual(self.guardar(costo_publicado=0).status_code, 200)
+                    self.assertEqual(self.importes(gasto), (Decimal('0.00'), Decimal('150.00'), estado))
+                    evento = self.evento()
+                    self.assertEqual((evento['costo_publicado'], evento['total_invertido']), (0, 150))
+
+    def test_un_gasto_con_planificado_no_oculta_el_ejecutado_de_otro(self):
+        self.gasto('Otro', 100, 100)
+        self.gasto('Otro', 0, 20)
+        self.gasto(HONORARIOS, 50, 50)
+        evento = self.evento()
+        self.assertEqual((evento['costo_publicado'], evento['total_invertido']), (100, 70))
+
+    def test_publicar_un_costo_conserva_el_ejecutado_existente(self):
+        gasto = self.gasto('Otro', 0, 20)
+        self.assertEqual(self.guardar(costo_publicado=300).status_code, 200)
+        self.assertEqual(self.importes(gasto), (Decimal('300.00'), Decimal('20.00'), 'Ejecutado'))
+
+    def test_costo_publicado_creado_en_la_consola_se_edita_y_se_quita(self):
+        self.assertEqual(self.guardar(costo_publicado=300).status_code, 200)
+        self.assertEqual(self.guardar(costo_publicado=350).status_code, 200)
+        gasto = self.cap.gastos.get()
+        self.assertEqual(self.importes(gasto), (Decimal('350.00'), Decimal('350.00'), 'Planificado'))
+        self.assertEqual(self.guardar(costo_publicado=0).status_code, 200)
+        self.assertFalse(self.cap.gastos.exists())
+
+
+class EstadoDelGastoTests(BaseConsola):
+    def test_un_gasto_cancelado_no_se_modifica_desde_la_consola(self):
+        for rubro, campo, planificado, ejecutado, valor in (
+                (MATERIALES, 'inv_materiales', 300, 0, 280), (MATERIALES, 'inv_materiales', 50, 50, 0),
+                ('Otro', 'costo_publicado', 300, 300, 0)):
+            with self.subTest(rubro=rubro, valor=valor):
+                self.cap.gastos.all().delete()
+                self.gasto(rubro, planificado, ejecutado, estado='Cancelado')
+                self.gasto(HONORARIOS, 10, 10)
+                antes = self.foto()
+                response = self.guardar(**{campo: valor, 'inv_honorarios': 20})
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn('cancelado', response.json()['message'])
+                self.assertEqual(self.foto(), antes)
+                self.cap.refresh_from_db()
+                self.assertEqual(self.cap.nombre, 'Original')
+
+    def test_un_gasto_cancelado_no_impide_editar_lo_demas(self):
+        cancelado = self.gasto(MATERIALES, 300, 0, estado='Cancelado')
+        self.assertEqual(self.guardar(inv_honorarios=20).status_code, 200)
+        self.assertEqual(self.importes(cancelado), (Decimal('300.00'), Decimal('0.00'), 'Cancelado'))
+
+    def test_ejecutar_y_volver_a_cero_vuelve_a_planificado(self):
+        gasto = self.gasto(MATERIALES, 300, 0, estado='Planificado')
+        self.assertEqual(self.guardar(inv_materiales=280).status_code, 200)
+        self.assertEqual(self.importes(gasto), (Decimal('300.00'), Decimal('280.00'), 'Ejecutado'))
+        self.assertEqual(self.guardar(inv_materiales=0).status_code, 200)
+        self.assertEqual(self.importes(gasto), (Decimal('300.00'), Decimal('0.00'), 'Planificado'))
+
+    def test_corregir_un_importe_no_cambia_el_estado(self):
+        gasto = self.gasto(MATERIALES, 300, 280, estado='Comprometido')
+        self.assertEqual(self.guardar(inv_materiales=290).status_code, 200)
+        self.assertEqual(self.importes(gasto), (Decimal('300.00'), Decimal('290.00'), 'Comprometido'))
+
+
+class PresupuestoSinPermisoTests(Base):
+    def usuario(self, nombre, *permisos):
+        user = User.objects.create_user(nombre, is_staff=True)
+        for permiso in permisos:
+            app_label, codename = permiso.split('.', 1)
+            user.user_permissions.add(Permission.objects.get(content_type__app_label=app_label, codename=codename))
+        self.client.force_login(user)
+        return user
+
+    def test_el_admin_no_filtra_por_presupuesto_sin_permiso(self):
+        url = reverse('admin:catalogos_proyecto_changelist')
+        self.usuario('i_catalogo', 'catalogos.view_proyecto')
+        for filtro in ('presupuesto_asignado=7654321.09', 'presupuesto_asignado__gte=1',
+                       'presupuesto_asignado__isnull=0', 'presupuesto_asignado__range=1,9'):
+            with self.subTest(filtro=filtro):
+                self.assertEqual(self.client.get(f'{url}?{filtro}').status_code, 400)
+        response = self.client.get(f'{url}?activo__exact=1&q=IGA')
+        self.assertContains(response, 'IGA004')
+        self.usuario('i_financiero', 'catalogos.view_proyecto', 'costos.view_gastocapacitacion')
+        self.assertEqual(self.client.get(f'{url}?presupuesto_asignado__gte=1').status_code, 200)
+
+    def test_otros_admin_no_filtran_por_el_presupuesto_del_proyecto(self):
+        self.usuario('i_otros', 'capacitaciones.view_capacitacion', 'costos.view_presupuestoanual')
+        for nombre in ('capacitaciones_capacitacion', 'costos_presupuestoanual'):
+            with self.subTest(admin=nombre):
+                url = reverse(f'admin:{nombre}_changelist') + '?proyecto__presupuesto_asignado__gte=1'
+                self.assertEqual(self.client.get(url).status_code, 400)
+
+    def test_borrar_un_proyecto_desde_el_panel_no_lee_su_presupuesto(self):
+        proyecto = Proyecto.objects.create(codigo='PRY-B', nombre='Borrable', presupuesto_asignado=Decimal('98765.43'))
+        self.usuario('i_borra', 'catalogos.delete_proyecto')
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.post(reverse('core:catalogo_crud', args=['proyecto', 'eliminar']),
+                                        {'id': str(proyecto.pk)})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Proyecto.objects.filter(pk=proyecto.pk).exists())
+        self.assertEqual([q['sql'] for q in ctx.captured_queries if 'presupuesto_asignado' in q['sql']], [])
+
+    def test_los_listados_no_hacen_consultas_por_fila(self):
+        self.usuario('i_listado', 'capacitaciones.view_capacitacion', 'costos.view_presupuestoanual')
+
+        def consultas(nombre):
+            with CaptureQueriesContext(connection) as ctx:
+                self.assertEqual(self.client.get(reverse(f'admin:{nombre}_changelist')).status_code, 200)
+            return len(ctx.captured_queries)
+
+        nombres = ('capacitaciones_capacitacion', 'costos_presupuestoanual')
+        PresupuestoAnual.objects.create(anio=2020, monto_total_asignado=1, proyecto=self.proyecto)
+        antes = [consultas(nombre) for nombre in nombres]
+        for n in range(8):
+            area = AreaFormacion.objects.create(codigo=f'A{n}', nombre=f'Área {n}')
+            proyecto = Proyecto.objects.create(codigo=f'P{n}', nombre=f'Proyecto {n}')
+            modalidad = TipoModalidad.objects.create(tipo='Curso', modalidad=f'M{n}')
+            Capacitacion.objects.create(
+                codigo=f'CAP-L{n}', nombre=f'Evento {n}', area_formacion=area, tipo_modalidad=modalidad,
+                proveedor=self.proveedor, proyecto=proyecto, horas_duracion=8,
+                fecha_inicio=date(2026, 3, 1), fecha_fin=date(2026, 3, 1))
+            PresupuestoAnual.objects.create(anio=2021 + n, monto_total_asignado=1, proyecto=proyecto)
+        self.assertEqual([consultas(nombre) for nombre in nombres], antes)

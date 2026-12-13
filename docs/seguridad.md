@@ -241,7 +241,7 @@ plantilla):
 | Dashboard | No se calcula el gasto ejecutado; la tarjeta no se muestra. |
 | Consola PIF | Los eventos llegan sin las claves de montos, `proyectos_json` va vacío y se ocultan la tarjeta de inversión, la columna, la pestaña de presupuesto y la sección de costos del formulario. El presupuesto del proyecto no se consulta (`proyectos_sin_montos`). |
 | Detalle, formularios de capacitación y exportación | No se consultan los gastos ni el presupuesto del proyecto. |
-| Panel, Catálogos y Django Admin (proyectos) | El presupuesto no se consulta ni se envía; la columna y los campos solo existen con permiso (cambio mínimo autorizado en `panel.html`, D12). |
+| Panel, Catálogos y Django Admin (proyectos) | El presupuesto no se consulta ni se envía; la columna y los campos solo existen con permiso (cambio mínimo autorizado en `panel.html`, D12). Tampoco se lee al borrar un proyecto, y Django Admin rechaza (400) los filtros por presupuesto en la URL. |
 | Django Admin (capacitaciones y presupuestos anuales) | El selector, el detalle, el listado, el filtro y la validación del proyecto no consultan su presupuesto (`apps/core/admin_proyectos.py`). |
 | Exportar Excel | Las siete columnas de costos quedan vacías; se conserva el formato de la plantilla para reimportarla. La hoja de participantes nunca lleva montos. |
 
@@ -330,8 +330,16 @@ base con bloqueo, y solo escribe las diferencias:
 | Rubro con un gasto | Se actualiza esa fila; conserva comprobante y descripción. Si planificado y ejecutado eran iguales cambian los dos; si eran distintos, solo el que muestra la consola. |
 | Rubro con varios gastos | La consola muestra la suma. Cambiarla responde 400 sin cambios: se corrigen uno por uno en Django Admin. |
 | Formulario abierto antes de otra edición | La consola envía también los importes que mostraba al abrirse (`montos_originales`). Los que el usuario no cambió quedan como están en la base. Si cambió uno que otra persona también cambió, responde 409 sin guardar nada. |
+| Gasto cancelado | Cambiar su importe responde 400 sin cambios: se modifica o reactiva en Django Admin. |
+| Estado del gasto | Registrar un ejecutado donde no había lo pasa a Ejecutado; ponerlo en cero, si conserva un planificado, lo devuelve a Planificado. Corregir el importe no cambia el estado. |
+| Costo publicado (rubro «Otro») | La consola muestra y cambia el planificado. Un ejecutado distinto se conserva siempre. |
 | Importe en cero | Elimina el gasto, salvo que tenga otro importe distinto que la consola no muestra. |
 | Rubros sin campo en la consola (certificación, alquiler) | Nunca se tocan. Su ejecutado cuenta en el total invertido. |
+
+El total invertido es el mismo en la consola, el modal y el Excel: todo lo ejecutado o, si
+no hay nada ejecutado, el costo publicado. En un gasto «Otro» con planificado y ejecutado
+iguales, que es como la consola y el Excel guardan el costo publicado, el ejecutado no se
+suma; si son distintos, es un gasto real y sí cuenta.
 
 ### Eliminaciones, archivos y bitácora
 
