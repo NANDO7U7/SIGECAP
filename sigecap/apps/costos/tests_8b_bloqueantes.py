@@ -15,7 +15,8 @@ from decimal import Decimal
 from django.apps import apps as global_apps
 from django.contrib.auth.models import Group, Permission, User
 from django.db import connection
-from django.test import TestCase
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -51,8 +52,7 @@ class Base(TestCase):
             fecha_inicio=date(2026, 3, 1), fecha_fin=date(2026, 3, 1))
 
 
-class GastosNoModificadosTests(Base):
-    """H1: solo cambia el rubro cuyo importe cambia; lo demás conserva su fila completa."""
+class BaseGastos(Base):
 
     def gasto(self, rubro, planificado, ejecutado, **extra):
         return GastoCapacitacion.objects.create(
@@ -67,6 +67,10 @@ class GastosNoModificadosTests(Base):
         self.client.force_login(self.admin)
         response = self.client.get(reverse('capacitaciones:sistema_gestion'), {'anio': 'todos'})
         return next(c for c in json.loads(response.context['capacitaciones_json']) if c['id'] == str(self.cap.pk))
+
+
+class GastosNoModificadosTests(BaseGastos):
+    """H1: solo cambia el rubro cuyo importe cambia; lo demás conserva su fila completa."""
 
     def guardar(self, nombre='Renombrado', **cambios):
         """Reenvía los seis montos que muestra la consola, con los cambios indicados."""
@@ -196,7 +200,133 @@ class GastosNoModificadosTests(Base):
         salida = json.loads(resultado.stdout)
         ceros = dict.fromkeys(CAMPOS_MONTOS_ENTRADA_PIF, 0)
         self.assertEqual(salida, {'alta': ceros, 'igual': {}, 'mismoValor': {},
-                                  'cambiado': {**ceros, 'inv_materiales': 12.5}})
+                                  'cambiado': {**ceros, 'inv_materiales': 12.5, 'montos_originales': ceros}})
+
+
+class FormularioAntiguoTests(BaseGastos):
+    """Un formulario abierto antes de otra edición no deshace los importes que cambió otra persona."""
+
+    def setUp(self):
+        super().setUp()
+        self.honorarios = self.gasto(HONORARIOS, '100.00', '100.00')
+        self.materiales = self.gasto(MATERIALES, '50.00', '50.00')
+        evento = self.evento()
+        self.originales = {campo: evento[campo] for campo in CAMPOS_MONTOS_ENTRADA_PIF}
+
+    def otra_edicion(self, gasto, monto):
+        GastoCapacitacion.objects.filter(pk=gasto.pk).update(monto_planificado=monto, monto_ejecutado=monto)
+
+    def enviar(self, nombre='Renombrado', originales=None, **cambios):
+        payload = {'id': str(self.cap.pk), 'nombre_evento': nombre, 'codigo_proyecto': 'IGA004', **self.originales,
+                   **cambios, 'montos_originales': self.originales if originales is None else originales}
+        self.client.force_login(self.admin)
+        return self.client.post(reverse('capacitaciones:guardar_pif'), json.dumps(payload),
+                                content_type='application/json')
+
+    def ejecutados(self):
+        return dict(self.cap.gastos.values_list('rubro', 'monto_ejecutado'))
+
+    def test_cambiar_un_rubro_respeta_el_cambio_ajeno_en_otro(self):
+        self.otra_edicion(self.honorarios, 120)
+        self.assertEqual(self.enviar(inv_materiales=60).status_code, 200)
+        self.assertEqual(self.ejecutados(), {HONORARIOS: Decimal('120.00'), MATERIALES: Decimal('60.00')})
+
+    def test_cambio_ajeno_sobre_el_limite_en_otro_rubro_no_bloquea(self):
+        self.otra_edicion(self.honorarios, Decimal('1500000.00'))  # histórico corregido en Django Admin
+        self.assertEqual(self.enviar(inv_materiales=60).status_code, 200)
+        self.assertEqual(self.ejecutados()[HONORARIOS], Decimal('1500000.00'))
+
+    def test_el_mismo_rubro_cambiado_por_dos_personas_responde_409(self):
+        self.otra_edicion(self.honorarios, 120)
+        antes = self.foto()
+        for valor in (130, 0):
+            with self.subTest(valor=valor):
+                response = self.enviar(inv_honorarios=valor, inv_materiales=60)
+                self.assertEqual(response.status_code, 409, response.content)
+                self.assertIn('Recargue', response.json()['message'])
+                self.cap.refresh_from_db()
+                self.assertEqual(self.cap.nombre, 'Original')
+                self.assertEqual(self.foto(), antes)
+
+    def test_gasto_borrado_o_creado_por_otra_persona(self):
+        self.honorarios.delete()
+        self.gasto('Transporte / Pasajes', '7.00', '7.00')
+        self.assertEqual(self.enviar(inv_materiales=60).status_code, 200)  # ni lo recrea ni borra el nuevo
+        self.assertEqual(self.ejecutados(), {MATERIALES: Decimal('60.00'), 'Transporte / Pasajes': Decimal('7.00')})
+        self.assertEqual(self.enviar(inv_honorarios=110).status_code, 409)
+
+    def test_dos_personas_ponen_el_mismo_importe(self):
+        self.otra_edicion(self.honorarios, 120)
+        self.assertEqual(self.enviar(inv_honorarios=120).status_code, 200)
+        self.assertEqual(self.ejecutados()[HONORARIOS], Decimal('120.00'))
+
+    def test_declarar_originales_no_abre_la_excepcion_del_limite(self):
+        originales = {**self.originales, 'inv_honorarios': 1500000}
+        self.assertEqual(self.enviar(originales=originales, inv_honorarios=1500000).status_code, 200)
+        self.assertEqual(self.ejecutados()[HONORARIOS], Decimal('100.00'))  # «sin cambios»: rige lo guardado
+        self.assertEqual(self.enviar(inv_honorarios=1500000).status_code, 400)
+
+    def test_originales_mal_formados_400(self):
+        antes = self.foto()
+        for originales in ([], 'x', 5, {}, {**self.originales, 'inv_honorarios': None},
+                           {**self.originales, 'inv_honorarios': 'abc'}, {**self.originales, 'inv_honorarios': 'NaN'},
+                           {**self.originales, 'inv_honorarios': True}):
+            with self.subTest(originales=originales):
+                self.assertEqual(self.enviar(originales=originales, inv_materiales=60).status_code, 400)
+                self.assertEqual(self.foto(), antes)
+
+    def test_el_boton_guardar_de_la_consola_envia_el_contrato(self):
+        """Ejecuta saveCapacitacion real con fetch simulado y envía su cuerpo al servidor."""
+        if shutil.which('node') is None:
+            if os.environ.get('SIGECAP_EXIGIR_NODE') == '1':
+                self.fail('SIGECAP_EXIGIR_NODE=1 y Node.js no está disponible.')
+            self.skipTest('Node.js no está disponible.')
+        html = self.client.get(reverse('capacitaciones:sistema_gestion')).content.decode()
+        funciones = '\n'.join(extraer_funcion(html, nombre) for nombre in (
+            'leerMontosFormulario', 'montosParaEnviar', 'recalcTotalModal', 'saveCapacitacion'))
+        programa = """
+            const valores = VALORES;
+            const campos = {};
+            const document = {
+              getElementById: id => (campos[id] ||= { value: valores[id] ?? "", classList: { add() {}, remove() {} } }),
+              querySelectorAll: () => [],
+            };
+            const currentUser = { can_edit_costos: true, rol: "ADMIN" }, CSRF_TOKEN = "x";
+            let capacitaciones = [], montosIniciales = null;
+            const canEdit = () => true, canCreate = () => true, formatUsd = String;
+            const showAlert = () => {}, closeCapacitacionModal = () => {}, renderAll = () => {};
+            const cuerpos = [];
+            const fetch = async (url, opciones) => {
+              cuerpos.push(JSON.parse(opciones.body));
+              return { ok: true, json: async () => ({ status: "success", data: {} }) };
+            };
+            FUNCIONES
+            (async () => {
+              montosIniciales = leerMontosFormulario();
+              await GUARDAR;
+              document.getElementById("fInvMat").value = "60";
+              await GUARDAR;
+              process.stdout.write(JSON.stringify(cuerpos));
+            })();
+        """.replace('VALORES', json.dumps({
+            'capId': str(self.cap.pk), 'fNombreEvento': 'Desde la consola', 'fFecha': '2026-03-01', 'fHoras': '8',
+            'fUnidades': 'Unidad', 'fCodigoProyecto': 'IGA004', 'fTipo': 'Taller', 'fModalidad': 'Virtual',
+            'fProveedor': 'No especificado', 'fLocalidad': 'Nacional', 'fAreaPif': 'Especialidad',
+            'fEstado': 'Planificada', 'fInvHon': '100', 'fInvMat': '50',
+        })).replace('FUNCIONES', funciones if 'async function saveCapacitacion' in funciones
+                    else funciones.replace('function saveCapacitacion', 'async function saveCapacitacion')
+                    ).replace('GUARDAR', 'saveCapacitacion({ preventDefault() {} })')
+        resultado = subprocess.run(['node', '-'], input=programa, capture_output=True, text=True,
+                                   encoding='utf-8', timeout=60)
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        sin_cambios, con_cambio = json.loads(resultado.stdout)
+        self.assertFalse({*CAMPOS_MONTOS_ENTRADA_PIF, 'montos_originales'} & set(sin_cambios))
+        self.otra_edicion(self.honorarios, 120)
+        con_cambio['unidades'] = []
+        response = self.client.post(reverse('capacitaciones:guardar_pif'), json.dumps(con_cambio),
+                                    content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.ejecutados(), {HONORARIOS: Decimal('120.00'), MATERIALES: Decimal('60.00')})
 
 
 class ReversionPermisosCoordinadorTests(TestCase):
@@ -235,6 +365,52 @@ class ReversionPermisosCoordinadorTests(TestCase):
         with self.assertLogs('apps.core.migraciones', 'WARNING'):
             migracion_0006.quitar_permisos(global_apps, None)
         self.assertEqual(self.permisos(grupo), antes)
+
+
+class BaseConPrimera0006Tests(TransactionTestCase):
+    """Bases que aplicaron la primera versión de 0006: consta como aplicada, pero sin la tabla."""
+
+    serialized_rollback = True
+    TABLA = 'permisos_agregados_migracion'
+
+    def migrar(self, nombre):
+        ejecutor = MigrationExecutor(connection)
+        ejecutor.migrate([('core', nombre)])
+
+    def tabla_existe(self):
+        return self.TABLA in connection.introspection.table_names()
+
+    def permisos(self):
+        return set(Group.objects.get(name=COORDINADOR).permissions.values_list('codename', flat=True))
+
+    def simular_primera_version(self):
+        self.migrar('0006_coordinador_eliminar_evidencia_alta_matricula')
+        with connection.schema_editor() as editor:
+            editor.delete_model(global_apps.get_model('core', 'PermisoAgregadoMigracion'))
+        self.assertFalse(self.tabla_existe())
+
+    def tearDown(self):
+        self.migrar(MigrationExecutor(connection).loader.graph.leaf_nodes('core')[0][1])
+        self.assertTrue(self.tabla_existe())
+        super().tearDown()
+
+    def test_actualizar_crea_la_tabla_y_revertir_no_quita_permisos(self):
+        self.simular_primera_version()
+        antes = self.permisos()
+        self.migrar('0007_asegurar_permisoagregadomigracion')
+        self.assertTrue(self.tabla_existe())
+        with self.assertLogs('apps.core.migraciones', 'WARNING'):
+            self.migrar('0005_grupos_roles')
+        self.assertFalse(self.tabla_existe())
+        self.assertEqual(self.permisos(), antes)
+
+    def test_revertir_sin_haber_actualizado_tambien_funciona(self):
+        self.simular_primera_version()
+        antes = self.permisos()
+        with self.assertLogs('apps.core.migraciones', 'WARNING'):
+            self.migrar('0005_grupos_roles')
+        self.assertFalse(self.tabla_existe())
+        self.assertEqual(self.permisos(), antes)
 
 
 class AdminSinPresupuestoTests(Base):

@@ -192,9 +192,11 @@ decisiones D6 y D8) añade al Coordinador `capacitaciones.delete_evidencia` y
 `permisos_agregados_migracion` guarda cuáles de los dos faltaban y añadió la
 migración, y la vuelta atrás (`migrate core 0005`) retira solo esos. Los que el
 Coordinador ya tenía se conservan. Si una base aplicó la primera versión de
-`0006` (hasta `20257fc`, nunca integrada en `nando`), no existe esa tabla: hay que
-recrear la base de pruebas, o revertir a `0005` con aquella versión antes de
-actualizar el código y revisar los permisos del Coordinador.
+`0006` (hasta `20257fc`, nunca integrada en `nando`), `core/0007` crea la tabla que
+falta con `migrate`. Como en esa base no consta qué permisos añadió `0006`,
+revertirla no retira ninguno y deja un aviso en el log: un superusuario decide si
+quita `delete_evidencia` y `add_matriculamatrizdocente` al Coordinador. No hay que
+revertir con el código de aquella versión, porque quita los dos sin distinguir.
 
 La migración `core/0005_grupos_roles` crea cinco grupos con permisos nativos. Es
 idempotente: al reaplicarla, cada grupo queda exactamente con su lista (corrige
@@ -316,6 +318,9 @@ registro nuevo sobre el límite. Las ediciones sin montos conservan los históri
 
 ### Gastos al guardar en la Consola PIF
 
+`montos_originales` solo indica qué cambió el usuario: nunca autoriza un importe. Un
+cliente de la API que no lo envíe declara los seis importes como definitivos.
+
 El servidor compara cada importe recibido con el que muestra la consola, leído de la
 base con bloqueo, y solo escribe las diferencias:
 
@@ -324,6 +329,7 @@ base con bloqueo, y solo escribe las diferencias:
 | Importe igual al guardado | No se toca ninguna fila del rubro, aunque haya varias. |
 | Rubro con un gasto | Se actualiza esa fila; conserva comprobante y descripción. Si planificado y ejecutado eran iguales cambian los dos; si eran distintos, solo el que muestra la consola. |
 | Rubro con varios gastos | La consola muestra la suma. Cambiarla responde 400 sin cambios: se corrigen uno por uno en Django Admin. |
+| Formulario abierto antes de otra edición | La consola envía también los importes que mostraba al abrirse (`montos_originales`). Los que el usuario no cambió quedan como están en la base. Si cambió uno que otra persona también cambió, responde 409 sin guardar nada. |
 | Importe en cero | Elimina el gasto, salvo que tenga otro importe distinto que la consola no muestra. |
 | Rubros sin campo en la consola (certificación, alquiler) | Nunca se tocan. Su ejecutado cuenta en el total invertido. |
 
