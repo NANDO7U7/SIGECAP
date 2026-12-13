@@ -160,10 +160,10 @@ sección siguiente.
 | Retirar participantes de un curso | `capacitaciones.change_capacitacion`. **Excepción institucional deliberada** (decisión D7 de la Tarea 8b): no se exige `change_participacion`. La retirada es lógica (estado Cancelado), conserva el historial y respeta las acreditaciones y el bloqueo del curso. |
 | Eliminar evidencias | `capacitaciones.change_capacitacion` y `capacitaciones.delete_evidencia` (D6). El archivo se borra después de confirmar la transacción. |
 | Eliminar capacitaciones (web, API PIF y Django Admin) | `capacitaciones.delete_capacitacion` y, si los tiene, el permiso de borrar lo que cae en cascada: `costos.delete_gastocapacitacion`, `capacitaciones.delete_encuestasatisfaccion` y `capacitaciones.delete_evidencia` (D9). Si falta alguno se rechaza toda la operación. Con inscripciones, la capacitación se conserva. |
-| PIF: guardar e importar | Alta exige `add_capacitacion`, edición `change_capacitacion`, eliminación `delete_capacitacion`. Un ID de edición inexistente no se convierte en un alta. Todo el payload se valida antes de escribir (`apps/capacitaciones/entrada_pif.py`); un dato mal formado responde 400 sin cambios. Sin código de proyecto, la capacitación queda sin proyecto; un código no registrado responde 400 en el PIF y en el Excel, sin crear el proyecto (D13-A y D13-B). |
+| PIF: guardar e importar | Alta exige `add_capacitacion`, edición `change_capacitacion`, eliminación `delete_capacitacion`. Un ID de edición inexistente no se convierte en un alta. Todo el payload se valida antes de escribir (`apps/capacitaciones/entrada_pif.py`); un dato mal formado responde 400 sin cambios. Sin código de proyecto, la capacitación queda sin proyecto; un código desconocido da de alta el proyecto, en el PIF y en el Excel, si el usuario es staff con `catalogos.add_proyecto` (403 y reversión completa si no), con el presupuesto no registrado (D13-A y D13-B). |
 | PIF: montos al guardar | Si el payload trae algún campo de montos se exige `costos.add/change/delete_gastocapacitacion` (403 sin ellos, aunque los importes sean cero) y deben venir los seis rubros (400 si falta alguno). Se validan antes de borrar gastos (ver «Validación de montos»); seis válidos sustituyen todos los rubros del evento. Sin campos de montos, los gastos se conservan intactos. La consola solo envía montos a quien puede editarlos. |
 | PIF: montos al importar | Una fila con algún importe mayor que cero exige `costos.add_gastocapacitacion`; si falta, se revierte toda la importación (403). Un importe no válido rechaza la importación completa (400, con fila y columna). |
-| Presupuesto de un proyecto (catálogo y Django Admin) | Verlo exige `costos.view_gastocapacitacion`; modificarlo exige además los permisos de escritura de costos (`puede_editar_montos`). Sin permiso de lectura la columna no se consulta ni se envía; con lectura y sin escritura es de solo lectura. |
+| Presupuesto de un proyecto (catálogo y Django Admin) | Crear un proyecto no exige permisos de montos, pero sin ellos no se le asigna presupuesto. Verlo exige `costos.view_gastocapacitacion`; modificarlo exige además los permisos de escritura de costos (`puede_editar_montos`). Sin permiso de lectura la columna no se consulta ni se envía; con lectura y sin escritura es de solo lectura. |
 
 Los modelos de Catálogos son `facultad`, `areaformacion`, `tipomodalidad`,
 `proveedor` y `proyecto`. Estar autenticado o tener `is_staff` por sí solo no
@@ -243,9 +243,22 @@ además los permisos de escritura de costos (ver «PIF: montos al guardar»).
 
 La Consola PIF no inventa presupuestos (D13). Un evento sin proyecto se
 serializa con `codigo_proyecto` vacío (antes, `IGA004`), y ni el PIF ni el Excel
-asignan un proyecto por defecto (D13-A). Un código de proyecto no registrado ya no
-crea un proyecto con un presupuesto de 2000: se rechaza con 400 (D13-B). El backend envía los proyectos
-activos y los inactivos que usan los eventos mostrados, con su presupuesto real.
+asignan un proyecto por defecto (D13-A). El backend envía los proyectos activos y los
+inactivos que usan los eventos mostrados, con su presupuesto real o `null`.
+
+Presupuesto no registrado (D13-B): `Proyecto.presupuesto_asignado` admite `NULL`, que
+significa «no registrado»; `0.00` es un presupuesto real de cero. Ningún alta asigna
+una cifra por su cuenta: el PIF, el Excel, el panel y Django Admin guardan `NULL` si
+no se indica un presupuesto. Para registrar uno, cero incluido, se necesita
+`puede_editar_montos`. Con ese permiso, vaciar el campo al editar lo deja «no
+registrado»; sin él, o si el campo no viene en la petición, el valor guardado se conserva.
+
+La migración `catalogos/0002_proyecto_presupuesto_no_registrado` solo cambia el
+esquema: no modifica ningún importe guardado, tampoco los `0.00` ni los `2000.00`
+históricos. La vuelta atrás (`migrate catalogos 0001`) conserva los importes, pero
+convierte los `NULL` en `0.00` y pierde esa distinción; los códigos afectados quedan
+como `WARNING` en el logger `apps.catalogos.migraciones`.
+
 En el control presupuestario:
 
 | Caso | Se muestra |
@@ -253,7 +266,7 @@ En el control presupuestario:
 | Presupuesto positivo | Aprobado, disponible, invertido, porcentaje y barra. |
 | Presupuesto cero | Aprobado $0.00, disponible real e invertido, sin porcentaje ni barra. |
 | Proyecto inactivo | Igual que su presupuesto real, con la marca «(inactivo)». |
-| Código sin proyecto registrado | «Monto aprobado: no registrado» e invertido, sin disponible ni porcentaje. |
+| Presupuesto no registrado (`NULL`) | «Monto aprobado: no registrado» e invertido, sin disponible ni porcentaje. El panel y Django Admin muestran «No registrado». |
 | Evento sin proyecto | Grupo propio «Sin proyecto asignado» con su gasto real, sin presupuesto, disponible ni porcentaje. Nunca se imputa a un proyecto (tampoco a uno cuyo código sea `SIN-CODIGO`) y sí cuenta en los totales generales. |
 | Usuario sin autorización financiera | Nada: no se calcula ni se renderiza ningún monto. |
 
@@ -444,10 +457,9 @@ no existe aún el directorio local de estáticos recopilados.
 - Presupuestos históricos de 2000,00: los proyectos creados automáticamente por el
   PIF o el Excel recibían 2000,00. No se pueden distinguir de una asignación real
   por el importe y no se modificaron.
-- `Proyecto.presupuesto_asignado` no admite nulos (por defecto 0,00): el modelo no
-  distingue un presupuesto real de cero de uno no registrado. El alta desde el
-  panel o Django Admin sin presupuesto, incluida la de un usuario sin permisos de
-  montos, guarda 0,00. Requiere una decisión sobre una migración de esquema.
+- Presupuestos históricos de 0,00: antes de `catalogos/0002`, un alta sin
+  presupuesto guardaba 0,00. No se distinguen de un cero real y se conservan como
+  cero; una persona autorizada puede vaciarlos si no estaban registrados.
 
 ## Archivos de esta corrección
 
