@@ -983,6 +983,28 @@
       }
     }
 
+    // Importes mostrados al abrir una edición; null en un alta.
+    let montosIniciales = null;
+
+    function leerMontosFormulario() {
+      const importe = id => parseFloat(document.getElementById(id).value) || 0;
+      return {
+        costo_publicado: importe("fCostoPub"),
+        inv_honorarios: importe("fInvHon"),
+        inv_materiales: importe("fInvMat"),
+        viaticos_alimentacion: importe("fViatAlim"),
+        gastos_transporte: importe("fGastTrans"),
+        gastos_alojamiento: importe("fGastAloj"),
+      };
+    }
+
+    // Los seis importes en un alta o si alguno cambió; si no, nada: el servidor conserva los gastos.
+    function montosParaEnviar(iniciales) {
+      const montos = leerMontosFormulario();
+      const cambio = !iniciales || Object.keys(montos).some(campo => montos[campo] !== iniciales[campo]);
+      return cambio ? montos : {};
+    }
+
     function recalcTotalModal() {
       const costoPub = parseFloat(document.getElementById("fCostoPub").value) || 0;
       const hon = parseFloat(document.getElementById("fInvHon").value) || 0;
@@ -1047,6 +1069,7 @@
         document.getElementById("fFecha").value = new Date().toISOString().slice(0, 10);
         addAsistenteRow("", "");
       }
+      montosIniciales = editId ? leerMontosFormulario() : null;
       recalcTotalModal();
       document.getElementById("capacitacionModal").classList.remove("hidden");
     }
@@ -1136,17 +1159,9 @@
         estado: document.getElementById("fEstado").value,
         comentarios: document.getElementById("fComentarios").value.trim()
       };
-      // Los montos solo viajan si el usuario puede editarlos; sin ellos el servidor conserva los gastos.
+      // Los montos solo viajan si el usuario puede editarlos y cambió alguno.
       if (currentUser.can_edit_costos === true) {
-        Object.assign(payload, {
-          costo_publicado: parseFloat(document.getElementById("fCostoPub").value) || 0,
-          inv_honorarios: parseFloat(document.getElementById("fInvHon").value) || 0,
-          inv_materiales: parseFloat(document.getElementById("fInvMat").value) || 0,
-          viaticos_alimentacion: parseFloat(document.getElementById("fViatAlim").value) || 0,
-          gastos_transporte: parseFloat(document.getElementById("fGastTrans").value) || 0,
-          gastos_alojamiento: parseFloat(document.getElementById("fGastAloj").value) || 0,
-          total_invertido: recalcTotalModal(),
-        });
+        Object.assign(payload, montosParaEnviar(montosIniciales));
       }
 
       const btnSubmit = document.getElementById("btnGuardarModal");

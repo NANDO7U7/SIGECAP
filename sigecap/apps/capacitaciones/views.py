@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 import qrcode
 from datetime import MAXYEAR, MINYEAR, datetime, timedelta
+from decimal import Decimal
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
@@ -664,30 +665,47 @@ CAMPOS_MONTOS_PIF = (
 )
 
 
-def montos_capacitacion_pif(c):
-    """Montos de una capacitación por rubro. Usa los gastos precargados (prefetch) si los hay."""
-    lista_gastos = list(c.gastos.all())
-    gastos = {g.rubro: float(g.monto_ejecutado) for g in lista_gastos}
-    otro_gasto = next((g for g in lista_gastos if g.rubro == 'Otro'), None)
-    costo_pub = float(otro_gasto.monto_planificado if otro_gasto else 0.0)
-    if costo_pub == 0.0 and otro_gasto:
-        costo_pub = float(otro_gasto.monto_ejecutado)
+# Rubro, estado y descripción de cada campo de monto del PIF (contrato existente).
+RUBROS_PIF = (
+    ('inv_honorarios', 'Inscripción / Honorarios', 'Ejecutado', None),
+    ('inv_materiales', 'Materiales y Didácticos', 'Ejecutado', None),
+    ('viaticos_alimentacion', 'Alimentación / Coffee Break', 'Ejecutado', None),
+    ('gastos_transporte', 'Transporte / Pasajes', 'Ejecutado', None),
+    ('gastos_alojamiento', 'Viáticos y Hospedaje', 'Ejecutado', None),
+    ('costo_publicado', 'Otro', 'Planificado', 'Costo Publicado Institucional'),
+)
 
-    inv_hon = gastos.get('Inscripción / Honorarios', 0.0)
-    inv_mat = gastos.get('Materiales y Didácticos', 0.0)
-    viat_alim = gastos.get('Alimentación / Coffee Break', 0.0)
-    gast_trans = gastos.get('Transporte / Pasajes', 0.0)
-    gast_aloj = gastos.get('Viáticos y Hospedaje', 0.0)
-    suma_rubros = inv_hon + inv_mat + viat_alim + gast_trans + gast_aloj
-    total_inv = suma_rubros if suma_rubros > 0 else (costo_pub if costo_pub > 0 else 0.0)
+
+def campo_visible_pif(rubro, filas):
+    """Columna que la consola muestra para un rubro: el ejecutado; en «Otro» (costo publicado),
+    el planificado, o el ejecutado si no hay planificado."""
+    if rubro == 'Otro' and any(g.monto_planificado for g in filas):
+        return 'monto_planificado'
+    return 'monto_ejecutado'
+
+
+def importes_visibles_pif(gastos):
+    """Importe que muestra la consola por campo, en Decimal; los rubros repetidos se suman."""
+    visibles = {}
+    for campo, rubro, _, _ in RUBROS_PIF:
+        filas = [g for g in gastos if g.rubro == rubro]
+        columna = campo_visible_pif(rubro, filas)
+        visibles[campo] = sum((getattr(g, columna) for g in filas), Decimal('0.00'))
+    return visibles
+
+
+def montos_capacitacion_pif(c):
+    """Montos de una capacitación por rubro. Usa los gastos precargados (prefetch) si los hay.
+
+    El total incluye lo ejecutado en rubros sin campo propio en la consola (certificación y
+    alquiler); sin nada ejecutado, es el costo publicado.
+    """
+    gastos = list(c.gastos.all())
+    visibles = importes_visibles_pif(gastos)
+    ejecutado = sum((g.monto_ejecutado for g in gastos if g.rubro != 'Otro'), Decimal('0.00'))
     return {
-        'costo_publicado': costo_pub,
-        'inv_honorarios': inv_hon,
-        'inv_materiales': inv_mat,
-        'viaticos_alimentacion': viat_alim,
-        'gastos_transporte': gast_trans,
-        'gastos_alojamiento': gast_aloj,
-        'total_invertido': total_inv,
+        **{campo: float(visibles[campo]) for campo in CAMPOS_MONTOS_ENTRADA_PIF},
+        'total_invertido': float(ejecutado or visibles['costo_publicado']),
     }
 
 
@@ -950,17 +968,6 @@ def _obtener_o_crear_docente(
     return Persona.objects.create(**kwargs), True
 
 
-# Rubro, estado y descripción de cada campo de monto del PIF (contrato existente).
-RUBROS_PIF = (
-    ('inv_honorarios', 'Inscripción / Honorarios', 'Ejecutado', None),
-    ('inv_materiales', 'Materiales y Didácticos', 'Ejecutado', None),
-    ('viaticos_alimentacion', 'Alimentación / Coffee Break', 'Ejecutado', None),
-    ('gastos_transporte', 'Transporte / Pasajes', 'Ejecutado', None),
-    ('gastos_alojamiento', 'Viáticos y Hospedaje', 'Ejecutado', None),
-    ('costo_publicado', 'Otro', 'Planificado', 'Costo Publicado Institucional'),
-)
-
-
 def _respuesta_invalida(error):
     transaction.set_rollback(True)
     return JsonResponse({'status': 'error', 'message': mensaje_validacion(error)}, status=400)
@@ -1010,29 +1017,57 @@ def guardar_capacitacion_pif_api(request):
 
 
 def _montos_guardados_pif(cap_id):
-    """Importes PIF persistidos de la capacitación, en Decimal, para la excepción histórica de D4.
+    """Importes que muestra la consola para la capacitación, leídos de la base (excepción de D4).
 
-    Solo cuentan los rubros con un único gasto (sin ambigüedad sobre qué importe se reenvía);
-    el valor es el que muestra la consola (montos_capacitacion_pif). La capacitación y sus
-    gastos quedan bloqueados hasta el final de la transacción: el importe no puede cambiar
-    entre la comparación y la escritura. None si el ID no es válido o no existe: ese error se
-    notifica después, al bloquear la capacitación para editarla.
+    La capacitación y sus gastos quedan bloqueados hasta el final de la transacción: los
+    importes no pueden cambiar entre la comparación y la escritura. None si el ID no es válido
+    o no existe: ese error se notifica después, al bloquear la capacitación para editarla.
     """
     try:
         cap = bloquear_capacitacion(cap_id)
     except (Capacitacion.DoesNotExist, ValidationError, TypeError, ValueError):
         return None
+    return importes_visibles_pif(list(cap.gastos.select_for_update()))
+
+
+def _guardar_gastos_pif(cap, montos):
+    """Aplica los seis importes ya validados cambiando solo los rubros que difieren de lo guardado.
+
+    - Importe igual al que muestra la consola: sus filas no se tocan, aunque haya varias.
+    - Un único gasto: se actualiza su fila (conserva comprobante y descripción). El importe que
+      la consola no muestra solo acompaña al cambio si era igual; si era distinto, se conserva.
+    - Varios gastos: no se sabe cuál cambiar; se rechaza y se corrige en Django Admin.
+    - Los rubros sin campo en la consola nunca se tocan.
+    """
     gastos = list(cap.gastos.select_for_update())
-    actuales = {}
-    for campo, rubro, _, _ in RUBROS_PIF:
+    visibles = importes_visibles_pif(gastos)
+    for campo, rubro, estado_gasto, descripcion in RUBROS_PIF:
+        monto = montos[campo]
+        if monto == visibles[campo]:
+            continue
         filas = [g for g in gastos if g.rubro == rubro]
-        if len(filas) == 1:
-            gasto = filas[0]
-            if rubro == 'Otro':  # costo publicado: el planificado, o el ejecutado si es cero
-                actuales[campo] = gasto.monto_planificado or gasto.monto_ejecutado
-            else:
-                actuales[campo] = gasto.monto_ejecutado
-    return actuales
+        if len(filas) > 1:
+            raise ValidationError(f'El rubro «{rubro}» tiene varios gastos registrados: modifíquelos uno por uno '
+                                  'en la administración de gastos. No se guardó ningún cambio.')
+        if not filas:
+            GastoCapacitacion.objects.create(
+                capacitacion=cap, rubro=rubro, monto_planificado=monto, monto_ejecutado=monto,
+                estado=estado_gasto, **({'descripcion': descripcion} if descripcion else {}),
+            )
+            continue
+        gasto = filas[0]
+        visible = campo_visible_pif(rubro, filas)
+        otro = 'monto_planificado' if visible == 'monto_ejecutado' else 'monto_ejecutado'
+        anterior = getattr(gasto, visible)
+        if getattr(gasto, otro) == anterior:
+            setattr(gasto, otro, monto)
+        setattr(gasto, visible, monto)
+        if not gasto.monto_planificado and not gasto.monto_ejecutado:
+            gasto.delete()  # cero = sin rubro
+            continue
+        if visible == 'monto_ejecutado' and not anterior:
+            gasto.estado = estado_gasto
+        gasto.save(update_fields=['monto_planificado', 'monto_ejecutado', 'estado'])
 
 
 def _con_historico_sobre_limite(cap):
@@ -1136,18 +1171,7 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
         record_get_or_create(request, Participacion, capacitacion=cap, persona=persona)
 
     if entrada.montos is not None:
-        # Sustitución total de los rubros (contrato existente), con los seis montos ya validados.
-        # Un rubro histórico sobre el límite reenviado intacto se conserva tal cual (mismo
-        # registro, planificado, ejecutado y estado): no se borra ni se reconstruye.
-        conservados = {rubro for campo, rubro, _, _ in RUBROS_PIF if campo in entrada.montos_historicos}
-        cap.gastos.exclude(rubro__in=conservados).delete()
-        for campo, rubro, estado_gasto, descripcion in RUBROS_PIF:
-            monto = entrada.montos[campo]
-            if monto > 0 and rubro not in conservados:
-                GastoCapacitacion.objects.create(
-                    capacitacion=cap, rubro=rubro, monto_planificado=monto, monto_ejecutado=monto,
-                    estado=estado_gasto, **({'descripcion': descripcion} if descripcion else {}),
-                )
+        _guardar_gastos_pif(cap, entrada.montos)
     # Sin montos en el payload, los gastos registrados se conservan intactos.
     return cap
 
