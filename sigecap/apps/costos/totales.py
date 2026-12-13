@@ -9,9 +9,29 @@ from itertools import groupby
 from .models import GastoCapacitacion
 
 
+# Descripción con la que la consola guarda el costo publicado.
+DESCRIPCION_COSTO_PUBLICADO = 'Costo Publicado Institucional'
+
+
+def _es_descripcion_institucional(gasto):
+    return (gasto.descripcion or '').strip().casefold() == DESCRIPCION_COSTO_PUBLICADO.casefold()
+
+
+def gasto_documentado(gasto):
+    """Tiene comprobante o una descripción propia: es un gasto real, no una cifra de la consola."""
+    return bool((gasto.numero_comprobante or '').strip()
+                or ((gasto.descripcion or '').strip() and not _es_descripcion_institucional(gasto)))
+
+
 def es_copia_del_costo_publicado(gasto):
-    """En «Otro» con planificado y ejecutado iguales, el ejecutado solo repite el costo publicado."""
-    return gasto.rubro == 'Otro' and gasto.monto_ejecutado == gasto.monto_planificado
+    """Gasto «Otro» cuyo ejecutado solo repite el costo publicado y por eso no se suma.
+
+    Es el que guardan la consola y el Excel: importes iguales, sin documentar y en Planificado, o
+    con la descripción institucional. Cualquier otro «Otro» es un gasto real.
+    """
+    return (gasto.rubro == 'Otro' and gasto.monto_ejecutado == gasto.monto_planificado
+            and not gasto_documentado(gasto)
+            and (gasto.estado == 'Planificado' or _es_descripcion_institucional(gasto)))
 
 
 def total_invertido(gastos):
@@ -23,7 +43,8 @@ def total_invertido(gastos):
 
 def total_invertido_institucional():
     """Suma del total invertido de todas las capacitaciones, en una sola consulta."""
-    gastos = (GastoCapacitacion.objects.only('capacitacion_id', 'rubro', 'monto_planificado', 'monto_ejecutado')
-              .order_by('capacitacion_id'))
+    gastos = GastoCapacitacion.objects.only(
+        'capacitacion_id', 'rubro', 'monto_planificado', 'monto_ejecutado', 'estado', 'numero_comprobante',
+        'descripcion').order_by('capacitacion_id')
     return sum((total_invertido(grupo) for _, grupo in groupby(gastos, key=lambda g: g.capacitacion_id)),
                Decimal('0.00'))

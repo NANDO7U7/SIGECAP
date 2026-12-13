@@ -140,7 +140,7 @@ class DashboardConReglaPifTests(BaseConsola):
             proveedor=self.proveedor, proyecto=self.proyecto, horas_duracion=8,
             fecha_inicio=date(2025, 3, 1), fecha_fin=date(2025, 3, 1))
         self.assertEqual(self.dashboard()[0].context['presupuesto_ejecutado'], 0)
-        self.gasto('Otro', 100, 100, estado='Ejecutado')      # costo publicado: no se suma
+        self.gasto('Otro', 100, 100)                          # costo publicado: no se suma
         self.gasto(HONORARIOS, 20, 20)
         self.gasto('Otro', 0, 30, estado='Comprometido')
         self.gasto('Otro', 0, 50, estado='Cancelado')
@@ -223,6 +223,35 @@ class RubroOtroTests(BaseConsola):
         self.assertEqual(self.importes(gasto), (Decimal('350.00'), Decimal('350.00'), 'Planificado'))
         self.assertEqual(self.guardar(costo_publicado=0).status_code, 200)
         self.assertFalse(self.cap.gastos.exists())
+
+
+class OtroRealConImportesIgualesTests(TotalesCoherentesTests):
+    """Un «Otro» real cuenta en el total aunque su planificado y su ejecutado coincidan."""
+
+    test_consola_modal_y_excel_muestran_el_mismo_total = None
+    test_sin_permiso_no_llega_el_ejecutado_sin_campo = None
+
+    def test_suma_en_la_consola_el_modal_el_excel_y_el_dashboard(self):
+        institucional = 'Costo publicado institucional'
+        casos = (
+            ({'estado': 'Planificado', 'numero_comprobante': 'F-1'}, 170),
+            ({'estado': 'Planificado', 'descripcion': 'Imprenta'}, 170),
+            ({'estado': 'Planificado', 'descripcion': institucional, 'numero_comprobante': 'F-1'}, 170),
+            ({'estado': 'Ejecutado'}, 170), ({'estado': 'Comprometido'}, 170), ({'estado': 'Cancelado'}, 170),
+            # Costo publicado: como lo guardan la consola, el Excel y los datos de ejemplo.
+            ({'estado': 'Planificado'}, 20), ({'estado': 'Planificado', 'descripcion': institucional}, 20),
+            ({'estado': 'Ejecutado', 'descripcion': institucional}, 20),
+        )
+        for extra, total in casos:
+            with self.subTest(extra=extra):
+                self.cap.gastos.all().delete()
+                self.gasto(HONORARIOS, 20, 20)
+                self.gasto('Otro', 150, 150, **extra)
+                evento = self.evento()
+                self.assertEqual((evento['costo_publicado'], evento['total_invertido']), (150, total))
+                self.assertEqual(self.total_modal(evento), total)
+                self.assertEqual(self.total_excel(), total)
+                self.assertEqual(self.client.get(reverse('core:dashboard')).context['presupuesto_ejecutado'], total)
 
 
 class GastosDocumentadosTests(BaseConsola):

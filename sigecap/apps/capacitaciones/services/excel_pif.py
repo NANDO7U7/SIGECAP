@@ -34,6 +34,7 @@ from apps.core.money import USD_EXCEL_FORMAT
 from apps.core.montos import validar_monto
 from apps.core.permissions import catalog_get_or_create, puede_ver_montos, record_get_or_create
 from apps.costos.models import GastoCapacitacion
+from apps.costos.totales import es_copia_del_costo_publicado
 
 from ..models import Capacitacion, Participacion
 
@@ -112,6 +113,10 @@ RUBROS_IMPORTACION = (
 )
 
 
+HOJA_GASTOS_SIN_COLUMNA = 'Gastos sin columna'
+ENCABEZADOS_GASTOS_SIN_COLUMNA = [
+    'Evento', 'Fecha', 'Rubro', 'Planificado (USD)', 'Ejecutado (USD)', 'Estado', 'Comprobante', 'Descripción',
+]
 COLUMNA_COSTO_PUBLICADO = 15
 COLUMNA_TOTAL = 21
 
@@ -132,15 +137,14 @@ class ResultadoImportacion:
 
     @property
     def advertencia(self):
-        """Aviso para el usuario si hay gastos en el TOTAL que el archivo no permite recuperar."""
+        """Aviso para el usuario si hay gastos que las columnas del archivo no permiten recuperar."""
         if not self.filas_sin_desglose:
             return ''
-        filas = ', '.join(map(str, self.filas_sin_desglose[:10]))
-        if len(self.filas_sin_desglose) > 10:
-            filas += ' y otras'
         palabra = 'la fila' if len(self.filas_sin_desglose) == 1 else 'las filas'
-        return (f'Atención: en {palabra} {filas} el TOTAL es mayor que la suma de sus rubros. La diferencia '
-                '(certificación, alquiler u otros gastos) no se importó: regístrela en la administración de gastos.')
+        return (f'Atención: en {palabra} {_rangos(self.filas_sin_desglose)} hay gastos sin columna propia o el '
+                'TOTAL no corresponde a sus rubros. Esos gastos (certificación, alquiler u otros) no se importaron: '
+                'regístrelos en la administración de gastos. Su detalle está en la hoja '
+                f'«{HOJA_GASTOS_SIN_COLUMNA}», si el archivo la trae.')
 
 
 def validar_archivo_excel(archivo, *, nombre=None, tamano=None):
@@ -217,12 +221,45 @@ def completar_fila(fila, columnas):
     return tuple(fila) + (None,) * (columnas - len(fila))
 
 
+def _rangos(numeros):
+    """Números ordenados en forma compacta: (2, 3, 4, 7) -> «2-4, 7»."""
+    tramos = []
+    for numero in numeros:
+        if tramos and numero == tramos[-1][1] + 1:
+            tramos[-1][1] = numero
+        else:
+            tramos.append([numero, numero])
+    return ', '.join(str(a) if a == b else f'{a}-{b}' for a, b in tramos)
+
+
 def _total_sin_desglosar(celda_total, montos):
-    """True si el TOTAL de la fila incluye gastos que no están en las columnas de rubros."""
-    if isinstance(celda_total, bool) or not isinstance(celda_total, (int, float)):
+    """True si el TOTAL de la fila incluye gastos que no están en las columnas de rubros.
+
+    Con rubros, si los supera. Sin ellos el TOTAL debe ser el costo publicado: si es otro, menor
+    o mayor, corresponde a gastos sin columna. Un TOTAL vacío o cero no dice nada.
+    """
+    if isinstance(celda_total, bool) or not isinstance(celda_total, (int, float)) or celda_total <= 0:
         return False
     rubros = sum(monto for columna, monto in montos.items() if columna != COLUMNA_COSTO_PUBLICADO)
-    return celda_total - float(rubros or montos[COLUMNA_COSTO_PUBLICADO]) >= 0.005
+    if rubros:
+        return celda_total - float(rubros) >= 0.005
+    return abs(celda_total - float(montos[COLUMNA_COSTO_PUBLICADO])) >= 0.005
+
+
+def _clave_evento(nombre, fecha):
+    """Identifica un evento entre las hojas del libro aunque el usuario reordene las filas."""
+    fecha = fecha.strftime('%Y-%m-%d') if isinstance(fecha, datetime) else str(fecha or '')[:10]
+    return _texto(nombre), fecha
+
+
+def _eventos_con_gastos_sin_columna(wb):
+    """Eventos de la hoja de detalle que añade la exportación; vacío si el libro no la trae."""
+    if HOJA_GASTOS_SIN_COLUMNA not in wb.sheetnames:
+        return set()
+    hoja = wb[HOJA_GASTOS_SIN_COLUMNA]
+    validar_dimensiones_hoja(hoja)
+    return {_clave_evento(*map(desanitizar_celda, completar_fila(fila, 2)[:2]))
+            for fila in hoja.iter_rows(min_row=2, values_only=True) if any(fila)}
 
 
 def _texto(valor, por_defecto=''):
@@ -258,6 +295,7 @@ def _importar_hoja_registro(request, wb):
     importadas = 0
     notas_omitidas = 0
     filas_sin_desglose = []
+    eventos_sin_columna = _eventos_con_gastos_sin_columna(wb)
     for numero_fila, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
         if not row or not any(row):
             continue
@@ -349,7 +387,8 @@ def _importar_hoja_registro(request, wb):
                 and not request.user.has_perm('costos.add_gastocapacitacion'):
             raise PermissionDenied
 
-        if _total_sin_desglosar(row[COLUMNA_TOTAL], montos):
+        if _total_sin_desglosar(row[COLUMNA_TOTAL], montos) \
+                or _clave_evento(nombre_evento, row[7]) in eventos_sin_columna:
             filas_sin_desglose.append(numero_fila)
 
         for columna, rubro, estado in RUBROS_IMPORTACION:
@@ -395,8 +434,17 @@ def _fila_segura(valores):
     return [sanitizar_celda(valor) for valor in valores]
 
 
+def _sin_columna(gasto):
+    """Gasto que «Registro» no puede representar y la importación no reconstruye."""
+    if gasto.rubro == 'Otro':
+        return bool(gasto.monto_ejecutado) and not es_copia_del_costo_publicado(gasto)
+    return all(gasto.rubro != rubro for _, rubro, _ in RUBROS_IMPORTACION)
+
+
 def construir_libro_pif(user, *, anio=None):
     """Libro con las hojas «Registro» (24 columnas) y «Participantes Normalizados».
+
+    Si hay gastos que no caben en las columnas de «Registro», añade una hoja con su detalle.
 
     Con `anio`, solo las capacitaciones que empiezan ese año; con None, todas. El filtro
     no cambia columnas, orden ni saneamiento: la importación depende de ellos.
@@ -419,8 +467,14 @@ def construir_libro_pif(user, *, anio=None):
     if anio is not None:
         caps = caps.filter(fecha_inicio__year=anio)
 
+    sin_columna = []
     for c in caps:
         data = serialize_capacitacion_pif(c, incluir_montos=ver_montos)
+        if ver_montos:
+            sin_columna += [
+                [data['nombre_evento'], data['fecha_inicio'], g.rubro, g.monto_planificado, g.monto_ejecutado,
+                 g.estado, g.numero_comprobante, g.descripcion]
+                for g in c.gastos.all() if _sin_columna(g)]
         ws_reg.append(_fila_segura([
             data['tipo'],
             data['proveedor'],
@@ -467,9 +521,20 @@ def construir_libro_pif(user, *, anio=None):
                 a['estado_horas'],
             ]))
 
+    hojas = [ws_reg, ws_asist]
+    if sin_columna:
+        ws_gastos = wb.create_sheet(title=HOJA_GASTOS_SIN_COLUMNA)
+        ws_gastos.append(_fila_segura(ENCABEZADOS_GASTOS_SIN_COLUMNA))
+        for fila in sin_columna:
+            ws_gastos.append(_fila_segura(fila))
+        for fila in ws_gastos.iter_rows(min_row=2, min_col=4, max_col=5):
+            for cell in fila:
+                cell.number_format = USD_EXCEL_FORMAT
+        hojas.append(ws_gastos)
+
     header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
     header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-    for ws in (ws_reg, ws_asist):
+    for ws in hojas:
         for cell in ws[1]:
             cell.fill = header_fill
             cell.font = header_font

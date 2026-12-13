@@ -35,9 +35,14 @@ def _max(model, campo):
 
 
 def leer_cuerpo(request):
-    """JSON (los decimales como Decimal, sin pasar por float) o cuerpo de formulario."""
+    """JSON (los decimales como Decimal, sin pasar por float) o cuerpo de formulario.
+
+    None si el JSON trae un número que Decimal no puede representar: la vista responde 400.
+    """
     try:
         return json.loads(request.body, parse_float=Decimal)
+    except InvalidOperation:
+        return None
     except ValueError:  # JSONDecodeError y UnicodeDecodeError: cuerpo de formulario.
         return request.POST.dict()
 

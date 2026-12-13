@@ -340,9 +340,11 @@ base con bloqueo, y solo escribe las diferencias:
 
 El total invertido es el mismo en la consola, el modal, el Excel y el Dashboard
 (`apps/costos/totales.py`): todo lo ejecutado, también en gastos cancelados, o, si no hay
-nada ejecutado, el costo publicado. En un gasto «Otro» con planificado y ejecutado
-iguales, que es como la consola y el Excel guardan el costo publicado, el ejecutado no se
-suma; si son distintos, es un gasto real y sí cuenta.
+nada ejecutado, el costo publicado. La consola y el Excel guardan el costo publicado como
+un gasto «Otro» con planificado y ejecutado iguales, en Planificado y sin documentar, o con
+la descripción «Costo Publicado Institucional»: ese ejecutado no se suma. Cualquier otro
+«Otro» (importes distintos, con comprobante, con descripción propia o en otro estado) es un
+gasto real y sí cuenta.
 
 ### Eliminaciones, archivos y bitácora
 
@@ -417,10 +419,11 @@ de uno de esos caracteres, así el dato vuelve exacto a la base (y se protege de
 nuevo al exportarlo). Un texto como `'Taller'` no cambia.
 
 La plantilla no tiene columnas para certificación, alquiler ni para un «Otro» ejecutado
-distinto del costo publicado: solo cuentan en el TOTAL. Al importar no se puede saber a
-qué rubro corresponden, así que no se crean; la respuesta avisa de las filas cuyo TOTAL
-supera la suma de sus rubros (`advertencia`) para registrarlos en Django Admin. El Excel
-no sirve, por tanto, como copia de seguridad de los gastos.
+que sea un gasto real: solo cuentan en el TOTAL. Si los hay, y solo con permiso de montos, la
+exportación añade la hoja «Gastos sin columna» con su detalle. La importación no los crea:
+avisa (`advertencia`) de todas las filas cuyo evento figura en esa hoja o cuyo TOTAL no
+corresponde a sus rubros, para registrarlos en Django Admin. Sin esa hoja, un gasto igual al
+costo publicado no se puede detectar. El Excel no sirve como copia de seguridad de los gastos.
 
 ## seed_users retirado
 

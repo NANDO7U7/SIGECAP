@@ -5,18 +5,20 @@ Importes fuera de rango, gastos que el Excel no puede reimportar y lecturas de m
 """
 import json
 from decimal import Decimal
+from io import BytesIO
 
 from django.contrib.auth.models import Permission, User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from openpyxl import load_workbook
 
 from apps.capacitaciones.entrada_pif import CAMPOS_MONTOS_ENTRADA_PIF
 from apps.capacitaciones.models import Capacitacion
 from apps.catalogos.models import Proyecto
 
-from .tests_8b_bloqueantes import HONORARIOS
+from .tests_8b_bloqueantes import HONORARIOS, MATERIALES
 from .tests_8b_importantes import CERTIFICACION, BaseConsola
 
 ESCRITURA = tuple(f'costos.{accion}_gastocapacitacion' for accion in ('add', 'change', 'delete'))
@@ -53,6 +55,19 @@ class ImportesFueraDeRangoTests(BaseLectura):
                     self.assertEqual(response.status_code, 400, response.content[:200])
                     self.assertEqual(self.foto(), antes)
 
+    def test_exponente_fuera_del_rango_decimal_responde_400(self):
+        self.gasto(HONORARIOS, 10, 10)
+        antes = self.foto()
+        self.client.force_login(self.admin)
+        for numero in ('1e99999999999999999999', '-1e99999999999999999999', '1e-99999999999999999999'):
+            for plantilla in ('{"id":"%s","nombre_evento":"X","inv_honorarios":%s}',
+                              '{"id":"%s","nombre_evento":"X","horas_totales":%s}'):
+                with self.subTest(numero=numero, plantilla=plantilla):
+                    response = self.client.post(reverse('capacitaciones:guardar_pif'), plantilla % (self.cap.pk, numero),
+                                                content_type='application/json')
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(self.foto(), antes)
+
     def test_la_suma_de_historicos_sobre_el_limite_sigue_siendo_valida(self):
         for _ in range(3):
             self.gasto(HONORARIOS, '9999999999.99', '9999999999.99')
@@ -78,6 +93,70 @@ class ReimportarExcelTests(BaseLectura):
         self.assertIn('fila 2', datos['advertencia'])
         self.assertIn('TOTAL', datos['advertencia'])
         self.assertIn(datos['advertencia'], datos['message'])
+
+    def libro(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse('capacitaciones:exportar_excel_pif'))
+        return load_workbook(BytesIO(b''.join(response.streaming_content) if response.streaming else response.content))
+
+    def importar(self, libro):
+        salida = BytesIO()
+        libro.save(salida)
+        response = self.client.post(reverse('capacitaciones:importar_excel_pif'),
+                                    {'excel_file': SimpleUploadedFile('pif.xlsx', salida.getvalue())})
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def test_avisa_aunque_el_gasto_no_supere_el_costo_publicado(self):
+        for ejecutado in (75, 500, 501):
+            with self.subTest(ejecutado=ejecutado):
+                Capacitacion.objects.exclude(pk=self.cap.pk).delete()
+                self.cap.gastos.all().delete()
+                self.gasto('Otro', 500, 500)
+                self.gasto(CERTIFICACION, 0, ejecutado)
+                self.assertIn('fila 2', self.reimportar()['advertencia'])
+
+    def test_el_excel_detalla_los_gastos_sin_columna(self):
+        self.gasto(CERTIFICACION, 80, 75, descripcion='=HYPERLINK("http://x")', numero_comprobante='F-3')
+        self.gasto('Otro', 100, 150, descripcion='Imprenta')
+        self.gasto(MATERIALES, 5, 5)
+        hoja = self.libro()['Gastos sin columna']
+        filas = sorted(tuple(c.value for c in fila)[2:] for fila in hoja.iter_rows(min_row=2))
+        self.assertEqual(filas, [(CERTIFICACION, 80, 75, 'Ejecutado', 'F-3', '\'=HYPERLINK("http://x")'),
+                                 ('Otro', 100, 150, 'Ejecutado', None, 'Imprenta')])
+
+    def test_la_hoja_solo_existe_si_hace_falta_y_con_permiso(self):
+        self.gasto(HONORARIOS, 20, 20)
+        self.gasto('Otro', 500, 500)
+        self.assertNotIn('Gastos sin columna', self.libro().sheetnames)
+        self.gasto(CERTIFICACION, 80, 75)
+        self.assertIn('Gastos sin columna', self.libro().sheetnames)
+        self.usuario('l_exporta', 'capacitaciones.view_capacitacion')
+        response = self.client.get(reverse('capacitaciones:exportar_excel_pif'))
+        contenido = b''.join(response.streaming_content) if response.streaming else response.content
+        self.assertNotIn('Gastos sin columna', load_workbook(BytesIO(contenido)).sheetnames)
+
+    def test_el_aviso_identifica_todas_las_filas_aunque_cambie_el_orden(self):
+        self.gasto('Otro', 500, 500)
+        self.gasto(CERTIFICACION, 0, 75)
+        libro = self.libro()
+        registro = libro['Registro']
+        original = [c.value for c in registro[2]]
+        registro.delete_rows(2)
+        sin_gasto = [*original[:5], 'Otro evento', *original[6:21], 500, *original[22:]]
+        for numero in range(2, 18):
+            registro.append(sin_gasto if numero in (2, 15) else original)
+        datos = self.importar(libro)
+        self.assertEqual(datos['imported_count'], 16)
+        self.assertIn('las filas 3-14, 16-17 ', datos['advertencia'])
+
+    def test_una_hoja_de_detalle_alterada_no_rompe_la_importacion(self):
+        self.gasto(CERTIFICACION, 0, 75)
+        libro = self.libro()
+        hoja = libro['Gastos sin columna']
+        hoja.append([None, 5, None, 'x'])
+        hoja.append([])
+        self.assertEqual(self.importar(libro)['imported_count'], 1)
 
     def test_sin_gastos_ocultos_no_hay_aviso(self):
         for gastos in ([(HONORARIOS, '20.10', '20.10'), ('Otro', 500, 500)], [('Otro', 500, 500)],

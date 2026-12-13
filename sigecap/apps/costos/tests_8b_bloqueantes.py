@@ -55,6 +55,8 @@ class Base(TestCase):
 class BaseGastos(Base):
 
     def gasto(self, rubro, planificado, ejecutado, **extra):
+        if rubro == 'Otro' and planificado == ejecutado:  # como guarda la consola el costo publicado
+            extra.setdefault('estado', 'Planificado')
         return GastoCapacitacion.objects.create(
             capacitacion=self.cap, rubro=rubro, monto_planificado=Decimal(planificado),
             monto_ejecutado=Decimal(ejecutado), **{'estado': 'Ejecutado', **extra})
