@@ -678,35 +678,39 @@ RUBROS_PIF = (
 )
 
 
-def campo_visible_pif(rubro, filas):
-    """Columna que la consola muestra para un rubro: el ejecutado; en «Otro» (costo publicado),
-    el planificado, o el ejecutado si no hay planificado."""
-    if rubro == 'Otro' and any(g.monto_planificado for g in filas):
-        return 'monto_planificado'
-    return 'monto_ejecutado'
+def campo_visible_pif(rubro):
+    """Columna que la consola muestra para un rubro: el ejecutado; en «Otro», el planificado,
+    que es el costo publicado."""
+    return 'monto_planificado' if rubro == 'Otro' else 'monto_ejecutado'
 
 
 def importes_visibles_pif(gastos):
     """Importe que muestra la consola por campo, en Decimal; los rubros repetidos se suman."""
     visibles = {}
     for campo, rubro, _, _ in RUBROS_PIF:
-        filas = [g for g in gastos if g.rubro == rubro]
-        columna = campo_visible_pif(rubro, filas)
-        visibles[campo] = sum((getattr(g, columna) for g in filas), Decimal('0.00'))
+        columna = campo_visible_pif(rubro)
+        visibles[campo] = sum((getattr(g, columna) for g in gastos if g.rubro == rubro), Decimal('0.00'))
     return visibles
 
 
 def montos_capacitacion_pif(c):
     """Montos de una capacitación por rubro. Usa los gastos precargados (prefetch) si los hay.
 
-    El total incluye lo ejecutado en rubros sin campo propio en la consola (certificación y
-    alquiler); sin nada ejecutado, es el costo publicado.
+    El total es todo lo ejecutado; sin nada ejecutado, el costo publicado. `ejecutado_sin_campo`
+    es la parte que no tiene campo en el formulario, para que el modal calcule el mismo total:
+    certificación, alquiler y los «Otro» con un ejecutado propio. En un «Otro» con planificado y
+    ejecutado iguales (así lo guardan la consola y el Excel) el ejecutado solo repite el costo
+    publicado y no se suma.
     """
     gastos = list(c.gastos.all())
     visibles = importes_visibles_pif(gastos)
-    ejecutado = sum((g.monto_ejecutado for g in gastos if g.rubro != 'Otro'), Decimal('0.00'))
+    rubros_con_campo = {rubro for _, rubro, _, _ in RUBROS_PIF}
+    sin_campo = sum((g.monto_ejecutado for g in gastos if g.rubro not in rubros_con_campo
+                     or (g.rubro == 'Otro' and g.monto_ejecutado != g.monto_planificado)), Decimal('0.00'))
+    ejecutado = sin_campo + sum(importe for campo, importe in visibles.items() if campo != 'costo_publicado')
     return {
         **{campo: float(visibles[campo]) for campo in CAMPOS_MONTOS_ENTRADA_PIF},
+        'ejecutado_sin_campo': float(sin_campo),
         'total_invertido': float(ejecutado or visibles['costo_publicado']),
     }
 
@@ -1039,7 +1043,8 @@ def _guardar_gastos_pif(cap, montos):
     - Importe igual al que muestra la consola: sus filas no se tocan, aunque haya varias.
     - Un único gasto: se actualiza su fila (conserva comprobante y descripción). El importe que
       la consola no muestra solo acompaña al cambio si era igual; si era distinto, se conserva.
-    - Varios gastos: no se sabe cuál cambiar; se rechaza y se corrige en Django Admin.
+    - Varios gastos, o uno cancelado: se rechaza y se corrige en Django Admin.
+    - Estado: al registrar un ejecutado pasa a Ejecutado, y al quitarlo vuelve a Planificado.
     - Los rubros sin campo en la consola nunca se tocan.
     """
     gastos = list(cap.gastos.select_for_update())
@@ -1059,7 +1064,10 @@ def _guardar_gastos_pif(cap, montos):
             )
             continue
         gasto = filas[0]
-        visible = campo_visible_pif(rubro, filas)
+        if gasto.estado == 'Cancelado':
+            raise ValidationError(f'El gasto de «{rubro}» está cancelado: modifíquelo o reactívelo en la '
+                                  'administración de gastos. No se guardó ningún cambio.')
+        visible = campo_visible_pif(rubro)
         otro = 'monto_planificado' if visible == 'monto_ejecutado' else 'monto_ejecutado'
         anterior = getattr(gasto, visible)
         if getattr(gasto, otro) == anterior:
@@ -1070,6 +1078,8 @@ def _guardar_gastos_pif(cap, montos):
             continue
         if visible == 'monto_ejecutado' and not anterior:
             gasto.estado = estado_gasto
+        elif visible == 'monto_ejecutado' and not monto and gasto.estado == 'Ejecutado':
+            gasto.estado = 'Planificado'
         gasto.save(update_fields=['monto_planificado', 'monto_ejecutado', 'estado'])
 
 
