@@ -13,7 +13,7 @@ from django.http import JsonResponse
 from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSatisfaccion
 from apps.personas.models import Persona
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
-from apps.costos.models import GastoCapacitacion
+from apps.costos.totales import total_invertido_institucional
 from apps.core.models import AuditLog
 from django.core.exceptions import PermissionDenied, ValidationError
 from .montos import validar_monto
@@ -76,10 +76,8 @@ def dashboard_view(request):
         'total_horas_acreditadas': aprobaciones.aggregate(total=Sum('horas_acreditadas'))['total'] or 0,
         # Sin permiso de montos la cifra no se calcula ni llega a la plantilla.
         'puede_ver_montos': ver_montos,
-        'presupuesto_ejecutado': (
-            GastoCapacitacion.objects.filter(estado='Ejecutado')
-            .aggregate(total=Sum('monto_ejecutado'))['total'] or 0
-        ) if ver_montos else None,
+        # Misma regla que la Consola PIF (apps/costos/totales.py).
+        'presupuesto_ejecutado': total_invertido_institucional() if ver_montos else None,
         'satisfaccion_promedio': round(promedio, 1) if promedio is not None else None,
         'pct_satisfaccion': round(promedio / 5 * 100, 1) if promedio is not None else None,
         'total_encuestas': encuestas['total'],

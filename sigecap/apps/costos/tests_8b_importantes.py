@@ -123,6 +123,40 @@ class TotalesCoherentesTests(BaseConsola):
         self.assertNotIn('ejecutado_sin_campo', response.context['capacitaciones_json'])
 
 
+class DashboardConReglaPifTests(BaseConsola):
+    """El Dashboard suma lo mismo que la Consola PIF, incluidos los gastos cancelados."""
+
+    def dashboard(self):
+        self.client.force_login(self.admin)
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.get(reverse('core:dashboard'))
+        self.assertEqual(response.status_code, 200)
+        return response, len([q for q in ctx.captured_queries if 'gastos_capacitaciones' in q['sql']])
+
+    def test_el_dashboard_coincide_con_la_suma_de_la_consola(self):
+        otra = Capacitacion.objects.create(
+            codigo='CAP-8B-C', nombre='Segunda', area_formacion=self.area, tipo_modalidad=self.modalidad,
+            proveedor=self.proveedor, proyecto=self.proyecto, horas_duracion=8,
+            fecha_inicio=date(2025, 3, 1), fecha_fin=date(2025, 3, 1))
+        self.assertEqual(self.dashboard()[0].context['presupuesto_ejecutado'], 0)
+        self.gasto('Otro', 100, 100, estado='Ejecutado')      # costo publicado: no se suma
+        self.gasto(HONORARIOS, 20, 20)
+        self.gasto('Otro', 0, 30, estado='Comprometido')
+        self.gasto('Otro', 0, 50, estado='Cancelado')
+        self.gasto(CERTIFICACION, 80, '7.25', estado='Cancelado')
+        for planificado in (300, 40):                          # sin nada ejecutado: costo publicado
+            otra.gastos.create(rubro='Otro', monto_planificado=planificado, monto_ejecutado=planificado)
+        response, consultas = self.dashboard()
+        self.assertEqual(response.context['presupuesto_ejecutado'], Decimal('447.25'))
+        self.assertContains(response, '$447.25')
+        self.assertEqual(consultas, 1)
+        self.client.force_login(self.admin)
+        consola = self.client.get(reverse('capacitaciones:sistema_gestion'), {'anio': 'todos'})
+        totales = [Decimal(str(c['total_invertido'])) for c in json.loads(consola.context['capacitaciones_json'])]
+        self.assertEqual(sorted(totales), [Decimal('107.25'), Decimal('340')])
+        self.assertEqual(sum(totales), response.context['presupuesto_ejecutado'])
+
+
 class RubroOtroTests(BaseConsola):
     def test_guardar_cero_dos_veces_conserva_el_ejecutado(self):
         for estado in ('Planificado', 'Ejecutado'):

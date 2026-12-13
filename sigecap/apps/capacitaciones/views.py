@@ -44,6 +44,7 @@ from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
+from apps.costos.totales import es_copia_del_costo_publicado, total_invertido
 
 logger = logging.getLogger(__name__)
 
@@ -696,7 +697,7 @@ def importes_visibles_pif(gastos):
 def montos_capacitacion_pif(c):
     """Montos de una capacitación por rubro. Usa los gastos precargados (prefetch) si los hay.
 
-    El total es todo lo ejecutado; sin nada ejecutado, el costo publicado. `ejecutado_sin_campo`
+    El total sigue la regla común de apps/costos/totales.py. `ejecutado_sin_campo`
     es la parte que no tiene campo en el formulario, para que el modal calcule el mismo total:
     certificación, alquiler y los «Otro» con un ejecutado propio. En un «Otro» con planificado y
     ejecutado iguales (así lo guardan la consola y el Excel) el ejecutado solo repite el costo
@@ -706,12 +707,11 @@ def montos_capacitacion_pif(c):
     visibles = importes_visibles_pif(gastos)
     rubros_con_campo = {rubro for _, rubro, _, _ in RUBROS_PIF}
     sin_campo = sum((g.monto_ejecutado for g in gastos if g.rubro not in rubros_con_campo
-                     or (g.rubro == 'Otro' and g.monto_ejecutado != g.monto_planificado)), Decimal('0.00'))
-    ejecutado = sin_campo + sum(importe for campo, importe in visibles.items() if campo != 'costo_publicado')
+                     or (g.rubro == 'Otro' and not es_copia_del_costo_publicado(g))), Decimal('0.00'))
     return {
         **{campo: float(visibles[campo]) for campo in CAMPOS_MONTOS_ENTRADA_PIF},
         'ejecutado_sin_campo': float(sin_campo),
-        'total_invertido': float(ejecutado or visibles['costo_publicado']),
+        'total_invertido': float(total_invertido(gastos)),
     }
 
 
