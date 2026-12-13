@@ -28,13 +28,14 @@ from django.utils import timezone
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils.exceptions import InvalidFileException
 
-from apps.catalogos.models import Facultad, Proveedor, Proyecto, TipoModalidad
+from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, TipoModalidad
 from apps.core.codigos import anio_desde_fecha, siguiente_codigo_capacitacion
 from apps.core.money import USD_EXCEL_FORMAT
 from apps.core.montos import validar_monto
 from apps.core.permissions import catalog_get_or_create, puede_ver_montos, record_get_or_create
 from apps.costos.models import GastoCapacitacion
 from apps.costos.totales import es_copia_del_costo_publicado
+from apps.personas.models import Persona
 
 from ..models import Capacitacion, Participacion
 
@@ -47,6 +48,7 @@ MAX_BYTES_DESCOMPRIMIDOS = 50 * 1024 * 1024  # suma de tamaños declarados de to
 MAX_PARTES_ZIP = 1000
 MAX_FILAS = 5000            # filas con datos por hoja
 MAX_FILAS_RECORRIDAS = 50000  # incluidas las vacías con formato; acota el recorrido
+MAX_HORAS = 2_147_483_647    # máximo de la columna en PostgreSQL
 MAX_COLUMNAS = 200          # la plantilla oficial declara 105 (A:DA) por el formato
 
 MENSAJE_SIN_ARCHIVO = 'No se adjuntó ningún archivo Excel.'
@@ -266,6 +268,38 @@ def _texto(valor, por_defecto=''):
     return str(valor or por_defecto).strip()
 
 
+class _Fila:
+    """Lee las celdas de una fila y rechaza el archivo indicando fila y columna."""
+
+    def __init__(self, numero, valores):
+        self.numero, self.valores = numero, valores
+
+    def error(self, columna, mensaje):
+        return ValidationError(f'Fila {self.numero}, columna {columna + 1}: {mensaje}')
+
+    def comprobar_largo(self, columna, texto, modelo, campo, dato):
+        largo = modelo._meta.get_field(campo).max_length
+        if len(texto) > largo:
+            raise self.error(columna, f'{dato} admite como máximo {largo} caracteres.')
+        return texto
+
+    def texto(self, columna, modelo, campo, dato, por_defecto=''):
+        return self.comprobar_largo(columna, _texto(self.valores[columna], por_defecto), modelo, campo, dato)
+
+    def lista(self, columna):
+        return [p.strip() for p in str(self.valores[columna] or '').split('\n') if p.strip()]
+
+    def horas(self, columna):
+        """Vacío o cero: 8 horas, como siempre. Menos de una hora cuenta como una."""
+        try:
+            horas = float(self.valores[columna] or 8)
+        except (TypeError, ValueError, OverflowError):
+            horas = -1
+        if not 0 <= horas <= MAX_HORAS:  # también descarta NaN
+            raise self.error(columna, 'las horas deben ser un número válido.')
+        return max(1, int(horas))
+
+
 def importar_registro_pif(request, archivo):
     """Importa la hoja «Registro» (o la primera) creando capacitaciones, participantes y gastos.
 
@@ -317,29 +351,41 @@ def _importar_hoja_registro(request, wb):
         else:
             fecha_str = timezone.now().strftime('%Y-%m-%d')
 
-        modalidad = _texto(row[4], 'Virtual')
+        # Todo se valida antes de escribir la fila; un error rechaza el archivo completo.
+        fila = _Fila(numero_fila, row)
+        fila.texto(0, TipoModalidad, 'tipo', 'el tipo')
+        fila.texto(5, Capacitacion, 'nombre', 'el nombre del evento')
+        modalidad = fila.texto(4, TipoModalidad, 'modalidad', 'la modalidad', 'Virtual')
+        area_nombre = fila.texto(14, AreaFormacion, 'nombre', 'el área', 'Especialidad')
+        cod_proy = fila.texto(13, Proyecto, 'codigo', 'el código de proyecto')
+        proveedor = fila.texto(1, Proveedor, 'nombre', 'el proveedor', 'No especificado')
+        contacto = fila.texto(2, Proveedor, 'contacto_nombre', 'el contacto')
+        localidad = fila.texto(3, Proveedor, 'pais', 'la localidad', 'Nacional')
+        lugar = fila.texto(6, Capacitacion, 'lugar_o_enlace', 'el lugar', 'Campus Central')
+        horas = fila.horas(9)
+        unidades, nombres, puestos = fila.lista(12), fila.lista(10), fila.lista(11)
+        for unidad in unidades:
+            fila.comprobar_largo(12, unidad, Facultad, 'nombre', 'el nombre de una unidad')
+        for puesto in puestos:
+            fila.comprobar_largo(11, puesto, Persona, 'cargo_actual', 'el puesto')
+        for nombre_completo in nombres:
+            partes = nombre_completo.split(' ', 1)
+            fila.comprobar_largo(10, partes[0], Persona, 'nombres', 'el nombre de un participante')
+            fila.comprobar_largo(10, partes[1] if len(partes) > 1 else '', Persona, 'apellidos',
+                                 'el apellido de un participante')
+
         tm, _ = catalog_get_or_create(request, TipoModalidad, tipo=tipo or "Taller", modalidad=modalidad or "Virtual")
 
-        area = resolver_area_pif(request, _texto(row[14], 'Especialidad'))
+        area = resolver_area_pif(request, area_nombre)
 
         # Celda vacía = sin proyecto; un código desconocido se da de alta con permiso de catálogo
         # y presupuesto no registrado (D13-A, D13-B). Sin permiso se revierte la importación.
-        cod_proy = _texto(row[13])
-        largo_codigo = Proyecto._meta.get_field('codigo').max_length
-        if len(cod_proy) > largo_codigo:
-            raise ValidationError(f'Fila {numero_fila}, columna 14: el código de proyecto admite como '
-                                  f'máximo {largo_codigo} caracteres.')
         proy = resolver_proyecto_pif(request, cod_proy)
 
         prov, _ = catalog_get_or_create(
-            request, Proveedor, nombre=_texto(row[1], 'No especificado'),
-            defaults={'contacto_nombre': _texto(row[2]), 'pais': str(row[3] or 'Nacional')},
+            request, Proveedor, nombre=proveedor,
+            defaults={'contacto_nombre': contacto, 'pais': localidad},
         )
-
-        try:
-            horas = int(float(row[9] or 8))
-        except (TypeError, ValueError, OverflowError):
-            horas = 8
 
         cap = Capacitacion.objects.create(
             codigo=siguiente_codigo_capacitacion(anio_desde_fecha(fecha_str)),
@@ -352,18 +398,14 @@ def _importar_hoja_registro(request, wb):
             fecha_inicio=fecha_str,
             fecha_fin=fecha_str,
             estado='Finalizada',
-            lugar_o_enlace=_texto(row[6], 'Campus Central'),
+            lugar_o_enlace=lugar,
             observaciones=f"{str(row[22] or '')} | Horario: {str(row[8] or '')}".strip(" |"),
         )
 
-        for unidad in str(row[12] or "").split('\n'):
-            unidad = unidad.strip()
-            if unidad:
-                fac, _ = catalog_get_or_create(request, Facultad, codigo=unidad[:4].upper(), defaults={'nombre': unidad})
-                cap.facultades.add(fac)
+        for unidad in unidades:
+            fac, _ = catalog_get_or_create(request, Facultad, codigo=unidad[:4].upper(), defaults={'nombre': unidad})
+            cap.facultades.add(fac)
 
-        nombres = [p.strip() for p in str(row[10] or "").split('\n') if p.strip()]
-        puestos = [p.strip() for p in str(row[11] or "").split('\n') if p.strip()]
         for idx, nombre_completo in enumerate(nombres):
             puesto = puestos[idx] if idx < len(puestos) else (puestos[0] if puestos else "Docente")
             partes = nombre_completo.split(' ', 1)

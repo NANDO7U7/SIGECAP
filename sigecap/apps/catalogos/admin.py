@@ -1,10 +1,12 @@
 from django import forms
 from django.contrib import admin
 
+from apps.core.admin_edicion import BloqueoEdicionAdmin
 from apps.core.money import format_usd
 from apps.core.montos import monto_guardado, validar_monto
 from apps.core.permissions import CAMPOS_MONTO_PROYECTO, proyectos_sin_montos, puede_editar_montos, puede_ver_montos
 
+from .codigos_proyecto import validar_codigo_nuevo
 from .models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
 
 @admin.register(Facultad)
@@ -33,6 +35,12 @@ class ProyectoForm(forms.ModelForm):
         fields = '__all__'
         labels = {'presupuesto_asignado': 'Presupuesto Asignado (USD)'}
 
+    def clean_codigo(self):
+        codigo = self.cleaned_data['codigo']
+        if 'codigo' in self.changed_data:  # una colisión anterior se puede seguir editando
+            validar_codigo_nuevo(codigo, self.instance.pk)
+        return codigo
+
     def clean_presupuesto_asignado(self):
         valor = self.cleaned_data.get('presupuesto_asignado')
         if valor is None:
@@ -42,7 +50,7 @@ class ProyectoForm(forms.ModelForm):
 
 
 @admin.register(Proyecto)
-class ProyectoAdmin(admin.ModelAdmin):
+class ProyectoAdmin(BloqueoEdicionAdmin, admin.ModelAdmin):
     """El presupuesto es un monto: sin puede_ver_montos ni se consulta ni se muestra, y
     solo quien puede editar montos lo modifica (si no, queda de solo lectura o excluido)."""
     form = ProyectoForm

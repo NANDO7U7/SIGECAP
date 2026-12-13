@@ -168,7 +168,7 @@
                             <span style="font-size: 11px; color: var(--color-success); font-weight: 600; display: flex; align-items: center; gap: 4px;">
                                 <span class="material-symbols-outlined" style="font-size: 14px;">check</span> Encuesta Respondida
                             </span>
-                            {% else %}
+                            {% elif item.estado_asistencia != 'Cancelado' %}
                             <a href="{% url 'capacitaciones:encuesta' item.capacitacion.id %}?docente={{ docente.id }}" class="btn btn-secondary" style="font-size: 11px; padding: 4px 10px;">
                                 <span class="material-symbols-outlined" style="font-size: 14px;">rate_review</span>
                                 <span>Evaluar Formación</span>

@@ -14,8 +14,8 @@ from django.db import IntegrityError, connection, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
+from apps.catalogos.codigos_proyecto import buscar_proyecto
 from apps.core.consultas import contar
-from apps.core.montos import MAX_MONTO_INSTITUCIONAL
 from apps.core.filtros import filtros_por_id
 from apps.core.paginacion import paginar
 from apps.core.permissions import (
@@ -39,6 +39,10 @@ from .forms import (
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
 from .entrada_pif import (
     CAMPOS_MONTOS_ENTRADA_PIF, ConflictoEdicion, horas as horas_pif, leer_cuerpo, validar_entrada_pif,
+)
+from .reglas import (
+    MENSAJE_DEPENDIENTES, MENSAJE_HISTORIAL, ConHistorial, DependientesSinPermiso, comprobar_eliminacion,
+    inscripciones_vigentes, validar_cambio_proyecto,
 )
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
@@ -314,13 +318,16 @@ def _contexto_formulario_capacitacion(form, accion, next_code, capacitacion=None
     return context
 
 
-def _procesar_formulario_capacitacion(request, form, mensaje_exito, contexto_log, al_guardar=None):
+def _procesar_formulario_capacitacion(request, form, mensaje_exito, contexto_log, al_guardar=None,
+                                      antes_de_guardar=None):
     """Valida, guarda y reporta errores uniformemente en formularios de Capacitacion."""
     if not form.is_valid():
         messages.error(request, primer_mensaje_error(form))
         return None
     try:
         with transaction.atomic():
+            if antes_de_guardar is not None:
+                antes_de_guardar()
             cap = form.save()
             if al_guardar is not None:
                 al_guardar(cap)
@@ -383,6 +390,9 @@ def editar_capacitacion(request, pk):
             form,
             "Capacitación '{nombre}' actualizada exitosamente.",
             f'editar capacitación {cap.pk}',
+            # Se compara con la fila bloqueada: `cap` ya lleva los cambios del formulario.
+            antes_de_guardar=lambda: validar_cambio_proyecto(
+                bloquear_capacitacion(cap.pk), cap.proyecto_id, request.user),
         )
         if respuesta is not None:
             return respuesta
@@ -607,17 +617,17 @@ def responder_encuesta(request, pk):
     """
     capacitacion = get_object_or_404(Capacitacion, pk=pk)
     docente_id = request.GET.get('docente') or request.POST.get('participante_id')
-    # D14: encuesta anónima o de un participante de esta capacitación; nada más.
+    # D14: encuesta anónima o de una inscripción vigente de esta capacitación; nada más.
     docente = None
     if docente_id:
         try:
             docente = Persona.objects.filter(
-                pk=docente_id, participaciones__capacitacion=capacitacion,
-            ).distinct().first()
+                pk=docente_id, participaciones__in=inscripciones_vigentes(capacitacion),
+            ).first()
         except ValidationError:  # identificador mal formado
             docente = None
         if docente is None:
-            messages.error(request, 'El participante indicado no pertenece a esta capacitación.')
+            messages.error(request, 'El participante indicado no pertenece a esta capacitación o su inscripción está cancelada.')
             return redirect('capacitaciones:detalle', pk=capacitacion.id)
 
     if request.method == 'POST':
@@ -930,20 +940,22 @@ def resolver_area_pif(request, nombre):
     return area
 
 
-def resolver_proyecto_pif(request, codigo):
+def resolver_proyecto_pif(request, codigo, actual_id=None):
     """Proyecto de un código del PIF o del Excel; vacío = sin proyecto (D13-A).
 
     Un código desconocido se da de alta con el permiso de catálogo (403 sin él) y con el
     presupuesto «no registrado» (NULL): nunca con una cifra inventada ni con cero (D13-B).
-    El presupuesto existente no se consulta ni se modifica.
+    El presupuesto existente no se consulta ni se modifica. Los códigos se comparan sin
+    distinguir mayúsculas y los nuevos se guardan en mayúsculas; `actual_id` es el proyecto
+    que ya tiene el evento.
     """
     if not codigo:
         return None
-    proyectos = Proyecto.objects.only('pk', 'codigo')
-    proyecto = proyectos.filter(codigo=codigo).first()
+    proyecto = buscar_proyecto(codigo, actual_id)
     if proyecto is None:
         require_administrative_permission(request.user, 'catalogos.add_proyecto')
-        proyecto, _ = proyectos.get_or_create(codigo=codigo, defaults={'nombre': f'Proyecto {codigo}'})
+        codigo = codigo.upper()
+        proyecto, _ = Proyecto.objects.only('pk', 'codigo').get_or_create(codigo=codigo, defaults={'nombre': f'Proyecto {codigo}'})
     return proyecto
 
 
@@ -1104,24 +1116,11 @@ def _guardar_gastos_pif(cap, montos):
         gasto.save(update_fields=['monto_planificado', 'monto_ejecutado', 'estado'])
 
 
-def _con_historico_sobre_limite(cap):
-    return cap.gastos.filter(Q(monto_planificado__gt=MAX_MONTO_INSTITUCIONAL)
-                             | Q(monto_ejecutado__gt=MAX_MONTO_INSTITUCIONAL)).exists()
-
-
 def _guardar_capacitacion_pif(request, data, entrada, cap):
     """Escrituras de guardar_capacitacion_pif_api sobre una entrada ya validada."""
-    proy = resolver_proyecto_pif(request, entrada.codigo_proyecto)
-    # D4: un gasto histórico sobre el límite no se traslada a otro proyecto. Sin permiso de montos
-    # no se consultan los importes ni se revela si lo superan: basta con que haya gastos.
-    if cap is not None and cap.proyecto_id != (proy.pk if proy else None):
-        if not puede_ver_montos(request.user):
-            if cap.gastos.exists():
-                raise ValidationError('La capacitación tiene gastos registrados: cambiar su proyecto '
-                                      'requiere permiso para consultar montos.')
-        elif _con_historico_sobre_limite(cap):
-            raise ValidationError('La capacitación tiene importes históricos superiores al límite '
-                                  'institucional: no se puede cambiar su proyecto.')
+    proy = resolver_proyecto_pif(request, entrada.codigo_proyecto, cap.proyecto_id if cap else None)
+    if cap is not None:
+        validar_cambio_proyecto(cap, proy.pk if proy else None, request.user)
 
     tipo_mod = TipoModalidad.objects.filter(tipo__iexact=entrada.tipo, modalidad__iexact=entrada.modalidad).first()
     if not tipo_mod:
@@ -1216,26 +1215,6 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
     return cap
 
 
-MENSAJE_HISTORIAL = 'La capacitación conserva inscripciones y su historial.'
-MENSAJE_DEPENDIENTES = ('No tiene permiso para eliminar los gastos, encuestas o evidencias asociados '
-                        'a esta capacitación.')
-
-# Registros que se borran en cascada con una capacitación y el permiso que exige cada uno (D9).
-DEPENDIENTES_CAPACITACION = (
-    ('gastos', 'costos.delete_gastocapacitacion'),
-    ('encuestas', 'capacitaciones.delete_encuestasatisfaccion'),
-    ('evidencias', 'capacitaciones.delete_evidencia'),
-)
-
-
-class ConHistorial(Exception):
-    """La capacitación tiene inscripciones: se conserva."""
-
-
-class DependientesSinPermiso(PermissionDenied):
-    """El usuario no puede borrar algún registro que caería en cascada."""
-
-
 def eliminar_capacitacion(request, pk):
     """Elimina una capacitación y lo que depende de ella, todo o nada.
 
@@ -1247,11 +1226,7 @@ def eliminar_capacitacion(request, pk):
     from apps.core.views import registrar_log
     with transaction.atomic():
         cap = bloquear_capacitacion(pk)
-        if cap.participaciones.exists():
-            raise ConHistorial
-        if any(getattr(cap, relacion).exists() and not request.user.has_perm(permiso)
-               for relacion, permiso in DEPENDIENTES_CAPACITACION):
-            raise DependientesSinPermiso
+        comprobar_eliminacion(request.user, cap)
         codigo, nombre = cap.codigo, cap.nombre
         try:
             cap.delete()

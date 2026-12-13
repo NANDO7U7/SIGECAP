@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.http import JsonResponse
 from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSatisfaccion
 from apps.personas.models import Persona
+from apps.catalogos.codigos_proyecto import validar_codigo_nuevo
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
 from apps.costos.totales import total_invertido_institucional
 from apps.core.models import AuditLog
@@ -346,6 +347,7 @@ def catalogo_crud_view(request, modelo, accion):
                 fuente = request.POST.get('fuente_financiamiento', '').strip()
                 presupuesto = presupuesto_proyecto(request)
                 if codigo and nombre:
+                    validar_codigo_nuevo(codigo)
                     obj = Proyecto.objects.create(
                         codigo=codigo, nombre=nombre, fuente_financiamiento=fuente,
                         presupuesto_asignado=presupuesto
@@ -354,20 +356,25 @@ def catalogo_crud_view(request, modelo, accion):
                     messages.success(request, f"Proyecto/Fondo '{nombre}' creado exitosamente.")
             elif accion == 'editar':
                 obj_id = request.POST.get('id')
-                # Sin permiso de montos el presupuesto queda diferido: ni se lee ni se reescribe.
-                obj = get_object_or_404(proyectos_sin_montos(Proyecto.objects.all(), request.user), pk=obj_id)
-                obj.codigo = request.POST.get('codigo', obj.codigo).strip()
-                obj.nombre = request.POST.get('nombre', obj.nombre).strip()
-                obj.fuente_financiamiento = request.POST.get('fuente_financiamiento', '').strip()
-                presupuesto = presupuesto_proyecto(request, obj)
-                # Vaciar el campo es «no registrado», solo para quien puede editar montos; si el
-                # campo no viene, el presupuesto guardado se conserva.
-                if 'presupuesto_asignado' in request.POST and puede_editar_montos(request.user):
-                    obj.presupuesto_asignado = presupuesto
-                obj.activo = request.POST.get('activo') == 'on'
-                obj.save()
-                registrar_log(request, 'UPDATE', 'proyectos', obj.id, {'codigo': obj.codigo, 'nombre': obj.nombre})
-                messages.success(request, f"Proyecto '{obj.nombre}' actualizado.")
+                # Bloqueado hasta guardar: el presupuesto histórico no cambia entre comparar y escribir.
+                with transaction.atomic():
+                    # Sin permiso de montos el presupuesto queda diferido: ni se lee ni se reescribe.
+                    obj = get_object_or_404(proyectos_sin_montos(Proyecto.objects.select_for_update(), request.user), pk=obj_id)
+                    codigo = request.POST.get('codigo', obj.codigo).strip()
+                    if codigo != obj.codigo:
+                        validar_codigo_nuevo(codigo, obj.pk)
+                    obj.codigo = codigo
+                    obj.nombre = request.POST.get('nombre', obj.nombre).strip()
+                    obj.fuente_financiamiento = request.POST.get('fuente_financiamiento', '').strip()
+                    presupuesto = presupuesto_proyecto(request, obj)
+                    # Vaciar el campo es «no registrado», solo para quien puede editar montos; si el
+                    # campo no viene, el presupuesto guardado se conserva.
+                    if 'presupuesto_asignado' in request.POST and puede_editar_montos(request.user):
+                        obj.presupuesto_asignado = presupuesto
+                    obj.activo = request.POST.get('activo') == 'on'
+                    obj.save()
+                    registrar_log(request, 'UPDATE', 'proyectos', obj.id, {'codigo': obj.codigo, 'nombre': obj.nombre})
+                    messages.success(request, f"Proyecto '{obj.nombre}' actualizado.")
             elif accion == 'eliminar':
                 obj_id = request.POST.get('id')
                 obj = get_object_or_404(proyectos_sin_montos(Proyecto.objects.all(), request.user), pk=obj_id)

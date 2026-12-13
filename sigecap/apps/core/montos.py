@@ -48,7 +48,8 @@ def validar_monto(valor, *, etiqueta='El monto', actual=None):
         redondeado = monto.quantize(CENTAVO)
     except InvalidOperation:  # más dígitos de los que admite el contexto decimal
         raise ValidationError(f'{etiqueta} supera el máximo permitido ({MAX_MONTO_INSTITUCIONAL} USD).') from None
-    if monto != redondeado:
+    # Por escala, no por valor: «1.230» puede ser mil doscientos treinta con separador de miles.
+    if monto.as_tuple().exponent < -2:
         raise ValidationError(f'{etiqueta} admite como máximo dos decimales.')
     return redondeado
 

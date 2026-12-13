@@ -1,9 +1,11 @@
 from django import forms
 from django.contrib import admin
 
+from apps.core.admin_edicion import BloqueoEdicionAdmin, SoloConMontosAdmin
 from apps.core.admin_proyectos import FiltroProyecto, ProyectoSinMontosAdmin
 from apps.core.money import format_usd
 from apps.core.montos import historico_sin_traslado, monto_guardado, validar_monto
+from apps.core.permissions import puede_editar_montos
 
 from .models import PresupuestoAnual, GastoCapacitacion
 
@@ -48,10 +50,20 @@ class GastoCapacitacionForm(forms.ModelForm):
 
 
 @admin.register(PresupuestoAnual)
-class PresupuestoAnualAdmin(ProyectoSinMontosAdmin, admin.ModelAdmin):
+class PresupuestoAnualAdmin(SoloConMontosAdmin, BloqueoEdicionAdmin, ProyectoSinMontosAdmin, admin.ModelAdmin):
+    """Como el presupuesto de un proyecto: verlo exige puede_ver_montos y escribirlo, puede_editar_montos."""
     form = PresupuestoAnualForm
     list_display = ('anio', 'monto_asignado_usd', 'proyecto', 'created_at')
     list_filter = ('anio', ('proyecto', FiltroProyecto))
+
+    def has_add_permission(self, request):
+        return puede_editar_montos(request.user) and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        return puede_editar_montos(request.user) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return puede_editar_montos(request.user) and super().has_delete_permission(request, obj)
 
     @admin.display(description='Monto Total Asignado (USD)', ordering='monto_total_asignado')
     def monto_asignado_usd(self, obj):
@@ -59,7 +71,7 @@ class PresupuestoAnualAdmin(ProyectoSinMontosAdmin, admin.ModelAdmin):
 
 
 @admin.register(GastoCapacitacion)
-class GastoCapacitacionAdmin(admin.ModelAdmin):
+class GastoCapacitacionAdmin(SoloConMontosAdmin, BloqueoEdicionAdmin, admin.ModelAdmin):
     form = GastoCapacitacionForm
     list_display = ('capacitacion', 'rubro', 'monto_planificado_usd', 'monto_ejecutado_usd', 'estado', 'numero_comprobante')
     list_filter = ('rubro', 'estado', 'capacitacion__area_formacion')

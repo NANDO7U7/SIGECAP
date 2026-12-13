@@ -52,6 +52,8 @@ def texto(data, campo, defecto='', *, max_length=None, etiqueta=None):
     etiqueta = etiqueta or f'El campo «{campo}»'
     if not isinstance(valor, str):
         raise ValidationError(f'{etiqueta} debe ser texto.')
+    if '\x00' in valor:  # PostgreSQL no lo admite
+        raise ValidationError(f'{etiqueta} contiene caracteres no válidos.')
     valor = valor.strip()
     if max_length is not None and len(valor) > max_length:
         raise ValidationError(f'{etiqueta} admite como máximo {max_length} caracteres.')
@@ -80,14 +82,19 @@ def fecha(data, campo):
 
 
 def horas(data, defecto):
-    """Contrato existente: un valor no numérico conserva el valor por defecto; se acota a 1-1000."""
-    valor = data.get('horas_totales', defecto)
-    if isinstance(valor, bool):
+    """Sin valor, `defecto`. Un número se acota a 1-1000; cualquier otro tipo se rechaza."""
+    valor = data.get('horas_totales')
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
         return defecto
     try:
-        return max(1, min(1000, int(float(valor))))
-    except (ValueError, TypeError, OverflowError):  # OverflowError: Infinity
-        return defecto
+        if isinstance(valor, bool) or not isinstance(valor, (int, float, Decimal, str)):
+            raise InvalidOperation
+        numero = Decimal(str(valor).strip())
+    except InvalidOperation:
+        raise ValidationError('Las horas totales deben ser un número.') from None
+    if not numero.is_finite():
+        raise ValidationError('Las horas totales deben ser un número.')
+    return int(max(1, min(1000, numero)))
 
 
 def estado(data, defecto):
@@ -103,6 +110,8 @@ def unidades(data):
         valor = valor.split('\n')
     if not isinstance(valor, list) or not all(isinstance(u, str) for u in valor):
         raise ValidationError('Las unidades deben ser una lista de textos.')
+    if any('\x00' in u for u in valor):
+        raise ValidationError('Las unidades contienen caracteres no válidos.')
     limpias = [u.strip() for u in valor if u.strip()]
     largo = _max(Facultad, 'nombre')
     if any(len(u) > largo for u in limpias):
@@ -120,14 +129,16 @@ class Asistente:
 
 
 def asistentes(data):
-    valor = data.get('asistentes', [])
+    valor = data.get('asistentes')
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        return []
     if isinstance(valor, str):
         try:
             valor = json.loads(valor)
         except ValueError:
-            valor = []  # contrato existente: texto que no es JSON = sin asistentes
+            raise ValidationError('Los asistentes no son una lista válida.') from None
     if not isinstance(valor, list):
-        return []  # contrato existente
+        raise ValidationError('Los asistentes deben ser una lista.')
     resultado = []
     for item in valor:
         if not isinstance(item, dict):
@@ -239,6 +250,7 @@ def validar_entrada_pif(data, montos_actuales=None):
         raise ValidationError('El nombre del evento es obligatorio.')
     lugar = texto(data, 'lugar', max_length=_max(Capacitacion, 'lugar_o_enlace'), etiqueta='El lugar') \
         if 'lugar' in data else None
+    horas(data, 1)  # solo valida; el valor por defecto depende de la capacitación guardada
     return EntradaPif(
         nombre=nombre,
         tipo=texto(data, 'tipo', 'Taller', max_length=_max(TipoModalidad, 'tipo'), etiqueta='El tipo'),
@@ -248,7 +260,7 @@ def validar_entrada_pif(data, montos_actuales=None):
                    etiqueta='El área PIF'),
         # Vacío = sin proyecto: no se asigna IGA004 ni otro proyecto por defecto (D13-A).
         codigo_proyecto=texto(data, 'codigo_proyecto', max_length=_max(Proyecto, 'codigo'),
-                              etiqueta='El código de proyecto').upper(),
+                              etiqueta='El código de proyecto'),
         proveedor=texto(data, 'proveedor', 'No especificado', max_length=_max(Proveedor, 'nombre'),
                         etiqueta='El proveedor'),
         contacto=texto(data, 'contacto', max_length=_max(Proveedor, 'contacto_nombre'), etiqueta='El contacto'),

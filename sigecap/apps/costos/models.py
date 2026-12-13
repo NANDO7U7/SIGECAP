@@ -9,7 +9,7 @@ class PresupuestoAnual(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     anio = models.PositiveIntegerField(verbose_name="Año Fiscal")
     monto_total_asignado = models.DecimalField(max_digits=14, decimal_places=2, verbose_name="Monto Total Asignado (L/USD)")
-    proyecto = models.ForeignKey(Proyecto, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="Proyecto Asociado")
+    proyecto = models.ForeignKey(Proyecto, on_delete=models.PROTECT, null=True, blank=True, verbose_name="Proyecto Asociado")
     observaciones = models.TextField(blank=True, null=True, verbose_name="Notas del Presupuesto")
     created_at = models.DateTimeField(auto_now_add=True)
 

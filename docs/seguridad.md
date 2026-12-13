@@ -158,8 +158,10 @@ sección siguiente.
 | Matrícula de la Matriz Docente | Crear una matrícula nueva exige `personas.add_matriculamatrizdocente`; actualizar una existente, `change_matriculamatrizdocente`. Si otra petición la crea a la vez, la operación se trata como actualización y exige el permiso de modificación: quien solo puede editar nunca crea. Tras guardar se vuelve solo a una URL del propio sitio (`Referer` o `next` validados); si no, a la Matriz. |
 | Inscripción y carga documental | `capacitaciones.add_participacion` y `add_evidencia`, respectivamente. También al inscribir desde la Consola PIF o el Excel: una inscripción nueva exige `add_participacion` (una existente no se modifica ni lo exige). |
 | Retirar participantes de un curso | `capacitaciones.change_capacitacion`. **Excepción institucional deliberada** (decisión D7 de la Tarea 8b): no se exige `change_participacion`. La retirada es lógica (estado Cancelado), conserva el historial y respeta las acreditaciones y el bloqueo del curso. |
-| Eliminar evidencias | `capacitaciones.change_capacitacion` y `capacitaciones.delete_evidencia` (D6). El archivo se borra después de confirmar la transacción. |
-| Eliminar capacitaciones (web, API PIF y Django Admin) | `capacitaciones.delete_capacitacion` y, si los tiene, el permiso de borrar lo que cae en cascada: `costos.delete_gastocapacitacion`, `capacitaciones.delete_encuestasatisfaccion` y `capacitaciones.delete_evidencia` (D9). Si falta alguno se rechaza toda la operación. Con inscripciones, la capacitación se conserva. |
+| Eliminar evidencias | `capacitaciones.change_capacitacion` y `capacitaciones.delete_evidencia` (D6), en la web y en Django Admin. El archivo se borra después de confirmar la transacción. |
+| Eliminar capacitaciones (web, API PIF y Django Admin) | `capacitaciones.delete_capacitacion` y, si los tiene, el permiso de borrar lo que cae en cascada: `costos.delete_gastocapacitacion`, `capacitaciones.delete_encuestasatisfaccion` y `capacitaciones.delete_evidencia` (D9). Si falta alguno se rechaza toda la operación. Con inscripciones, la capacitación se conserva. Django Admin repite la comprobación con la fila bloqueada, también en la acción masiva. |
+| Responder encuestas (web y Django Admin) | `capacitaciones.add_encuestasatisfaccion`. La encuesta es anónima o de alguien con inscripción vigente en la capacitación (D14): una inscripción cancelada no la habilita. Las encuestas ya guardadas se conservan y se pueden corregir. |
+| Gastos y presupuestos anuales en Django Admin | Además del permiso del modelo, `costos.view_gastocapacitacion`: sin él no se listan, abren ni escriben. Escribir un presupuesto anual exige `puede_editar_montos`, como el de un proyecto. |
 | PIF: guardar e importar | Alta exige `add_capacitacion`, edición `change_capacitacion`, eliminación `delete_capacitacion`. Un ID de edición inexistente no se convierte en un alta. Todo el payload se valida antes de escribir (`apps/capacitaciones/entrada_pif.py`); un dato mal formado responde 400 sin cambios. Sin código de proyecto, la capacitación queda sin proyecto; un código desconocido da de alta el proyecto, en el PIF y en el Excel, si el usuario es staff con `catalogos.add_proyecto` (403 y reversión completa si no), con el presupuesto no registrado (D13-A y D13-B). |
 | PIF: montos al guardar | Si el payload trae algún campo de montos se exige `costos.view_gastocapacitacion` y `costos.add/change/delete_gastocapacitacion` (403 sin alguno de los cuatro y sin consultar los gastos, aunque los importes sean cero) y deben venir los seis rubros (400 si falta alguno). Se validan antes de escribir (ver «Validación de montos») y solo cambian los rubros cuyo importe difiere del guardado (ver «Gastos al guardar en la Consola PIF»). Sin campos de montos, los gastos se conservan intactos. La consola solo envía montos a quien puede editarlos y, en una edición, solo si cambió alguno. |
 | PIF: montos al importar | Una fila con algún importe mayor que cero exige `costos.add_gastocapacitacion`; si falta, se revierte toda la importación (403). Un importe no válido rechaza la importación completa (400, con fila y columna). |
@@ -249,6 +251,17 @@ Supuestos: las horas, la satisfacción y el número de participantes no son
 montos; el presupuesto aprobado por proyecto sí lo es. Editar montos exige
 además los permisos de escritura de costos (ver «PIF: montos al guardar»).
 
+Un código identifica a un solo proyecto sin distinguir mayúsculas
+(`apps/catalogos/codigos_proyecto.py`). El PIF y el Excel buscan primero el código exacto y
+después sin distinguirlas; los proyectos nuevos se guardan en mayúsculas. El catálogo y Django
+Admin no admiten otro proyecto que solo difiera en eso. Si ya existían varios, no se fusionan:
+un código que no coincida exactamente con ninguno responde 400, salvo que uno de ellos sea el
+que ya tiene el evento. Para localizarlos: agrupar `Proyecto` por `Upper('codigo')`.
+
+Un proyecto con capacitaciones o presupuestos anuales no se elimina (`on_delete=PROTECT`,
+migraciones `capacitaciones/0007` y `costos/0003`, que no cambian datos ni columnas): antes,
+borrarlo los dejaba sin proyecto. Para retirarlo, se desactiva.
+
 La Consola PIF no inventa presupuestos (D13). Un evento sin proyecto se
 serializa con `codigo_proyecto` vacío (antes, `IGA004`), y ni el PIF ni el Excel
 asignan un proyecto por defecto (D13-A). El backend envía los proyectos activos y los
@@ -284,7 +297,7 @@ En el control presupuestario:
 el catálogo de proyectos y Django Admin, sin validadores de modelo (sin migración;
 los registros históricos no cambian). Se trabaja con `Decimal`, sin pasar por
 `float`. Se rechazan booleanos, nulos, listas, diccionarios, texto no numérico,
-NaN, Infinity, negativos, más de dos decimales (sin redondeo) y valores sobre el
+NaN, Infinity, negativos, más de dos decimales (sin redondeo; tampoco `1.230`, que puede ser un separador de miles) y valores sobre el
 límite. La cadena vacía o el cero equivalen a «sin rubro» cuando el campo viene.
 
 Límite institucional (decisión D4): **1.000.000,00 USD por campo monetario
@@ -308,11 +321,13 @@ declare el cliente:
   límite no puede cambiar de proyecto, ni siquiera en una edición sin montos. Quien no
   puede ver montos no puede cambiar el proyecto de una capacitación con gastos, sean
   cuales sean: así la respuesta no revela si superan el límite ni se consultan importes.
+- Formulario web y Django Admin de capacitaciones: la misma regla para cambiar de proyecto
+  (`validar_cambio_proyecto`, en `apps/capacitaciones/reglas.py`), con la fila bloqueada.
 - Django Admin: el gasto no puede cambiar de capacitación ni de rubro, y el
   presupuesto anual no puede cambiar de proyecto ni de año, mientras conserve el
-  importe histórico.
+  importe histórico. La fila se bloquea antes de leerla (`BloqueoEdicionAdmin`).
 - Panel de proyectos: el presupuesto histórico reenviado sin cambios permite
-  editar el resto del proyecto.
+  editar el resto del proyecto. La fila queda bloqueada hasta guardar.
 
 No se admite incrementarlo, reducirlo a otro valor que siga sobre el límite,
 trasladarlo a otro rubro, copiarlo o duplicarlo en otro registro, ni crear un
@@ -408,7 +423,9 @@ Todo rechazo responde 400 con un mensaje neutro; el detalle técnico solo queda
 en el log (`WARNING`). Importar importes exige
 `costos.add_gastocapacitacion` y la denegación revierte toda la importación.
 Cada importe se valida con `apps/core/montos.py`; inscribir participantes nuevos
-exige `capacitaciones.add_participacion`.
+exige `capacitaciones.add_participacion`. Los textos más largos que su columna y las
+horas no numéricas, negativas o fuera de rango responden 400 con la fila y la columna; una
+celda de horas vacía o en cero sigue valiendo 8.
 
 En la exportación, `sanitizar_celda()` antepone `'` a todo texto que empiece por
 `=`, `+`, `-`, `@`, tabulador o retorno de carro (inyección de fórmulas). Números

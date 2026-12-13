@@ -451,10 +451,11 @@ class AdminSinPresupuestoTests(Base):
         for url in self.rutas():
             with self.subTest(url=url):
                 response, consultas = self.abrir(editor, url)
-                self.assertEqual(response.status_code, 200)
+                # El presupuesto anual es un monto: sin permiso no se abre.
+                self.assertEqual(response.status_code, 403 if 'presupuestoanual' in url else 200)
                 self.assertEqual(consultas, [])
                 if 'changelist' not in url:
-                    self.assertNotContains(response, '7654321')
+                    self.assertNotContains(response, '7654321', status_code=response.status_code)
 
     def test_detalle_de_solo_lectura_no_lo_consulta(self):
         lector = self.usuario('b_lector', 'capacitaciones.view_capacitacion', 'costos.view_presupuestoanual')
@@ -463,17 +464,24 @@ class AdminSinPresupuestoTests(Base):
                 continue
             with self.subTest(url=url):
                 response, consultas = self.abrir(lector, url)
-                self.assertEqual(response.status_code, 200)
-                self.assertContains(response, 'IGA004' if 'presupuestoanual' in url or 'change/' in url else 'CAP-8B-B')
                 self.assertEqual(consultas, [])
+                if 'presupuestoanual' in url:
+                    self.assertEqual(response.status_code, 403)
+                    continue
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, 'IGA004' if 'change/' in url else 'CAP-8B-B')
 
-    def test_guardar_valida_el_proyecto_sin_consultarlo(self):
-        editor = self.usuario('b_guardar', *(f'costos.{a}_presupuestoanual' for a in ('view', 'add', 'change')))
-        response, consultas = self.abrir(editor, reverse('admin:costos_presupuestoanual_add'), {
-            'anio': 2027, 'monto_total_asignado': '50.00', 'proyecto': str(self.proyecto.pk), 'observaciones': ''})
+    def test_guardar_un_presupuesto_anual_exige_permisos_de_montos(self):
+        propios = [f'costos.{a}_presupuestoanual' for a in ('view', 'add', 'change')]
+        montos = [f'costos.{a}_gastocapacitacion' for a in ('view', 'add', 'change', 'delete')]
+        datos = {'anio': 2027, 'monto_total_asignado': '50.00', 'proyecto': str(self.proyecto.pk), 'observaciones': ''}
+        url = reverse('admin:costos_presupuestoanual_add')
+        response, consultas = self.abrir(self.usuario('b_guardar', *propios), url, datos)
+        self.assertEqual((response.status_code, consultas), (403, []))
+        self.assertFalse(PresupuestoAnual.objects.exists())
+        response, _ = self.abrir(self.usuario('b_guardar2', *propios, *montos), url, datos)
         self.assertEqual(response.status_code, 302)
         self.assertEqual(PresupuestoAnual.objects.get(anio=2027).proyecto_id, self.proyecto.pk)
-        self.assertEqual(consultas, [])
 
     def test_con_permiso_de_montos_el_selector_sigue_completo(self):
         financiero = self.usuario('b_financiero', 'capacitaciones.view_capacitacion',
@@ -485,9 +493,8 @@ class AdminSinPresupuestoTests(Base):
         otro = Proyecto.objects.create(codigo='PRY-Z', nombre='Otro')
         self.rutas()
         PresupuestoAnual.objects.create(anio=2030, monto_total_asignado=1, proyecto=otro)
-        lector = self.usuario('b_filtro', 'costos.view_presupuestoanual')
-        response, consultas = self.abrir(
+        lector = self.usuario('b_filtro', 'costos.view_presupuestoanual', 'costos.view_gastocapacitacion')
+        response, _ = self.abrir(
             lector, reverse('admin:costos_presupuestoanual_changelist') + f'?proyecto__id__exact={otro.pk}')
         self.assertEqual([p.anio for p in response.context['cl'].result_list], [2030])
         self.assertContains(response, 'PRY-Z - Otro')
-        self.assertEqual(consultas, [])

@@ -371,10 +371,10 @@ class PresupuestoSinPermisoTests(Base):
 
     def test_otros_admin_no_filtran_por_el_presupuesto_del_proyecto(self):
         self.usuario('i_otros', 'capacitaciones.view_capacitacion', 'costos.view_presupuestoanual')
-        for nombre in ('capacitaciones_capacitacion', 'costos_presupuestoanual'):
+        for nombre, estado in (('capacitaciones_capacitacion', 400), ('costos_presupuestoanual', 403)):
             with self.subTest(admin=nombre):
                 url = reverse(f'admin:{nombre}_changelist') + '?proyecto__presupuesto_asignado__gte=1'
-                self.assertEqual(self.client.get(url).status_code, 400)
+                self.assertEqual(self.client.get(url).status_code, estado)
 
     def test_borrar_un_proyecto_desde_el_panel_no_lee_su_presupuesto(self):
         proyecto = Proyecto.objects.create(codigo='PRY-B', nombre='Borrable', presupuesto_asignado=Decimal('98765.43'))
@@ -387,9 +387,15 @@ class PresupuestoSinPermisoTests(Base):
         self.assertEqual([q['sql'] for q in ctx.captured_queries if 'presupuesto_asignado' in q['sql']], [])
 
     def test_los_listados_no_hacen_consultas_por_fila(self):
-        self.usuario('i_listado', 'capacitaciones.view_capacitacion', 'costos.view_presupuestoanual')
+        # El listado de presupuestos anuales exige ver montos; el de capacitaciones se mide sin ellos.
+        usuarios = {
+            'capacitaciones_capacitacion': self.usuario('i_listado', 'capacitaciones.view_capacitacion'),
+            'costos_presupuestoanual': self.usuario('i_listado2', 'costos.view_presupuestoanual',
+                                                    'costos.view_gastocapacitacion'),
+        }
 
         def consultas(nombre):
+            self.client.force_login(usuarios[nombre])
             with CaptureQueriesContext(connection) as ctx:
                 self.assertEqual(self.client.get(reverse(f'admin:{nombre}_changelist')).status_code, 200)
             return len(ctx.captured_queries)

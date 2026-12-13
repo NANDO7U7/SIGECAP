@@ -114,20 +114,20 @@ class EntradaPifTests(EntradaBase):
         self.assertEqual(self.client.get(url).status_code, 405)
 
     def test_formatos_validos_de_la_interfaz_se_conservan(self):
-        # Cuerpo de formulario, unidades como texto, asistentes como texto JSON, id nulo y horas no numéricas.
+        # Cuerpo de formulario, unidades como texto, asistentes como texto JSON, id nulo y horas vacías.
         Facultad.objects.create(codigo='FA', nombre='Facultad A')
         Facultad.objects.create(codigo='FB', nombre='Facultad B')
         Persona.objects.create(codigo_empleado='E-ANA', nombres='Ana', apellidos='Prueba', cargo_actual='Docente')
         self.client.force_login(self.admin)
         response = self.client.post(reverse('capacitaciones:guardar_pif'), {
             'nombre_evento': 'Por formulario', 'unidades': 'Facultad A\nFacultad B', 'fecha_inicio': '2026-04-02',
-            'asistentes': json.dumps([{'nombre': 'Ana Prueba', 'puesto': 'Docente'}]), 'horas_totales': 'abc',
+            'asistentes': json.dumps([{'nombre': 'Ana Prueba', 'puesto': 'Docente'}]), 'horas_totales': '',
         })
         self.assertEqual(response.status_code, 200, response.content)
         cap = Capacitacion.objects.get(nombre='Por formulario')
         self.assertEqual((cap.horas_duracion, cap.fecha_inicio, cap.facultades.count()), (8, date(2026, 4, 2), 2))
-        response = self.post_pif({'id': None, 'nombre_evento': 'Con id nulo', 'horas_totales': 'Infinity',
-                                  'asistentes': 'no es json'})
+        response = self.post_pif({'id': None, 'nombre_evento': 'Con id nulo', 'horas_totales': None,
+                                  'asistentes': ''})
         self.assertEqual(response.status_code, 200, response.content)
 
     def test_estado_de_la_interfaz_se_normaliza(self):

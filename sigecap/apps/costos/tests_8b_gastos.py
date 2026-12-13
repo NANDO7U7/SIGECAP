@@ -27,7 +27,7 @@ SEIS = {
 
 class ValidarMontoTests(SimpleTestCase):
     def test_valores_aceptados(self):
-        casos = {'10': '10.00', '10.5': '10.50', '1.230': '1.23', '': '0.00', ' 7 ': '7.00', 0: '0.00',
+        casos = {'10': '10.00', '10.5': '10.50', '': '0.00', ' 7 ': '7.00', 0: '0.00',
                  12: '12.00', Decimal('3.10'): '3.10', 10.15: '10.15', '1e2': '100.00',
                  '1000000.00': '1000000.00'}
         for valor, esperado in casos.items():
@@ -36,7 +36,7 @@ class ValidarMontoTests(SimpleTestCase):
 
     def test_valores_rechazados(self):
         for valor in ('abc', '-5', -0.01, 'NaN', 'Infinity', '-Infinity', float('nan'), float('inf'), [1], {'a': 1},
-                      True, False, None, '1.239', '0.001', '1e30', MAX_MONTO_INSTITUCIONAL + Decimal('0.01'),
+                      True, False, None, '1.239', '1.230', '0.001', '1e30', MAX_MONTO_INSTITUCIONAL + Decimal('0.01'),
                       '1,5', '$10'):
             with self.subTest(valor=valor), self.assertRaises(ValidationError):
                 validar_monto(valor)
