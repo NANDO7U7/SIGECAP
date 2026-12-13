@@ -372,7 +372,7 @@ def catalogo_crud_view(request, modelo, accion):
                 messages.success(request, f"Proyecto '{obj.nombre}' actualizado.")
             elif accion == 'eliminar':
                 obj_id = request.POST.get('id')
-                obj = get_object_or_404(Proyecto, pk=obj_id)
+                obj = get_object_or_404(proyectos_sin_montos(Proyecto.objects.all(), request.user), pk=obj_id)
                 nom = obj.nombre
                 eliminar_con_bitacora(request, obj, 'proyectos', {'nombre': nom})
                 messages.success(request, f"Proyecto '{nom}' eliminado exitosamente.")

@@ -53,6 +53,12 @@ class ProyectoAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         return proyectos_sin_montos(super().get_queryset(request), request.user)
 
+    def lookup_allowed(self, lookup, value, request):
+        # Filtrar por el presupuesto en la URL permitiría deducirlo sin verlo.
+        if not puede_ver_montos(request.user) and set(lookup.split('__')) & set(CAMPOS_MONTO_PROYECTO):
+            return False
+        return super().lookup_allowed(lookup, value, request)
+
     def get_list_display(self, request):
         columnas = super().get_list_display(request)
         if puede_ver_montos(request.user):

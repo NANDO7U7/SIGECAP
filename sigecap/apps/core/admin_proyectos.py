@@ -15,7 +15,10 @@ class ProyectoSinMontosAdmin:
         queryset = super().get_queryset(request)
         if puede_ver_montos(request.user):
             return queryset
-        return proyectos_sin_montos(queryset.select_related('proyecto'), request.user, 'proyecto__')
+        # Un select_related propio desactiva el automático del listado: se incluyen sus relaciones.
+        relaciones = [campo.name for campo in self.opts.fields
+                      if campo.many_to_one and campo.name in self.list_display]
+        return proyectos_sin_montos(queryset.select_related('proyecto', *relaciones), request.user, 'proyecto__')
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         campo = super().formfield_for_foreignkey(db_field, request, **kwargs)
