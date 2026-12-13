@@ -54,7 +54,15 @@ def agregar_permisos(apps, schema_editor):
             Registro.objects.get_or_create(migracion=MIGRACION, grupo_id=grupo.pk, permiso_id=permiso.pk)
 
 
+def asegurar_tabla(apps, schema_editor):
+    """Crea la tabla si falta: la primera versión de 0006 se aplicó sin ella en bases de prueba."""
+    Registro = apps.get_model('core', 'PermisoAgregadoMigracion')
+    if schema_editor and Registro._meta.db_table not in schema_editor.connection.introspection.table_names():
+        schema_editor.create_model(Registro)
+
+
 def quitar_permisos(apps, schema_editor):
+    asegurar_tabla(apps, schema_editor)
     registros = apps.get_model('core', 'PermisoAgregadoMigracion').objects.filter(migracion=MIGRACION)
     Group = apps.get_model('auth', 'Group')
     if not registros.exists():
