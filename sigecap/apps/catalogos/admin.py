@@ -1,12 +1,13 @@
 from django import forms
 from django.contrib import admin
+from django.db import transaction
 
 from apps.core.admin_edicion import BloqueoEdicionAdmin
 from apps.core.money import format_usd
 from apps.core.montos import monto_guardado, validar_monto
 from apps.core.permissions import CAMPOS_MONTO_PROYECTO, proyectos_sin_montos, puede_editar_montos, puede_ver_montos
 
-from .codigos_proyecto import validar_codigo_nuevo
+from .codigos_proyecto import esperar_turno_de_alta, validar_codigo_nuevo
 from .models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
 
 @admin.register(Facultad)
@@ -57,6 +58,11 @@ class ProyectoAdmin(BloqueoEdicionAdmin, admin.ModelAdmin):
     list_display = ('codigo', 'nombre', 'fuente_financiamiento', 'presupuesto_asignado_usd', 'activo')
     list_filter = ('fuente_financiamiento', 'activo')
     search_fields = ('codigo', 'nombre', 'fuente_financiamiento')
+
+    def get_object(self, request, object_id, from_field=None):
+        if request.method == 'POST' and transaction.get_connection().in_atomic_block:
+            esperar_turno_de_alta()  # antes que la fila del proyecto
+        return super().get_object(request, object_id, from_field)
 
     def get_queryset(self, request):
         return proyectos_sin_montos(super().get_queryset(request), request.user)

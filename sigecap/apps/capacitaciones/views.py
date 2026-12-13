@@ -1057,14 +1057,14 @@ def _guardar_gastos_pif(cap, montos):
     """Aplica los seis importes ya validados cambiando solo los rubros que difieren de lo guardado.
 
     - Importe igual al que muestra la consola: sus filas no se tocan, aunque haya varias.
-    - Un único gasto: se actualiza su fila (conserva comprobante y descripción). El importe que
-      la consola no muestra solo acompaña al cambio si era igual; si era distinto, se conserva.
+    - Un único gasto: se actualiza el ejecutado en su fila; conserva planificado, comprobante y
+      descripción.
     - Varios gastos, o uno cancelado: se rechaza y se corrige en Django Admin.
-    - Estado: al registrar un ejecutado pasa a Ejecutado, y al quitarlo vuelve a Planificado.
+    - Estado: al registrar un ejecutado donde no había pasa a Ejecutado.
     - Los rubros sin campo en la consola nunca se tocan.
     - Cero solo quita el costo publicado: un gasto ejecutado, con comprobante o con descripción
-      propia no se borra desde la consola.
-    - «Otro»: el costo publicado es el gasto con planificado. Un ejecutado propio nunca se cambia
+      propia no se borra ni se pone en cero desde la consola.
+    - «Otro»: el costo publicado es el planificado. Un ejecutado propio nunca se cambia
       ni se borra; si el costo publicado va a coincidir con él, pasa a un registro aparte.
     """
     gastos = list(cap.gastos.select_for_update())
@@ -1087,7 +1087,15 @@ def _guardar_gastos_pif(cap, montos):
         if gasto.estado == 'Cancelado':
             raise ValidationError(f'El gasto de «{rubro}» está cancelado: modifíquelo o reactívelo en la '
                                   'administración de gastos. No se guardó ningún cambio.')
-        if rubro == 'Otro' and gasto.monto_ejecutado:
+        if rubro != 'Otro':
+            if not monto:
+                raise _gasto_no_removible(rubro)
+            if not gasto.monto_ejecutado:
+                gasto.estado = estado_gasto
+            gasto.monto_ejecutado = monto
+            gasto.save(update_fields=['monto_ejecutado', 'estado'])
+            continue
+        if gasto.monto_ejecutado:
             if gasto.monto_ejecutado == gasto.monto_planificado:
                 # Solo es la copia del costo publicado si está como la guardan la consola y el Excel.
                 if gasto.estado != estado_gasto or gasto_documentado(gasto):
@@ -1101,25 +1109,20 @@ def _guardar_gastos_pif(cap, montos):
                     capacitacion=cap, rubro=rubro, monto_planificado=monto, monto_ejecutado=monto,
                     estado=estado_gasto, descripcion=descripcion)
                 continue
-        visible = campo_visible_pif(rubro)
-        otro = 'monto_planificado' if visible == 'monto_ejecutado' else 'monto_ejecutado'
-        anterior = getattr(gasto, visible)
-        ejecutado_real = gasto.monto_ejecutado and not es_copia_del_costo_publicado(gasto)
-        if getattr(gasto, otro) == anterior:
-            setattr(gasto, otro, monto)
-        setattr(gasto, visible, monto)
+        if gasto.monto_ejecutado == gasto.monto_planificado:
+            gasto.monto_ejecutado = monto  # copia del costo publicado
+        gasto.monto_planificado = monto
         if not gasto.monto_planificado and not gasto.monto_ejecutado:
-            if ejecutado_real or gasto_documentado(gasto):
-                raise ValidationError(f'El gasto de «{rubro}» está ejecutado o documentado: no se puede quitar '
-                                      'desde la consola. Elimínelo en la administración de gastos. No se guardó '
-                                      'ningún cambio.')
-            gasto.delete()  # cero = sin rubro
+            if gasto_documentado(gasto):
+                raise _gasto_no_removible(rubro)
+            gasto.delete()  # cero = sin costo publicado
             continue
-        if visible == 'monto_ejecutado' and not anterior:
-            gasto.estado = estado_gasto
-        elif visible == 'monto_ejecutado' and not monto and gasto.estado == 'Ejecutado':
-            gasto.estado = 'Planificado'
-        gasto.save(update_fields=['monto_planificado', 'monto_ejecutado', 'estado'])
+        gasto.save(update_fields=['monto_planificado', 'monto_ejecutado'])
+
+
+def _gasto_no_removible(rubro):
+    return ValidationError(f'El gasto de «{rubro}» está ejecutado o documentado: no se puede quitar desde la '
+                           'consola. Elimínelo en la administración de gastos. No se guardó ningún cambio.')
 
 
 def _guardar_capacitacion_pif(request, data, entrada, cap):

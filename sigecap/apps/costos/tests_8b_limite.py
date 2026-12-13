@@ -201,7 +201,7 @@ class HistoricoPifTests(BasePif):
 
     def test_bajar_el_historico_al_limite_es_valido(self):
         self.assertEqual(self.post({**SEIS_CERO, 'inv_honorarios': '1000000.00'}).status_code, 200)
-        self.assertEqual(self.gastos(), [('Inscripción / Honorarios', MAX_MONTO_INSTITUCIONAL,
+        self.assertEqual(self.gastos(), [('Inscripción / Honorarios', Decimal('1500000.00'),  # solo el ejecutado
                                           MAX_MONTO_INSTITUCIONAL)])
 
     def test_el_historico_de_otra_capacitacion_no_habilita_el_importe(self):

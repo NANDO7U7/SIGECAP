@@ -1,4 +1,5 @@
-"""Tarea 8b: hallazgos de la auditoría de 490272a."""
+"""Tarea 8b: hallazgos de las auditorías de 490272a y 0472ec0."""
+import tempfile
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
@@ -6,9 +7,10 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from django.core.files.base import ContentFile
+from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
-from django.test.utils import CaptureQueriesContext
+from django.test.utils import CaptureQueriesContext, override_settings
 from django.urls import reverse
 from openpyxl import load_workbook
 
@@ -53,6 +55,40 @@ class CeroNoBorraGastosRealesTests(BaseGastos):
                 self.assertIn('administración de gastos', response.json()['message'])
                 gasto.refresh_from_db()
                 self.assertEqual(gasto.monto_ejecutado, 200)
+
+    def test_guardados_sucesivos_no_pierden_el_planificado_ni_el_ejecutado(self):
+        gasto = self.otro_gasto(RUBRO, 200, 100, numero_comprobante='F-1')
+        for valor in (200, 150):
+            self.assertEqual(self.guardar_montos(inv_honorarios=valor).status_code, 200)
+            gasto.refresh_from_db()
+            self.assertEqual((gasto.monto_planificado, gasto.monto_ejecutado), (200, valor))
+        response = self.guardar_montos()  # tampoco con un planificado distinto
+        self.assertEqual(response.status_code, 400, response.content)
+        gasto.refresh_from_db()
+        self.assertEqual((gasto.monto_planificado, gasto.monto_ejecutado), (200, 150))
+
+    def test_admin_pide_aclarar_un_otro_que_parece_costo_publicado(self):
+        self.client.force_login(self.admin)
+        url = reverse('admin:costos_gastocapacitacion_add')
+        datos = {'capacitacion': self.cap.pk, 'rubro': 'Otro', 'monto_planificado': 200, 'monto_ejecutado': 200,
+                 'estado': 'Planificado'}
+        response = self.client.post(url, datos)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('descripcion', response.context['adminform'].form.errors)
+        self.assertFalse(self.cap.gastos.exists())
+        for cambio, total in (({'estado': 'Ejecutado'}, 200), ({'descripcion': 'Imprenta'}, 200),
+                              ({'numero_comprobante': 'F-2'}, 200), ({'monto_ejecutado': 0}, 0),
+                              ({'descripcion': INSTITUCIONAL}, 0), ({'rubro': MATERIALES}, 200)):
+            with self.subTest(cambio=cambio):
+                self.cap.gastos.all().delete()
+                self.assertEqual(self.client.post(url, {**datos, **cambio}).status_code, 302)
+                self.otro_gasto(RUBRO, 20, 20)
+                self.assertEqual(total_invertido(list(self.cap.gastos.all())), total + 20)
+
+    def test_el_excel_identifica_el_costo_publicado(self):
+        self.assertEqual(self.importar(fila_registro('Con costo', col15=90)).status_code, 200)
+        gasto = GastoCapacitacion.objects.get(capacitacion__nombre='Con costo', rubro='Otro')
+        self.assertEqual(gasto.descripcion, INSTITUCIONAL)
 
     def test_el_costo_publicado_si_se_quita(self):
         for ejecutado, descripcion in ((300, INSTITUCIONAL), (300, None), (0, None)):
@@ -127,6 +163,26 @@ class ExcelTests(BaseGastos):
                 self.assertIn(f'Fila 3, columna {columna + 1}:', response.json()['message'])
                 self.assertIn('fórmula', response.json()['message'])
                 self.assertEqual(Capacitacion.objects.count(), antes)
+
+    def test_formula_de_texto_sin_resultado_se_rechaza(self):
+        for columna in (0, 1, 4, 5, 7, 10, 13, 22):
+            with self.subTest(columna=columna):
+                response = self.importar(fila_registro('Buena', **{f'col{columna}': '=A9', 'col16': 150}))
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn(f'Fila 2, columna {columna + 1}:', response.json()['message'])
+
+    def test_una_nota_con_una_suma_sin_resultado_se_sigue_omitiendo(self):
+        response = self.importar(fila_registro('Buena'), fila_registro('Suma', col0=None, col16='=SUM(Q2:Q2)'))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()['imported_count'], response.json()['skipped_notes']), (1, 1))
+
+    @skipUnless(connection.features.has_select_for_update, 'La base no admite SELECT FOR UPDATE')
+    def test_la_importacion_toma_el_turno_de_proyectos_antes_que_el_de_codigos(self):
+        with CaptureQueriesContext(connection) as ctx:
+            self.assertEqual(self.importar(fila_registro('Sin proyecto', col13=None)).status_code, 200)
+        turnos = [q['sql'] for q in ctx.captured_queries if 'contadores_codigo' in q['sql'] and 'FOR UPDATE' in q['sql']]
+        self.assertIn("'PROYECTO'", turnos[0])
+        self.assertTrue(any("'CAP'" in sql for sql in turnos[1:]))
 
     def test_total_con_formula_sin_resultado_avisa(self):
         datos = self.importar(fila_registro('Total', col16=10, col21='=Q2')).json()
@@ -212,6 +268,24 @@ class CodigosTests(Base):
             self.client.post(url, {'codigo': 'ÁREA-1', 'nombre': 'Repetido'})
         self.assertEqual(Proyecto.objects.count(), total)
 
+    def test_el_codigo_guardado_no_coincide_con_otro_existente(self):
+        existente = Proyecto.objects.create(codigo='i-01', nombre='Existente')
+        for codigo in ('\u0131-01', 'I-01'):
+            with self.subTest(codigo=codigo):
+                self.assertEqual(self.proyecto_de(codigo_proyecto=codigo), existente)
+
+    @skipUnless(connection.features.has_select_for_update, 'La base no admite SELECT FOR UPDATE')
+    def test_editar_un_proyecto_toma_el_turno_antes_de_bloquear_su_fila(self):
+        self.client.force_login(self.admin)
+        datos = {'id': self.otro.pk, 'codigo': 'CAMBIADO', 'nombre': 'x', 'activo': 'on'}
+        for url in (reverse('core:catalogo_crud', args=['proyecto', 'editar']),
+                    reverse('admin:catalogos_proyecto_change', args=[self.otro.pk])):
+            with self.subTest(url=url), CaptureQueriesContext(connection) as ctx:
+                self.client.post(url, datos)
+                bloqueos = [q['sql'] for q in ctx.captured_queries if 'FOR UPDATE' in q['sql']]
+                self.assertIn('contadores_codigo', bloqueos[0])
+                self.assertTrue(any('FROM "proyectos"' in sql for sql in bloqueos[1:]))
+
     def test_un_codigo_que_crece_al_pasar_a_mayusculas_se_rechaza(self):
         self.assertEqual(self.guardar_pif(codigo_proyecto='ß' * 50).status_code, 400)
         self.assertEqual(self.importar(fila_registro(col13='ß' * 50)).status_code, 400)
@@ -268,7 +342,16 @@ class EvidenciasEnAdminTests(Base):
     def setUp(self):
         super().setUp()
         self.client.force_login(self.admin)
-        self.addCleanup(lambda: [e.archivo.delete(save=False) for e in Evidencia.objects.all()])
+        carpeta = tempfile.TemporaryDirectory()
+        self.addCleanup(carpeta.cleanup)
+        ajustes = override_settings(MEDIA_ROOT=carpeta.name)
+        ajustes.enable()
+        self.addCleanup(ajustes.disable)
+
+    def evidencia(self):
+        evidencia = Evidencia(capacitacion=self.cap, tipo_evidencia='Otro', nombre_original='a.pdf')
+        evidencia.archivo.save('a.pdf', ContentFile(self.PDF))
+        return evidencia
 
     def archivo(self, nombre='acta.pdf', contenido=PDF):
         return SimpleUploadedFile(nombre, contenido)
@@ -293,8 +376,7 @@ class EvidenciasEnAdminTests(Base):
                              ('acta.pdf', len(self.PDF), 'application/pdf'))
 
     def test_reemplazar_el_archivo_borra_el_anterior_tras_confirmar(self):
-        evidencia = Evidencia(capacitacion=self.cap, tipo_evidencia='Otro', nombre_original='a.pdf')
-        evidencia.archivo.save('a.pdf', ContentFile(self.PDF))
+        evidencia = self.evidencia()
         anterior, almacen = evidencia.archivo.name, evidencia.archivo.storage
         url = reverse('admin:capacitaciones_evidencia_change', args=[evidencia.pk])
         datos = {'capacitacion': self.cap.pk, 'tipo_evidencia': 'Otro', 'descripcion': 'Nota'}
@@ -307,3 +389,28 @@ class EvidenciasEnAdminTests(Base):
         self.assertEqual(evidencia.nombre_original, 'b.pdf')
         self.assertTrue(almacen.exists(evidencia.archivo.name))
         self.assertFalse(almacen.exists(anterior))
+
+    def test_guardar_una_copia_antigua_conserva_el_archivo_reemplazado_por_otra_persona(self):
+        pk = self.evidencia().pk
+        antigua, actual = Evidencia.objects.get(pk=pk), Evidencia.objects.get(pk=pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            actual.archivo, actual.nombre_original, actual.tamano_bytes = self.archivo('b.pdf'), 'b.pdf', 15
+            actual.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            antigua.descripcion = 'Nota'
+            antigua.save()
+        guardada = Evidencia.objects.get(pk=pk)
+        self.assertEqual((guardada.archivo.name, guardada.nombre_original, guardada.tamano_bytes, guardada.descripcion),
+                         (actual.archivo.name, 'b.pdf', 15, 'Nota'))
+        self.assertTrue(guardada.archivo.storage.exists(guardada.archivo.name))
+
+    def test_si_falla_el_almacenamiento_se_conserva_el_original(self):
+        evidencia = self.evidencia()
+        original, almacen = evidencia.archivo.name, evidencia.archivo.storage
+        evidencia.archivo = self.archivo('b.pdf')
+        with self.captureOnCommitCallbacks(execute=True) as pendientes:
+            with patch.object(FileSystemStorage, '_save', side_effect=OSError('disco lleno')):
+                with self.assertRaises(OSError):
+                    evidencia.save()
+        self.assertEqual(pendientes, [])
+        self.assertTrue(almacen.exists(original))

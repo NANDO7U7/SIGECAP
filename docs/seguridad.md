@@ -251,12 +251,14 @@ Supuestos: las horas, la satisfacción y el número de participantes no son
 montos; el presupuesto aprobado por proyecto sí lo es. Editar montos exige
 además los permisos de escritura de costos (ver «PIF: montos al guardar»).
 
-Un código identifica a un solo proyecto sin distinguir mayúsculas, con o sin acento, ni
-espacios sobrantes (`apps/catalogos/codigos_proyecto.py`). El PIF y el Excel buscan primero el
+Un código identifica a un solo proyecto sin distinguir mayúsculas de minúsculas (tampoco en
+letras acentuadas) ni espacios sobrantes (`apps/catalogos/codigos_proyecto.py`). El acento sí
+cuenta: `AREA-1` y `ÁREA-1` son códigos distintos. El PIF y el Excel buscan primero el
 código exacto y después el equivalente; los proyectos nuevos se guardan en mayúsculas. El
 catálogo y Django Admin no admiten otro proyecto que solo difiera en eso. Las altas y los
 cambios de código esperan un mismo turno (fila `PROYECTO` de `contadores_codigo`), así dos
-simultáneos no crean el mismo código; la base por sí sola solo impide el código idéntico. Si ya existían varios, no se fusionan:
+simultáneos no crean el mismo código. Ese turno se toma siempre antes que la fila del proyecto
+y que el contador de códigos de capacitación, para que no se bloqueen entre sí; la base por sí sola solo impide el código idéntico. Si ya existían varios, no se fusionan:
 un código que no coincida exactamente con ninguno responde 400, salvo que uno de ellos sea el
 que ya tiene el evento. Para localizarlos: agrupar los proyectos por `clave_codigo(p.codigo)`.
 
@@ -347,13 +349,13 @@ base con bloqueo, y solo escribe las diferencias:
 | Caso | Resultado |
 |---|---|
 | Importe igual al guardado | No se toca ninguna fila del rubro, aunque haya varias. |
-| Rubro con un gasto | Se actualiza esa fila; conserva comprobante y descripción. Si planificado y ejecutado eran iguales cambian los dos; si eran distintos, solo el que muestra la consola. |
+| Rubro con un gasto | Se actualiza el ejecutado de esa fila; conserva planificado, comprobante y descripción. El planificado se cambia en Django Admin. |
 | Rubro con varios gastos | La consola muestra la suma. Cambiarla responde 400 sin cambios: se corrigen uno por uno en Django Admin. |
 | Formulario abierto antes de otra edición | La consola envía también los importes que mostraba al abrirse (`montos_originales`). Los que el usuario no cambió quedan como están en la base. Si cambió uno que otra persona también cambió, responde 409 sin guardar nada. |
 | Gasto cancelado | Cambiar su importe responde 400 sin cambios: se modifica o reactiva en Django Admin. |
-| Estado del gasto | Registrar un ejecutado donde no había lo pasa a Ejecutado; ponerlo en cero, si conserva un planificado, lo devuelve a Planificado. Corregir el importe no cambia el estado. |
+| Estado del gasto | Registrar un ejecutado donde no había lo pasa a Ejecutado. Corregir el importe no cambia el estado. |
 | Costo publicado (rubro «Otro») | La consola muestra y cambia el planificado. Un ejecutado distinto es un gasto real: la consola nunca lo cambia ni lo borra, y si el costo publicado pasa a coincidir con él, se guarda en un registro aparte. Si ambos son iguales, pero el gasto no está en Planificado o tiene comprobante o descripción propia, cambiarlo responde 400: se modifica en Django Admin. |
-| Importe en cero | Solo quita el costo publicado. Un gasto ejecutado, con comprobante o con descripción propia responde 400 sin cambios: se elimina en Django Admin. Si el planificado es distinto del ejecutado, la fila se conserva con su planificado. |
+| Importe en cero | Solo quita el costo publicado. Un gasto ejecutado, con comprobante o con descripción propia responde 400 sin cambios, aunque su planificado sea distinto: se corrige o elimina en Django Admin. |
 | Rubros sin campo en la consola (certificación, alquiler) | Nunca se tocan. Su ejecutado cuenta en el total invertido. |
 
 El total invertido es el mismo en la consola, el modal, el Excel y el Dashboard
@@ -364,7 +366,10 @@ ejecutado no se suma. Tampoco si está en Ejecutado con la descripción «Costo 
 Institucional» y sin comprobante, como en los datos de ejemplo. Cualquier otro «Otro»
 (importes distintos, con comprobante, con descripción propia, comprometido, cancelado o
 ejecutado sin esa descripción) es un gasto real y sí cuenta. En otro rubro esa descripción
-no tiene ningún efecto.
+no tiene ningún efecto. Django Admin no guarda un «Otro» ejecutado que se confundiría con el
+costo publicado: pide el estado Ejecutado o una descripción. Los que ya existían sin
+descripción no se distinguen del costo publicado y hay que revisarlos a mano. Un «Otro» de los
+datos de ejemplo en Ejecutado tampoco se suma, pero solo se quita en Django Admin.
 
 Los textos con que Django Admin nombra un gasto o un presupuesto anual no llevan el importe:
 aparecen en confirmaciones de borrado e historiales que puede ver quien no tiene permiso de
@@ -382,7 +387,8 @@ gastos que caerían en cascada, pero la página no muestra sus importes.
   se revierte, el archivo queda intacto.
 - Django Admin valida las evidencias con los mismos controles que la web (extensión, firma y
   tamaño) y toma del archivo el nombre, el tamaño y el tipo. Al reemplazar un archivo, el
-  anterior se borra tras confirmar la transacción.
+  anterior se borra cuando el nuevo está guardado y la transacción confirmada. Si otra edición
+  lo reemplazó mientras tanto, guardar el resto de los datos conserva el archivo nuevo.
 - Archivos huérfanos: si el almacenamiento falla después del commit, el registro
   ya no existe y el logger `apps.capacitaciones.archivos` deja un `ERROR` con la
   ruta. Procedimiento: buscar esas entradas en el log, comprobar que ninguna
@@ -438,9 +444,9 @@ en el log (`WARNING`). Importar importes exige
 Cada importe se valida con `apps/core/montos.py`; inscribir participantes nuevos
 exige `capacitaciones.add_participacion`. Los textos más largos que su columna y las
 horas no numéricas, negativas o fuera de rango responden 400 con la fila y la columna; una
-celda de horas vacía o en cero sigue valiendo 8. Una fórmula de horas o de importe sin
+celda de horas vacía o en cero sigue valiendo 8. Una fórmula sin
 resultado guardado en el archivo también se rechaza, porque se leería como vacía; en el TOTAL
-solo se avisa.
+solo se avisa. No se revisa en las filas que no son eventos (sin tipo), que se omiten.
 
 En la exportación, `sanitizar_celda()` antepone `'` a todo texto que empiece por
 `=`, `+`, `-`, `@`, tabulador o retorno de carro (inyección de fórmulas). Números

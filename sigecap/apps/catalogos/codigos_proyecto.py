@@ -17,8 +17,14 @@ from .models import Proyecto
 TURNO = {'prefijo': 'PROYECTO', 'anio': 0}
 
 
+def codigo_normalizado(codigo):
+    """Forma en que se guardan los códigos nuevos."""
+    return unicodedata.normalize('NFC', unicodedata.normalize('NFC', ' '.join(codigo.split())).upper())
+
+
 def clave_codigo(codigo):
-    return unicodedata.normalize('NFC', ' '.join(codigo.split()).casefold())
+    """Igual para dos códigos equivalentes. Parte de la forma guardada: «ı» y «i» acaban en «I»."""
+    return unicodedata.normalize('NFC', codigo_normalizado(codigo).casefold())
 
 
 def _iguales(codigo):
@@ -27,7 +33,11 @@ def _iguales(codigo):
 
 
 def esperar_turno_de_alta():
-    """Bloquea las demás altas y cambios de código hasta el final de la transacción."""
+    """Bloquea las demás altas y cambios de código hasta el final de la transacción.
+
+    Para evitar interbloqueos se toma antes que la fila de un proyecto y que el contador de
+    códigos de capacitación.
+    """
     if connection.vendor == 'sqlite':  # toma el bloqueo de escritura antes de leer
         ContadorCodigo.objects.filter(**TURNO).update(ultimo_valor=F('ultimo_valor'))
     ContadorCodigo.objects.get_or_create(**TURNO)
@@ -56,7 +66,7 @@ def buscar_proyecto(codigo, actual_id=None):
 
 def crear_proyecto(codigo, **datos):
     """Proyecto del código, creado en mayúsculas si no existe. `datos` solo se usa al crearlo."""
-    nuevo = ' '.join(codigo.split()).upper()
+    nuevo = codigo_normalizado(codigo)
     largo = Proyecto._meta.get_field('codigo').max_length
     if len(nuevo) > largo:  # algunas letras ocupan más en mayúsculas
         raise ValidationError(f'El código de proyecto admite como máximo {largo} caracteres.')

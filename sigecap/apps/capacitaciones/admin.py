@@ -152,7 +152,7 @@ class ParticipacionAdmin(ParticipacionSinAcreditacionAdmin, admin.ModelAdmin):
             super().save_model(request, obj, form, change)
 
 @admin.register(Evidencia)
-class EvidenciaAdmin(admin.ModelAdmin):
+class EvidenciaAdmin(BloqueoEdicionAdmin, admin.ModelAdmin):
     form = EvidenciaAdminForm
     readonly_fields = ('nombre_original', 'tamano_bytes', 'mime_type')
     list_display = ('nombre_original', 'tipo_evidencia', 'capacitacion', 'tamano_bytes', 'created_at')

@@ -8,6 +8,7 @@ from apps.core.montos import historico_sin_traslado, monto_guardado, validar_mon
 from apps.core.permissions import puede_editar_montos
 
 from .models import PresupuestoAnual, GastoCapacitacion
+from .totales import DESCRIPCION_COSTO_PUBLICADO, es_copia_del_costo_publicado
 
 
 class PresupuestoAnualForm(forms.ModelForm):
@@ -46,6 +47,13 @@ class GastoCapacitacionForm(forms.ModelForm):
     def clean(self):
         datos = super().clean()
         historico_sin_traslado(self, ('monto_planificado', 'monto_ejecutado'), ('capacitacion', 'rubro'))
+        campos = ('rubro', 'monto_planificado', 'monto_ejecutado', 'estado', 'numero_comprobante', 'descripcion')
+        if all(campo in self.cleaned_data for campo in campos):
+            gasto = GastoCapacitacion(**{campo: self.cleaned_data[campo] for campo in campos})
+            if gasto.monto_ejecutado and not (gasto.descripcion or '').strip() and es_copia_del_costo_publicado(gasto):
+                self.add_error('descripcion', 'Este gasto se confundiría con el costo publicado y no se sumaría. Si '
+                                              'ya se pagó, use el estado Ejecutado o describa el gasto; si es el '
+                                              f'costo publicado, escriba «{DESCRIPCION_COSTO_PUBLICADO}».')
         return datos
 
 

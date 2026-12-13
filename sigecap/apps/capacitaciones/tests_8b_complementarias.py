@@ -120,8 +120,10 @@ class ExcepcionHistoricaPifTests(Base):
         response = self.guardar({**CEROS, 'codigo_proyecto': 'IGA004', 'inv_honorarios': '900000.00',
                                  'inv_materiales': '50.00'}, self.cap)
         self.assertEqual(response.status_code, 200, response.content)
-        self.historico.refresh_from_db()
-        self.assertEqual(self.historico.monto_ejecutado, Decimal('900000.00'))
+        self.assertEqual(
+            sorted(self.cap.gastos.values_list('rubro', 'monto_planificado', 'monto_ejecutado')),
+            [('Inscripción / Honorarios', Decimal('1600000.00'), Decimal('900000.00')),
+             ('Materiales y Didácticos', Decimal('50.00'), Decimal('50.00'))])
 
     def test_4_a_9_rechazos_conservan_todo(self):
         otra = self.nueva_cap('Otra', proyecto=self.iga004)
@@ -187,6 +189,7 @@ class ExcepcionHistoricaAdminTests(Base):
         cap, otra = self.nueva_cap(), self.nueva_cap('Otra')
         gasto = self.gasto(cap, 'Otro', HISTORICO, estado='Planificado')
         datos = {'capacitacion': cap.pk, 'rubro': 'Otro', 'estado': 'Planificado',
+                 'descripcion': 'Costo Publicado Institucional',
                  'monto_planificado': '1500000.00', 'monto_ejecutado': '1500000.00'}
         self.assertTrue(GastoCapacitacionForm(data={**datos, 'estado': 'Ejecutado'}, instance=gasto).is_valid())
         for cambio in ({'capacitacion': otra.pk}, {'rubro': 'Materiales y Didácticos'}):

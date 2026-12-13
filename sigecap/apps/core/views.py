@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.http import JsonResponse
 from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSatisfaccion
 from apps.personas.models import Persona
-from apps.catalogos.codigos_proyecto import validar_codigo_nuevo
+from apps.catalogos.codigos_proyecto import esperar_turno_de_alta, validar_codigo_nuevo
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
 from apps.costos.totales import total_invertido_institucional
 from apps.core.models import AuditLog
@@ -359,6 +359,7 @@ def catalogo_crud_view(request, modelo, accion):
                 obj_id = request.POST.get('id')
                 # Bloqueado hasta guardar: el presupuesto histórico no cambia entre comparar y escribir.
                 with transaction.atomic():
+                    esperar_turno_de_alta()  # antes que la fila del proyecto
                     # Sin permiso de montos el presupuesto queda diferido: ni se lee ni se reescribe.
                     obj = get_object_or_404(proyectos_sin_montos(Proyecto.objects.select_for_update(), request.user), pk=obj_id)
                     codigo = request.POST.get('codigo', obj.codigo).strip()

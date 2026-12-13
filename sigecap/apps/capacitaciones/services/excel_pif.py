@@ -29,13 +29,14 @@ from django.utils import timezone
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils.exceptions import InvalidFileException
 
+from apps.catalogos.codigos_proyecto import esperar_turno_de_alta
 from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, TipoModalidad
 from apps.core.codigos import anio_desde_fecha, siguiente_codigo_capacitacion
 from apps.core.money import USD_EXCEL_FORMAT
 from apps.core.montos import validar_monto
 from apps.core.permissions import catalog_get_or_create, puede_ver_montos, record_get_or_create
 from apps.costos.models import GastoCapacitacion
-from apps.costos.totales import es_copia_del_costo_publicado
+from apps.costos.totales import DESCRIPCION_COSTO_PUBLICADO, es_copia_del_costo_publicado
 from apps.personas.models import Persona
 
 from ..models import Capacitacion, Participacion
@@ -121,6 +122,8 @@ ENCABEZADOS_GASTOS_SIN_COLUMNA = [
     'Evento', 'Fecha', 'Rubro', 'Planificado (USD)', 'Ejecutado (USD)', 'Estado', 'Comprobante', 'Descripción',
     'TOTAL del evento (USD)',
 ]
+COLUMNA_TIPO = 0
+COLUMNA_NOMBRE = 5
 COLUMNA_HORAS = 9
 COLUMNA_COSTO_PUBLICADO = 15
 COLUMNA_TOTAL = 21
@@ -324,6 +327,13 @@ class _Fila:
     def lista(self, columna):
         return [p.strip() for p in str(self.valores[columna] or '').split('\n') if p.strip()]
 
+    def comprobar_formulas(self, sin_resultado):
+        """Una fórmula sin resultado guardado se leería como una celda vacía."""
+        columnas = [columna for columna in sorted(sin_resultado) if columna < len(ENCABEZADOS_REGISTRO)]
+        if columnas:
+            raise self.error(columnas[0], 'la fórmula no tiene un resultado guardado. Abra el archivo en Excel, '
+                                          'guárdelo y vuelva a importarlo.')
+
     def horas(self, columna):
         """Vacío o cero: 8 horas, como siempre. Menos de una hora cuenta como una."""
         try:
@@ -383,15 +393,21 @@ def _importar_hoja_registro(request, wb, wb_formulas):
     filas_sin_desglose = set()
     filas_por_clave = {}
     eventos_sin_columna = _eventos_con_gastos_sin_columna(wb)
+    # Mismo orden que la consola: primero el turno de proyectos y después el contador de códigos.
+    esperar_turno_de_alta()
     filas = zip(ws.iter_rows(min_row=2), wb_formulas[sheet_name].iter_rows(min_row=2, values_only=True))
     for numero_fila, (celdas, formulas) in enumerate(filas, start=2):
         row = tuple(celda.value for celda in celdas)
-        if not any(row):
+        sin_resultado = _formulas_sin_resultado(celdas, formulas)
+        if not any(row) and not sin_resultado:
             continue
         row = tuple(desanitizar_celda(valor) for valor in completar_fila(row, len(ENCABEZADOS_REGISTRO)))
         tipo = _texto(row[0])
         nombre_evento = _texto(row[5])
+        fila = _Fila(numero_fila, row)
 
+        # Antes de decidir si es una nota: sin el tipo o el nombre calculados, parecería serlo.
+        fila.comprobar_formulas(sin_resultado & {COLUMNA_TIPO, COLUMNA_NOMBRE})
         if not tipo and not nombre_evento:
             continue
         if not tipo and nombre_evento:
@@ -407,12 +423,7 @@ def _importar_hoja_registro(request, wb, wb_formulas):
             fecha_str = timezone.now().strftime('%Y-%m-%d')
 
         # Todo se valida antes de escribir la fila; un error rechaza el archivo completo.
-        fila = _Fila(numero_fila, row)
-        sin_resultado = _formulas_sin_resultado(celdas, formulas)
-        for columna in (COLUMNA_HORAS, *(c for c, _, _ in RUBROS_IMPORTACION)):
-            if columna in sin_resultado:
-                raise fila.error(columna, 'la fórmula no tiene un resultado guardado. Abra el archivo en Excel, '
-                                          'guárdelo y vuelva a importarlo.')
+        fila.comprobar_formulas(sin_resultado - {COLUMNA_TOTAL})  # el TOTAL solo produce un aviso
         fila.texto(0, TipoModalidad, 'tipo', 'el tipo')
         fila.texto(5, Capacitacion, 'nombre', 'el nombre del evento')
         modalidad = fila.texto(4, TipoModalidad, 'modalidad', 'la modalidad', 'Virtual')
@@ -502,6 +513,7 @@ def _importar_hoja_registro(request, wb, wb_formulas):
                 GastoCapacitacion.objects.create(
                     capacitacion=cap, rubro=rubro,
                     monto_planificado=monto, monto_ejecutado=monto, estado=estado,
+                    descripcion=DESCRIPCION_COSTO_PUBLICADO if rubro == 'Otro' else None,
                 )
 
         importadas += 1

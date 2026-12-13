@@ -93,7 +93,7 @@
   <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 space-y-6">
 
     <!-- ALERTAS Y NOTIFICACIONES DINÁMICAS -->
-    <div id="alertBanner" class="hidden rounded-xl p-4 border text-sm font-medium flex justify-between items-center shadow-sm transition-all duration-300">
+    <div id="alertBanner" role="alert" class="hidden rounded-xl p-4 border text-sm font-medium flex justify-between items-center shadow-sm transition-all duration-300">
       <div class="flex items-center gap-2">
         <span id="alertIcon" class="text-lg">✓</span>
         <span id="alertMessage"></span>
@@ -612,6 +612,7 @@
 
     function closeLoginModal() {
       document.getElementById("loginModal").classList.add("hidden");
+      colocarAlerta();
     }
 
     async function handleLogin(e) {
@@ -1082,6 +1083,7 @@
 
     function closeCapacitacionModal() {
       document.getElementById("capacitacionModal").classList.add("hidden");
+      colocarAlerta();
     }
 
     async function saveCapacitacion(e) {
@@ -1341,7 +1343,17 @@
         banner.className = "rounded-xl p-4 border text-sm font-medium flex justify-between items-center shadow-sm bg-rose-50 border-rose-300 text-rose-900";
         icon.textContent = "⚠";
       }
+      colocarAlerta();
       banner.classList.remove("hidden");
+    }
+
+    // Con una ventana abierta el aviso va por encima; si no, en su sitio de la página.
+    function colocarAlerta() {
+      const abierta = ["capacitacionModal", "loginModal"]
+        .some(id => !document.getElementById(id).classList.contains("hidden"));
+      document.getElementById("alertBanner").style.cssText = abierta
+        ? "position:fixed;top:1rem;left:50%;transform:translateX(-50%);z-index:60;margin:0;width:min(42rem,calc(100% - 2rem))"
+        : "";
     }
 
     function hideAlert() {

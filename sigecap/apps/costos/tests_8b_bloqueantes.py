@@ -129,9 +129,8 @@ class GastosNoModificadosTests(BaseGastos):
         self.assertEqual(set(despues), set(antes))
         for gasto in (fijo, oculto):
             self.assertEqual(despues[gasto.pk], antes[gasto.pk])
-        # Misma fila: cambian los importes (eran iguales), no el comprobante ni la descripción.
-        self.assertEqual(despues[material.pk], {**antes[material.pk], 'monto_planificado': Decimal('62.50'),
-                                                'monto_ejecutado': Decimal('62.50')})
+        # Misma fila: solo cambia el ejecutado, no el planificado, el comprobante ni la descripción.
+        self.assertEqual(despues[material.pk], {**antes[material.pk], 'monto_ejecutado': Decimal('62.50')})
 
     def test_cambiar_el_ejecutado_conserva_un_planificado_distinto(self):
         gasto = self.gasto(HONORARIOS, '1500000.00', '900000.00')
@@ -140,11 +139,12 @@ class GastosNoModificadosTests(BaseGastos):
         self.assertEqual((gasto.monto_planificado, gasto.monto_ejecutado),
                          (Decimal('1500000.00'), Decimal('950000.00')))
 
-    def test_poner_en_cero_conserva_un_planificado_distinto(self):
+    def test_poner_en_cero_un_ejecutado_con_planificado_distinto_se_rechaza(self):
         gasto = self.gasto(HONORARIOS, '1500000.00', '900000.00')
-        self.assertEqual(self.guardar(inv_honorarios=0).status_code, 200)
+        self.assertEqual(self.guardar(inv_honorarios=0).status_code, 400)
         gasto.refresh_from_db()
-        self.assertEqual((gasto.monto_planificado, gasto.monto_ejecutado), (Decimal('1500000.00'), Decimal('0.00')))
+        self.assertEqual((gasto.monto_planificado, gasto.monto_ejecutado),
+                         (Decimal('1500000.00'), Decimal('900000.00')))
 
     def test_ejecutar_un_gasto_planificado_actualiza_su_fila(self):
         gasto = self.gasto(MATERIALES, '300.00', '0.00', estado='Planificado')

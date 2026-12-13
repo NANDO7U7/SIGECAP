@@ -311,7 +311,7 @@ class GastosDocumentadosTests(BaseConsola):
     def test_un_gasto_documentado_se_corrige_y_no_impide_editar_lo_demas(self):
         gasto = self.gasto(HONORARIOS, 200, 200, numero_comprobante='F-1', descripcion='Contrato 12')
         self.assertEqual(self.guardar(inv_honorarios=210, inv_materiales=5).status_code, 200)
-        self.assertEqual(self.importes(gasto), (Decimal('210.00'), Decimal('210.00'), 'Ejecutado'))
+        self.assertEqual(self.importes(gasto), (Decimal('200.00'), Decimal('210.00'), 'Ejecutado'))
         self.assertEqual((gasto.numero_comprobante, gasto.descripcion), ('F-1', 'Contrato 12'))
 
 
@@ -337,12 +337,12 @@ class EstadoDelGastoTests(BaseConsola):
         self.assertEqual(self.guardar(inv_honorarios=20).status_code, 200)
         self.assertEqual(self.importes(cancelado), (Decimal('300.00'), Decimal('0.00'), 'Cancelado'))
 
-    def test_ejecutar_y_volver_a_cero_vuelve_a_planificado(self):
+    def test_ejecutar_un_planificado_y_volver_a_cero_se_rechaza(self):
         gasto = self.gasto(MATERIALES, 300, 0, estado='Planificado')
         self.assertEqual(self.guardar(inv_materiales=280).status_code, 200)
         self.assertEqual(self.importes(gasto), (Decimal('300.00'), Decimal('280.00'), 'Ejecutado'))
-        self.assertEqual(self.guardar(inv_materiales=0).status_code, 200)
-        self.assertEqual(self.importes(gasto), (Decimal('300.00'), Decimal('0.00'), 'Planificado'))
+        self.assertEqual(self.guardar(inv_materiales=0).status_code, 400)
+        self.assertEqual(self.importes(gasto), (Decimal('300.00'), Decimal('280.00'), 'Ejecutado'))
 
     def test_corregir_un_importe_no_cambia_el_estado(self):
         gasto = self.gasto(MATERIALES, 300, 280, estado='Comprometido')
