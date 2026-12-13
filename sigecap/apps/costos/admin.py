@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib import admin
 
+from apps.core.admin_proyectos import FiltroProyecto, ProyectoSinMontosAdmin
 from apps.core.money import format_usd
 from apps.core.montos import historico_sin_traslado, monto_guardado, validar_monto
 
@@ -47,10 +48,10 @@ class GastoCapacitacionForm(forms.ModelForm):
 
 
 @admin.register(PresupuestoAnual)
-class PresupuestoAnualAdmin(admin.ModelAdmin):
+class PresupuestoAnualAdmin(ProyectoSinMontosAdmin, admin.ModelAdmin):
     form = PresupuestoAnualForm
     list_display = ('anio', 'monto_asignado_usd', 'proyecto', 'created_at')
-    list_filter = ('anio', 'proyecto')
+    list_filter = ('anio', ('proyecto', FiltroProyecto))
 
     @admin.display(description='Monto Total Asignado (USD)', ordering='monto_total_asignado')
     def monto_asignado_usd(self, obj):

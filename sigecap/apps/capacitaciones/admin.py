@@ -1,4 +1,7 @@
 from django.contrib import admin
+
+from apps.core.admin_proyectos import ProyectoSinMontosAdmin
+
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion
 
 REVISION_FIELDS = ('horas_completadas', 'horas_acreditadas', 'estado_revision', 'revision_por', 'revision_en')
@@ -34,7 +37,7 @@ class EncuestaSatisfaccionInline(admin.TabularInline):
     readonly_fields = ['puntaje_general', 'created_at']
 
 @admin.register(Capacitacion)
-class CapacitacionAdmin(admin.ModelAdmin):
+class CapacitacionAdmin(ProyectoSinMontosAdmin, admin.ModelAdmin):
     list_display = ('codigo', 'nombre', 'area_formacion', 'tipo_modalidad', 'estado', 'horas_duracion', 'fecha_inicio', 'fecha_fin')
     list_filter = ('estado', 'area_formacion', 'tipo_modalidad', 'fecha_inicio')
     search_fields = ('codigo', 'nombre', 'descripcion')
