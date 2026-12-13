@@ -13,6 +13,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext, override_settings
 from django.urls import reverse
 from openpyxl import load_workbook
+from openpyxl.worksheet.formula import ArrayFormula
 
 from apps.catalogos.codigos_proyecto import crear_proyecto
 from apps.catalogos.models import Proyecto
@@ -23,6 +24,7 @@ from . import views
 from .models import Capacitacion, EncuestaSatisfaccion, Evidencia, Participacion
 from .services import excel_pif
 from .tests_8b_integridad import RUBRO, Base
+from .services.excel_pif import _formulas_sin_resultado
 from .tests_excel_pif import fila_registro, libro_registro
 
 INSTITUCIONAL = 'Costo Publicado Institucional'
@@ -214,6 +216,60 @@ class ExcelTests(BaseGastos):
                 else:
                     self.assertEqual(response.json()['skipped_notes'], 0 if valor else 1)
 
+    def importar_con_matriz(self, celda, rango, *filas, borrar=()):
+        libro = load_workbook(BytesIO(libro_registro(list(filas))))
+        hoja = libro.active
+        for fila in hoja[rango]:
+            for otra in fila:
+                otra.value = None
+        hoja[celda] = ArrayFormula(rango, '=Z1:Z9')
+        for numero in borrar:
+            for otra in hoja[numero]:
+                otra.value = None
+        self.client.force_login(self.admin)
+        return self.reimportar(libro)
+
+    def test_una_matriz_sin_resultado_no_omite_eventos(self):
+        antes = Capacitacion.objects.count()
+        filas = (fila_registro('Una'), fila_registro('Dos'), fila_registro('Tres'))
+        for celda, rango, fila, columna in (('A1', 'A1:A3', 2, 1), ('A2', 'A2:A4', 2, 1), ('A3', 'A3:A4', 3, 1),
+                                            ('F1', 'F1:F4', 2, 6), ('Q2', 'Q2:Q4', 2, 17), ('P3', 'P3:Q4', 3, 16),
+                                            ('A1', 'A1:X4', 2, 1)):
+            with self.subTest(rango=rango):
+                response = self.importar_con_matriz(celda, rango, *filas)
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn(f'Fila {fila}, columna {columna}:', response.json()['message'])
+                self.assertEqual(Capacitacion.objects.count(), antes)
+
+    def test_una_matriz_en_el_total_avisa_de_todas_sus_filas(self):
+        response = self.importar_con_matriz('V2', 'V2:V3', fila_registro('Una', col16=10),
+                                            fila_registro('Dos', col16=10), fila_registro('Tres', col16=10))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['imported_count'], 3)
+        self.assertIn('las filas 2-3 ', response.json()['advertencia'])
+
+    def test_una_matriz_con_resultados_guardados_se_importa(self):
+        libro = load_workbook(BytesIO(libro_registro([fila_registro('Una'), fila_registro('Dos')])))
+        libro.active['A2'] = ArrayFormula('A2:A3', '=Z1:Z2')
+        salida = BytesIO()
+        libro.save(salida)
+        contenido = self.con_resultados(salida.getvalue(), {'A2': (' t="str"', 'Taller')})
+        self.client.force_login(self.admin)
+        response = self.client.post(reverse('capacitaciones:importar_excel_pif'),
+                                    {'excel_file': SimpleUploadedFile('pif.xlsx', contenido)})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()['imported_count'], response.json()['skipped_notes']), (2, 0))
+
+    def test_solo_se_anotan_las_formulas_de_las_columnas_del_pif(self):
+        libro = load_workbook(BytesIO(libro_registro([fila_registro('Una')])))
+        for columna in range(25, 60):
+            libro.active.cell(2, columna, '=1+1')
+        salida = BytesIO()
+        libro.save(salida)
+        lectura = load_workbook(salida, read_only=True, data_only=True)
+        self.assertEqual(_formulas_sin_resultado(lectura['Registro']), {})
+        lectura.close()
+
     @skipUnless(connection.features.has_select_for_update, 'La base no admite SELECT FOR UPDATE')
     def test_la_importacion_toma_el_turno_de_proyectos_antes_que_el_de_codigos(self):
         with CaptureQueriesContext(connection) as ctx:
@@ -249,7 +305,7 @@ class ExcelTests(BaseGastos):
                     texto = datos.decode('utf-8')
                     for celda, (tipo, valor) in celdas.items():
                         guardado = '' if valor is None else f'<v>{valor}</v>'
-                        texto, n = re.subn(rf'<c r="{celda}"[^>]*>(<f>.*?</f>)<v\s*/?>(</v>)?</c>',
+                        texto, n = re.subn(rf'<c r="{celda}"[^>]*>(<f[^>]*>.*?</f>)<v\s*/?>(</v>)?</c>',
                                            rf'<c r="{celda}"{tipo}>\g<1>{guardado}</c>', texto)
                         self.assertEqual(n, 1, celda)
                     datos = texto.encode('utf-8')

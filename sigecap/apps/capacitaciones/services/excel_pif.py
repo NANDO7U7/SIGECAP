@@ -27,6 +27,7 @@ import openpyxl
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.utils import timezone
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import range_boundaries
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet._reader import FORMULA_TAG, VALUE_TAG, WorkSheetParser
 
@@ -369,19 +370,48 @@ class _LectorDeFormulas(WorkSheetParser):
     """Anota las celdas con una fórmula cuyo resultado no está guardado: se leen vacías.
 
     Un texto vacío guardado (t="str" con la etiqueta <v>) sí es un resultado. openpyxl entrega
-    ambos casos como None, por eso se mira la celda del XML.
+    ambos casos como None, por eso se mira la celda del XML. En una fórmula matricial solo la
+    primera celda lleva la fórmula: las demás de su rango también necesitan un resultado. Solo se
+    anotan las columnas de la plantilla.
     """
 
     def __init__(self, origen, textos):
         super().__init__(origen, textos, data_only=True)
         self.sin_resultado = {}  # número de fila -> columnas (índice 0)
+        self._fin_matriz = {}    # columna (índice 0) -> última fila que calcula una matriz
+
+    def parse_row(self, row):
+        self._pendientes, self._con_resultado = set(), set()
+        numero, celdas = super().parse_row(row)
+        self._pendientes.update(columna for columna, fin in self._fin_matriz.items() if numero <= fin)
+        if self._pendientes - self._con_resultado:
+            anotadas = self.sin_resultado.setdefault(numero, set())
+            anotadas.update(self._pendientes - self._con_resultado)
+        return numero, celdas
 
     def parse_cell(self, element):
         celda = super().parse_cell(element)
-        if celda['value'] is None and element.find(FORMULA_TAG) is not None:
-            if element.find(VALUE_TAG) is None or element.get('t') != 'str':
-                self.sin_resultado.setdefault(celda['row'], set()).add(celda['column'] - 1)
+        columna = celda['column'] - 1
+        con_resultado = celda['value'] is not None or (
+            element.get('t') == 'str' and element.find(VALUE_TAG) is not None)
+        if con_resultado:
+            self._con_resultado.add(columna)
+        formula = element.find(FORMULA_TAG)
+        if formula is not None:
+            if columna < len(ENCABEZADOS_REGISTRO):
+                self._pendientes.add(columna)
+            if formula.get('t') == 'array' and formula.get('ref'):
+                self._anotar_matriz(formula.get('ref'), celda['row'], con_resultado)
         return celda
+
+    def _anotar_matriz(self, rango, fila, con_resultado):
+        primera, _, ultima, fin = range_boundaries(rango)
+        fin = fin or MAX_FILAS_RECORRIDAS
+        for columna in range((primera or 1) - 1, min(ultima or MAX_COLUMNAS, len(ENCABEZADOS_REGISTRO))):
+            self._fin_matriz[columna] = max(fin, self._fin_matriz.get(columna, 0))
+            if columna == COLUMNA_TIPO and fin > fila and not con_resultado:
+                # Las filas que calcula pueden no existir en el XML: se anota la primera de datos.
+                self.sin_resultado.setdefault(max(2, fila), set()).add(columna)
 
 
 def _formulas_sin_resultado(hoja):
@@ -409,6 +439,10 @@ def _importar_hoja_registro(request, wb):
     # Mismo orden que la consola: primero el turno de proyectos y después el contador de códigos.
     esperar_turno_de_alta()
     formulas = _formulas_sin_resultado(ws)
+    # Sin el tipo no se distingue un evento de una nota, y la fila puede no existir en el archivo.
+    for numero_fila in sorted(numero for numero, columnas in formulas.items()
+                              if numero > 1 and COLUMNA_TIPO in columnas)[:1]:
+        _Fila(numero_fila, ()).comprobar_formulas({COLUMNA_TIPO})
     for numero_fila, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
         sin_resultado = formulas.get(numero_fila, set())
         if not any(row) and not sin_resultado:
@@ -418,8 +452,6 @@ def _importar_hoja_registro(request, wb):
         nombre_evento = _texto(row[5])
         fila = _Fila(numero_fila, row)
 
-        # Antes de decidir si es una nota: sin el tipo calculado, un evento parecería serlo.
-        fila.comprobar_formulas(sin_resultado & {COLUMNA_TIPO})
         if not tipo:
             if nombre_evento or COLUMNA_NOMBRE in sin_resultado:
                 notas_omitidas += 1
