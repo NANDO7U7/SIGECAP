@@ -13,7 +13,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext, override_settings
 from django.urls import reverse
 from openpyxl import load_workbook
-from openpyxl.worksheet.formula import ArrayFormula
+from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 from apps.catalogos.codigos_proyecto import crear_proyecto
 from apps.catalogos.models import Proyecto
@@ -216,16 +216,13 @@ class ExcelTests(BaseGastos):
                 else:
                     self.assertEqual(response.json()['skipped_notes'], 0 if valor else 1)
 
-    def importar_con_matriz(self, celda, rango, *filas, borrar=()):
+    def importar_con_matriz(self, celda, rango, *filas):
         libro = load_workbook(BytesIO(libro_registro(list(filas))))
         hoja = libro.active
         for fila in hoja[rango]:
             for otra in fila:
                 otra.value = None
         hoja[celda] = ArrayFormula(rango, '=Z1:Z9')
-        for numero in borrar:
-            for otra in hoja[numero]:
-                otra.value = None
         self.client.force_login(self.admin)
         return self.reimportar(libro)
 
@@ -247,6 +244,53 @@ class ExcelTests(BaseGastos):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()['imported_count'], 3)
         self.assertIn('las filas 2-3 ', response.json()['advertencia'])
+
+    def importar_matriz_del_tipo(self, rango, ausentes=(), resultado=('Taller',), clase=ArrayFormula):
+        """Tres eventos cuyo tipo calcula una matriz; las filas «ausentes» no existen en el XML."""
+        libro = load_workbook(BytesIO(libro_registro([fila_registro(n) for n in ('Una', 'Dos', 'Tres')])))
+        hoja = libro.active
+        ancla = rango.split(':')[0]
+        hoja[ancla] = (ArrayFormula(rango, '=Z1:Z9') if clase is ArrayFormula
+                       else DataTableFormula(rango, dt2D=True, r1='Z1', r2='Z2'))
+        for numero, columna in [clave for clave in hoja._cells if clave[0] in ausentes]:
+            del hoja._cells[numero, columna]
+        salida = BytesIO()
+        libro.save(salida)
+        contenido = salida.getvalue()
+        if resultado:
+            contenido = self.con_resultados(contenido, {ancla: (' t="str"', resultado[0])})
+        self.client.force_login(self.admin)
+        return self.client.post(reverse('capacitaciones:importar_excel_pif'),
+                                {'excel_file': SimpleUploadedFile('pif.xlsx', contenido)})
+
+    def test_una_matriz_con_filas_ausentes_se_rechaza(self):
+        antes = Capacitacion.objects.count()
+        for rango, ausentes, fila in (('A2:A4', {3}, 3), ('A2:A4', {4}, 4), ('A2:A4', {3, 4}, 3), ('A2:A9', (), 5),
+                                      ('A1:A4', {2}, 2), ('A1:A4', {2, 3, 4}, 2)):
+            for resultado in (('Taller',), ()):
+                with self.subTest(rango=rango, ausentes=ausentes, resultado=resultado):
+                    response = self.importar_matriz_del_tipo(rango, ausentes, resultado)
+                    esperada = fila if resultado else 2
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertIn(f'Fila {esperada}, columna 1:', response.json()['message'])
+                    self.assertEqual(Capacitacion.objects.count(), antes)
+
+    def test_una_fila_ausente_fuera_de_la_matriz_no_estorba(self):
+        response = self.importar_matriz_del_tipo('A2:A2', {3})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['imported_count'], 2)
+
+    def test_un_encabezado_sin_resultado_no_impide_importar(self):
+        response = self.importar_matriz_del_tipo('A1:A4', resultado=())
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()['imported_count'], response.json()['skipped_notes']), (3, 0))
+
+    def test_una_tabla_de_datos_sin_resultado_se_rechaza(self):
+        response = self.importar_matriz_del_tipo('A2:A4', {3}, (), DataTableFormula)
+        self.assertEqual(response.status_code, 400, response.content)
+        response = self.importar_matriz_del_tipo('A1:A5', (), (), DataTableFormula)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('Fila 5, columna 1:', response.json()['message'])
 
     def test_una_matriz_con_resultados_guardados_se_importa(self):
         libro = load_workbook(BytesIO(libro_registro([fila_registro('Una'), fila_registro('Dos')])))

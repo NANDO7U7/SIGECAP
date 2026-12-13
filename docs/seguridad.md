@@ -449,7 +449,8 @@ celda de horas vacía o en cero sigue valiendo 8. Una fórmula sin
 resultado guardado en el archivo también se rechaza, porque se leería como vacía; en el TOTAL
 solo se avisa. Las filas sin tipo no son eventos: se omiten sin revisar sus fórmulas. Si el tipo
 es una fórmula sin resultado, el archivo se rechaza, porque la fila podría ser un evento. Lo mismo
-vale para todas las celdas que calcula una fórmula matricial.
+vale para cada fila de datos cuyo tipo calcula una fórmula matricial o una tabla de datos,
+aunque esa fila no exista en el archivo.
 
 En la exportación, `sanitizar_celda()` antepone `'` a todo texto que empiece por
 `=`, `+`, `-`, `@`, tabulador o retorno de carro (inyección de fórmulas). Números
