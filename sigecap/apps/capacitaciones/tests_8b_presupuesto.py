@@ -1,10 +1,12 @@
 """Tarea 8b, decisión D13: la Consola PIF no inventa presupuestos de proyecto.
 
 Se prueban el contrato del backend (proyectos_json) y la lógica real de renderPresupuesto,
-extraída de la página renderizada y ejecutada con Node.js. Sin Node.js esa parte se omite
-(el CI no lo instala); Antigravity la verifica además en el navegador durante el QA.
+extraída de la página renderizada y ejecutada con Node.js. En el CI es obligatoria
+(SIGECAP_EXIGIR_NODE=1): sin Node.js falla en lugar de omitirse. En un equipo sin Node.js se
+omite; Antigravity la verifica además en el navegador durante el QA.
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -90,6 +92,8 @@ class PresupuestoConsolaTests(TestCase):
 
     def ejecutar_render(self, html, capacitaciones, proyectos, puede_ver):
         if shutil.which('node') is None:
+            if os.environ.get('SIGECAP_EXIGIR_NODE') == '1':
+                self.fail('SIGECAP_EXIGIR_NODE=1 y Node.js no está disponible.')
             self.skipTest('Node.js no está disponible: la lógica JavaScript se verifica en QA.')
         dinero = (Path(settings.BASE_DIR) / 'static' / 'js' / 'money.js').read_text(encoding='utf-8')
         funciones = '\n'.join(extraer_funcion(html, nombre)

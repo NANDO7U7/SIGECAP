@@ -73,6 +73,13 @@ jobs:
           cache: pip
           cache-dependency-path: sigecap/requirements.lock
 
+      # Node.js ejecuta la lógica JavaScript del control presupuestario dentro de la suite de
+      # Django; no se instalan paquetes de npm.
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
       - name: Validar consistencia del lock
         run: |
           python -m pip install "uv==$UV_VERSION"
@@ -105,7 +112,10 @@ jobs:
 
       # 4) Suite completa contra PostgreSQL; incluye las pruebas de concurrencia del contador
       #    (apps/core/tests_codigos_postgres.py), que en SQLite se saltan.
+      #    SIGECAP_EXIGIR_NODE: sin Node.js las pruebas de JavaScript fallan, no se omiten.
       - name: Pruebas
+        env:
+          SIGECAP_EXIGIR_NODE: '1'
         run: python manage.py test --noinput -v 2
 
       # 5) Verificador compartido. Solo admite los dos avisos HSTS acordados.
