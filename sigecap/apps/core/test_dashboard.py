@@ -101,14 +101,14 @@ class DashboardTests(TestCase):
         for key, expected in {'total_capacitaciones': 4, 'total_participantes': 6,
                               'total_aprobados': 4, 'total_docentes': 2, 'total_horas': 14,
                               'total_horas_acreditadas': 30,
-                              'presupuesto_ejecutado': Decimal('24.68'), 'total_encuestas': 3,
+                              'presupuesto_ejecutado': Decimal('624.68'), 'total_encuestas': 3,
                               'satisfaccion_promedio': 3.0, 'pct_satisfaccion': 60.0}.items():
             self.assertEqual(response.context[key], expected, key)
         self.assertEqual(self.chart(response, 'dashboard-area-values'), [4])
         self.assertEqual(self.chart(response, 'dashboard-trend-formaciones'), [1, 1] + [0] * 10)
         self.assertEqual(self.chart(response, 'dashboard-trend-participaciones'), [3, 2] + [0] * 10)
         self.assertEqual(response.context['capacitaciones_recientes'][0], b)
-        self.assertContains(response, '$24.68')
+        self.assertContains(response, '$624.68')
 
     def test_reload_reflects_new_records_and_status_changes(self):
         self.assertEqual(self.client.get('/').context['total_capacitaciones'], 0)

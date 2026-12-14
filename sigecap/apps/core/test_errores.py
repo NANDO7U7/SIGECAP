@@ -142,7 +142,10 @@ class FormulariosErroresTests(TestCase):
 
 
 class GuardarPifMontosTests(TestCase):
-    def test_montos_nan_e_infinito_se_tratan_como_cero(self):
+    # Tarea 8b, decisión D1: antes este caso fijaba el contrato «NaN, Infinity y texto se tratan
+    # como cero» (200). Fernando aprobó rechazarlos con 400 sin modificar nada; la prueba se
+    # conserva con el contrato nuevo y además comprueba que no se crea la capacitación.
+    def test_montos_nan_infinito_y_texto_se_rechazan_sin_cambios(self):
         admin = User.objects.create_superuser('admin_pif')
         AreaFormacion.objects.create(codigo='PIF-ESP', nombre='Especialidad')
         Proyecto.objects.create(codigo='IGA004', nombre='Proyecto', presupuesto_asignado=100)
@@ -152,13 +155,16 @@ class GuardarPifMontosTests(TestCase):
             'nombre_evento': 'Evento', 'area_pif': 'Especialidad', 'codigo_proyecto': 'IGA004',
             'proveedor': 'Proveedor UGB', 'fecha_inicio': '2026-03-02',
             'costo_publicado': 'NaN', 'inv_honorarios': 'Infinity', 'inv_materiales': 'abc',
+            'viaticos_alimentacion': 0, 'gastos_transporte': 0, 'gastos_alojamiento': 0,
             'asistentes': 'no es json',
         }
         response = self.client.post(
             reverse('capacitaciones:guardar_pif'), json.dumps(payload), content_type='application/json',
         )
-        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertNotIn('Traceback', response.content.decode())
         self.assertFalse(GastoCapacitacion.objects.exists())
+        self.assertFalse(Capacitacion.objects.filter(nombre='Evento').exists())
 
 
 class RegistrarLogTests(TestCase):

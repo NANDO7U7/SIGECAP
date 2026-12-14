@@ -238,3 +238,19 @@ class EvidenciaForm(forms.ModelForm):
 
         self.mime_verificado = mime_real
         return archivo
+
+
+class EvidenciaAdminForm(EvidenciaForm):
+    """Django Admin: los mismos controles que la web; nombre, tamaño y tipo salen del archivo."""
+
+    class Meta(EvidenciaForm.Meta):
+        fields = ('capacitacion', *EvidenciaForm.Meta.fields)
+
+    def clean_archivo(self):
+        if 'archivo' not in self.changed_data:
+            return self.cleaned_data.get('archivo')  # se conserva el que ya estaba
+        archivo = super().clean_archivo()
+        self.instance.nombre_original = Path(archivo.name).name[:255]
+        self.instance.tamano_bytes = archivo.size
+        self.instance.mime_type = self.mime_verificado
+        return archivo

@@ -82,7 +82,12 @@ class Proyecto(models.Model):
     codigo = models.CharField(max_length=50, unique=True, verbose_name="Código del Proyecto")
     nombre = models.CharField(max_length=200, verbose_name="Nombre del Proyecto")
     fuente_financiamiento = models.CharField(max_length=100, blank=True, null=True, verbose_name="Fuente de Financiamiento")
-    presupuesto_asignado = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="Presupuesto Asignado (L/USD)")
+    # NULL = presupuesto no registrado; 0.00 = presupuesto real de cero (D13-B).
+    presupuesto_asignado = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True, default=None,
+        verbose_name="Presupuesto Asignado (L/USD)",
+        help_text="Vacío: presupuesto no registrado. 0.00: presupuesto real de cero.",
+    )
     activo = models.BooleanField(default=True, verbose_name="Estado Activo")
     created_at = models.DateTimeField(auto_now_add=True)
 

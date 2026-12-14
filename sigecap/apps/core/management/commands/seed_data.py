@@ -2,7 +2,8 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 from datetime import timedelta
 from decimal import Decimal
-from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
+from apps.catalogos.codigos_proyecto import crear_proyecto
+from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor
 from apps.personas.models import Persona
 from apps.capacitaciones.models import Capacitacion, Participacion
 from apps.costos.models import PresupuestoAnual, GastoCapacitacion
@@ -65,9 +66,9 @@ class Command(BaseCommand):
         )
 
         # 5. Proyectos
-        proy1, _ = Proyecto.objects.get_or_create(
-            codigo="PROY-2026-FONDOS-PROPIOS",
-            defaults={'nombre': 'Plan Operativo Anual de Capacitación', 'presupuesto_asignado': Decimal('500000.00')}
+        proy1 = crear_proyecto(
+            "PROY-2026-FONDOS-PROPIOS",
+            nombre='Plan Operativo Anual de Capacitación', presupuesto_asignado=Decimal('500000.00'),
         )
 
         # 6. Presupuesto Anual

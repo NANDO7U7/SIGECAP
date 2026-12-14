@@ -93,7 +93,7 @@
   <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 space-y-6">
 
     <!-- ALERTAS Y NOTIFICACIONES DINÁMICAS -->
-    <div id="alertBanner" class="hidden rounded-xl p-4 border text-sm font-medium flex justify-between items-center shadow-sm transition-all duration-300">
+    <div id="alertBanner" role="alert" class="hidden rounded-xl p-4 border text-sm font-medium flex justify-between items-center shadow-sm transition-all duration-300">
       <div class="flex items-center gap-2">
         <span id="alertIcon" class="text-lg">✓</span>
         <span id="alertMessage"></span>
@@ -435,9 +435,9 @@
             </div>
 
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Código de Proyecto *</label>
-              <input type="text" id="fCodigoProyecto" required list="listaProyectos" placeholder="Ej. IGA004"
-                class="w-full rounded-lg border border-slate-300 px-3 py-2 uppercase" />
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Código de Proyecto (vacío: sin proyecto)</label>
+              <input type="text" id="fCodigoProyecto" list="listaProyectos" placeholder="Ej. IGA004"
+                class="w-full rounded-lg border border-slate-300 px-3 py-2" />
               <datalist id="listaProyectos">
                 <option value="IGA004">Innovación y Gestión Académica - Especialidad y Pedagogía</option>
                 <option value="IGA005">Innovación y Gestión Académica - Enfoque Socioformativo</option>
@@ -524,7 +524,7 @@
 
           <div class="mt-3 bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex flex-wrap justify-between items-center">
             <span class="text-xs text-emerald-900">
-              <strong>Regla de cálculo institucional:</strong> Suma de rubros (Honorarios + Materiales + Alimentación + Transporte + Alojamiento). Si los rubros están en $0.00, se toma el Costo Publicado.
+              <strong>Regla de cálculo institucional:</strong> Suma de rubros (Honorarios + Materiales + Alimentación + Transporte + Alojamiento) y de otros gastos ejecutados que se registran en la administración (Certificación, Alquiler, Otro). Si los rubros están en $0.00, se toma el Costo Publicado.
             </span>
             <div class="text-lg font-extrabold text-emerald-700">
               TOTAL: <span id="fTotalCalculado">$0.00</span>
@@ -612,6 +612,7 @@
 
     function closeLoginModal() {
       document.getElementById("loginModal").classList.add("hidden");
+      colocarAlerta();
     }
 
     async function handleLogin(e) {
@@ -797,7 +798,7 @@
           <td class="px-3.5 py-3 min-w-[200px]">${asistentesHtml || '<span class="text-xs text-slate-400 italic">Sin asistentes</span>'}</td>
           <td class="px-3.5 py-3 max-w-xs">${unidadesHtml || '<span class="text-xs text-slate-400 italic">General</span>'}</td>
           <td class="px-3.5 py-3 whitespace-nowrap text-xs">
-            <span class="bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded border border-indigo-200">${escapeHtml(c.codigo_proyecto)}</span>
+            <span class="bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded border border-indigo-200">${escapeHtml(c.codigo_proyecto || "Sin proyecto")}</span>
             <div class="text-slate-600 mt-1 font-semibold">${escapeHtml(c.area_pif)}</div>
           </td>
           <td data-montos class="px-3.5 py-3 text-right whitespace-nowrap">
@@ -856,19 +857,58 @@
     }
 
     // 5. CONTROL PRESUPUESTARIO Y ÁREAS PIF
+    // Disponible y porcentaje solo con un presupuesto real: sin él (null) no se calculan, y
+    // con presupuesto cero no hay porcentaje (D13: nunca se inventan cifras).
+    function resumenPresupuesto(aprobado, ejecutado) {
+      const registrado = typeof aprobado === "number" && Number.isFinite(aprobado);
+      return {
+        registrado,
+        disponible: registrado ? aprobado - ejecutado : null,
+        pct: registrado && aprobado > 0 ? Math.min(100, Math.round((ejecutado / aprobado) * 100)) : null,
+      };
+    }
+
+    function tarjetaPresupuesto(titulo, aprobado, ejecutado) {
+      const { registrado, disponible, pct } = resumenPresupuesto(aprobado, ejecutado);
+      return `
+          <div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50">
+            <div class="flex justify-between items-center text-sm font-bold">
+              <span>${titulo}</span>
+              ${disponible === null ? "" : `<span class="${disponible >= 0 ? 'text-emerald-700' : 'text-rose-700'}">Disponible: ${formatUsd(disponible)}</span>`}
+            </div>
+            <div class="text-xs text-slate-500 mt-1 flex justify-between font-medium">
+              <span>Monto aprobado: ${registrado ? formatUsd(aprobado) : "no registrado"}</span>
+              <span>Invertido: ${formatUsd(ejecutado)}${pct === null ? "" : ` (${pct}%)`}</span>
+            </div>
+            ${pct === null ? "" : `<div class="w-full bg-slate-200 h-2.5 rounded-full mt-2 overflow-hidden">
+              <div class="bg-blue-600 h-2.5 rounded-full transition-all duration-500" style="width: ${pct}%"></div>
+            </div>`}
+          </div>
+        `;
+    }
+
     function renderPresupuesto() {
       const proyContainer = document.getElementById("presupuestoProyectosContainer");
       const areasContainer = document.getElementById("presupuestoAreasContainer");
       const rubrosGrid = document.getElementById("rubrosFinancierosGrid");
+      proyContainer.innerHTML = "";
+      areasContainer.innerHTML = "";
+      rubrosGrid.innerHTML = "";
+      if (!canViewCostos()) return;  // sin autorización financiera no se calcula ningún monto
 
       const gastoPorProyecto = {};
+      let gastoSinProyecto = null;  // null: no hay eventos sin proyecto
       const gastoPorArea = {};
       let totCostoPub = 0, totHon = 0, totMat = 0, totAlim = 0, totTrans = 0, totAloj = 0, totGen = 0;
 
       capacitaciones.forEach(c => {
         if (c.estado === "Cancelada") return;
-        const cod = c.codigo_proyecto || "SIN-CODIGO";
-        gastoPorProyecto[cod] = (gastoPorProyecto[cod] || 0) + Number(c.total_invertido || 0);
+        if (c.codigo_proyecto) {
+          gastoPorProyecto[c.codigo_proyecto] = (gastoPorProyecto[c.codigo_proyecto] || 0) + Number(c.total_invertido || 0);
+        } else {
+          // Sin proyecto (D13-A): grupo propio, nunca imputado al presupuesto de un proyecto.
+          gastoSinProyecto = (gastoSinProyecto || 0) + Number(c.total_invertido || 0);
+        }
 
         const area = c.area_pif || "General";
         gastoPorArea[area] = (gastoPorArea[area] || 0) + Number(c.total_invertido || 0);
@@ -883,31 +923,15 @@
       });
 
       const allCodes = new Set([...Object.keys(PROYECTOS_PRESUPUESTO), ...Object.keys(gastoPorProyecto)]);
-      proyContainer.innerHTML = "";
       allCodes.forEach(code => {
-        const meta = PROYECTOS_PRESUPUESTO[code] || { nombre: "Proyecto Registrado", aprobado: 2000.00 };
-        const ejecutado = gastoPorProyecto[code] || 0;
-        const disponible = meta.aprobado - ejecutado;
-        const pct = Math.min(100, Math.round((ejecutado / meta.aprobado) * 100));
-
-        proyContainer.innerHTML += `
-          <div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50">
-            <div class="flex justify-between items-center text-sm font-bold">
-              <span>${escapeHtml(code)} · ${escapeHtml(meta.nombre)}</span>
-              <span class="${disponible >= 0 ? 'text-emerald-700' : 'text-rose-700'}">Disponible: ${formatUsd(disponible)}</span>
-            </div>
-            <div class="text-xs text-slate-500 mt-1 flex justify-between font-medium">
-              <span>Monto Aprobado: ${formatUsd(meta.aprobado)}</span>
-              <span>Invertido: ${formatUsd(ejecutado)} (${pct}%)</span>
-            </div>
-            <div class="w-full bg-slate-200 h-2.5 rounded-full mt-2 overflow-hidden">
-              <div class="bg-blue-600 h-2.5 rounded-full transition-all duration-500" style="width: ${pct}%"></div>
-            </div>
-          </div>
-        `;
+        const meta = PROYECTOS_PRESUPUESTO[code] || { nombre: "Proyecto no registrado", aprobado: null };
+        const titulo = `${escapeHtml(code)} · ${escapeHtml(meta.nombre)}${meta.activo === false ? " (inactivo)" : ""}`;
+        proyContainer.innerHTML += tarjetaPresupuesto(titulo, meta.aprobado, gastoPorProyecto[code] || 0);
       });
+      if (gastoSinProyecto !== null) {
+        proyContainer.innerHTML += tarjetaPresupuesto("Sin proyecto asignado", null, gastoSinProyecto);
+      }
 
-      areasContainer.innerHTML = "";
       Object.entries(gastoPorArea).forEach(([area, monto]) => {
         const pct = totGen > 0 ? ((monto / totGen) * 100).toFixed(1) : "0.0";
         areasContainer.innerHTML += `
@@ -960,6 +984,32 @@
       }
     }
 
+    // Importes mostrados al abrir una edición; null en un alta.
+    let montosIniciales = null;
+    // Ejecutado del evento abierto que no tiene campo en el formulario; cuenta en el total.
+    let ejecutadoSinCampo = 0;
+
+    function leerMontosFormulario() {
+      const importe = id => parseFloat(document.getElementById(id).value) || 0;
+      return {
+        costo_publicado: importe("fCostoPub"),
+        inv_honorarios: importe("fInvHon"),
+        inv_materiales: importe("fInvMat"),
+        viaticos_alimentacion: importe("fViatAlim"),
+        gastos_transporte: importe("fGastTrans"),
+        gastos_alojamiento: importe("fGastAloj"),
+      };
+    }
+
+    // Los seis importes en un alta o si alguno cambió; si no, nada: el servidor conserva los gastos.
+    // En una edición van también los iniciales, para que el servidor distinga qué cambió el usuario.
+    function montosParaEnviar(iniciales) {
+      const montos = leerMontosFormulario();
+      const cambio = !iniciales || Object.keys(montos).some(campo => montos[campo] !== iniciales[campo]);
+      if (!cambio) return {};
+      return iniciales ? { ...montos, montos_originales: iniciales } : montos;
+    }
+
     function recalcTotalModal() {
       const costoPub = parseFloat(document.getElementById("fCostoPub").value) || 0;
       const hon = parseFloat(document.getElementById("fInvHon").value) || 0;
@@ -968,7 +1018,7 @@
       const trans = parseFloat(document.getElementById("fGastTrans").value) || 0;
       const aloj = parseFloat(document.getElementById("fGastAloj").value) || 0;
 
-      const sumaRubros = hon + mat + alim + trans + aloj;
+      const sumaRubros = hon + mat + alim + trans + aloj + ejecutadoSinCampo;
       const total = sumaRubros > 0 ? sumaRubros : costoPub;
       document.getElementById("fTotalCalculado").textContent = formatUsd(total);
       return total;
@@ -1009,6 +1059,7 @@
         }
         areaSelect.value = c.area_pif;
         document.getElementById("fUnidades").value = (c.unidades || []).join("\n");
+        ejecutadoSinCampo = Number(c.ejecutado_sin_campo || 0);
         document.getElementById("fCostoPub").value = c.costo_publicado || 0;
         document.getElementById("fInvHon").value = c.inv_honorarios || 0;
         document.getElementById("fInvMat").value = c.inv_materiales || 0;
@@ -1020,16 +1071,19 @@
       } else {
         document.getElementById("modalTitle").textContent = "Registrar Nueva Capacitación";
         document.getElementById("capacitacionForm").reset();
+        ejecutadoSinCampo = 0;
         document.getElementById("capId").value = "";
         document.getElementById("fFecha").value = new Date().toISOString().slice(0, 10);
         addAsistenteRow("", "");
       }
+      montosIniciales = editId ? leerMontosFormulario() : null;
       recalcTotalModal();
       document.getElementById("capacitacionModal").classList.remove("hidden");
     }
 
     function closeCapacitacionModal() {
       document.getElementById("capacitacionModal").classList.add("hidden");
+      colocarAlerta();
     }
 
     async function saveCapacitacion(e) {
@@ -1047,7 +1101,7 @@
       const fecha = document.getElementById("fFecha").value;
       const horario = document.getElementById("fHorario").value.trim();
       const horas = parseFloat(document.getElementById("fHoras").value);
-      const codProy = document.getElementById("fCodigoProyecto").value.trim().toUpperCase();
+      const codProy = document.getElementById("fCodigoProyecto").value.trim();
 
       if (!nombreEvento || nombreEvento.length < 5) {
         errors.push("• El nombre del evento es obligatorio y debe tener al menos 5 caracteres.");
@@ -1113,17 +1167,9 @@
         estado: document.getElementById("fEstado").value,
         comentarios: document.getElementById("fComentarios").value.trim()
       };
-      // Los montos solo viajan si el usuario puede editarlos; sin ellos el servidor conserva los gastos.
+      // Los montos solo viajan si el usuario puede editarlos y cambió alguno.
       if (currentUser.can_edit_costos === true) {
-        Object.assign(payload, {
-          costo_publicado: parseFloat(document.getElementById("fCostoPub").value) || 0,
-          inv_honorarios: parseFloat(document.getElementById("fInvHon").value) || 0,
-          inv_materiales: parseFloat(document.getElementById("fInvMat").value) || 0,
-          viaticos_alimentacion: parseFloat(document.getElementById("fViatAlim").value) || 0,
-          gastos_transporte: parseFloat(document.getElementById("fGastTrans").value) || 0,
-          gastos_alojamiento: parseFloat(document.getElementById("fGastAloj").value) || 0,
-          total_invertido: recalcTotalModal(),
-        });
+        Object.assign(payload, montosParaEnviar(montosIniciales));
       }
 
       const btnSubmit = document.getElementById("btnGuardarModal");
@@ -1220,6 +1266,8 @@
         const resData = await response.json();
         if (response.ok && resData.status === "success") {
           showAlert(resData.message, "success");
+          // La recarga borraría el aviso: se espera a que el usuario lo cierre.
+          if (resData.advertencia) window.alert(resData.advertencia);
           setTimeout(() => window.location.reload(), 1500);
         } else {
           showAlert("Error en la importación: " + (resData.message || "Error al procesar el archivo."), "error");
@@ -1254,7 +1302,7 @@
         `${c.fecha_inicio}\n${c.horas_totales} h programadas`,
         (c.asistentes || []).map(a => `${a.nombre} (${a.puesto}) · ${a.horas_completadas ?? 'Sin registrar'} completadas · ${a.horas_acreditadas} acreditadas · ${a.estado_horas}`).join("\n"),
         (c.unidades || []).join("\n"),
-        `${c.codigo_proyecto}\n${c.area_pif}`,
+        `${c.codigo_proyecto || "Sin proyecto"}\n${c.area_pif}`,
         canViewCostos() ? formatUsd(c.total_invertido) : '—'
       ]);
 
@@ -1295,7 +1343,17 @@
         banner.className = "rounded-xl p-4 border text-sm font-medium flex justify-between items-center shadow-sm bg-rose-50 border-rose-300 text-rose-900";
         icon.textContent = "⚠";
       }
+      colocarAlerta();
       banner.classList.remove("hidden");
+    }
+
+    // Con una ventana abierta el aviso va por encima; si no, en su sitio de la página.
+    function colocarAlerta() {
+      const abierta = ["capacitacionModal", "loginModal"]
+        .some(id => !document.getElementById(id).classList.contains("hidden"));
+      document.getElementById("alertBanner").style.cssText = abierta
+        ? "position:fixed;top:1rem;left:50%;transform:translateX(-50%);z-index:60;margin:0;width:min(42rem,calc(100% - 2rem))"
+        : "";
     }
 
     function hideAlert() {
