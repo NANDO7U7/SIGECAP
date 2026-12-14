@@ -11,6 +11,8 @@ from itertools import count
 
 from django.core.exceptions import ValidationError
 from django.db import connection
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 
 from .carga import bloquear_catalogo, nombre_normalizado
 from .codigos_proyecto import esperar_turno_de_alta
@@ -40,7 +42,7 @@ def _preferencia(facultad):
 class _Ficha:
     def __init__(self, facultad):
         self.facultad = facultad
-        self.nombre = texto_limpio(facultad.nombre)
+        self.nombre = facultad.nombre.strip()  # dos heredadas pueden distinguirse por un espacio interior
         self.clave = _clave(self.nombre)
         self.clave_codigo = _clave(facultad.codigo)
         self.corta = _PREFIJO.sub('', self.clave)
@@ -65,7 +67,7 @@ class BuscadorFacultades:
 
     def buscar(self, nombre):
         """De lo más exacto a lo menos; None si no está. Entre varias parecidas no elige: la rechaza."""
-        nombre = texto_limpio(nombre)
+        nombre = str(nombre).strip()
         clave = _clave(nombre)
         if not clave:
             return None
@@ -79,7 +81,8 @@ class BuscadorFacultades:
         por_codigo = [f for f in self._fichas if f.facultad.codigo == nombre]
         if not por_codigo and not any(f.clave == clave for f in por_nombre):
             por_codigo = [f for f in self._fichas if f.clave_codigo == clave]
-        # Si el texto es el código de una y el nombre de otra, tampoco se elige.
+        # Si el texto es el código de una y el nombre de otra, tampoco se elige. El nombre completo sí
+        # manda sobre el abreviado: «NORTE» es «Norte» aunque exista «Facultad de Norte».
         fichas = por_codigo + por_nombre
         if len({f.nombre for f in fichas}) > 1:
             opciones = ', '.join(dict.fromkeys(f'«{f.nombre}» ({f.facultad.codigo})' for f in fichas))
@@ -89,7 +92,9 @@ class BuscadorFacultades:
 
     def obtener(self, nombre):
         """Facultad del nombre; si no existe la da de alta con un código libre."""
-        nombre = texto_limpio(nombre)
+        nombre = str(nombre).strip()
+        if not nombre:
+            raise ValidationError('Indique el nombre de la facultad.')
         if nombre not in self._resueltas:
             facultad = self.buscar(nombre)
             if facultad is None and not self._bloqueado:
@@ -102,6 +107,7 @@ class BuscadorFacultades:
         return self._resueltas[nombre]
 
     def _alta(self, nombre):
+        nombre = texto_limpio(nombre)
         base = _codigo_sugerido(nombre)
         ocupados = {ficha.clave_codigo for ficha in self._fichas}
         codigo = next(c for c in (base if n == 1 else f'{base}-{n}' for n in count(1)) if _clave(c) not in ocupados)
@@ -115,6 +121,12 @@ def _codigo_sugerido(nombre):
     palabras = re.findall(r'[^\W_]+', _clave(nombre))
     iniciales = ''.join(p[0] for p in palabras if p not in _SIN_INICIAL)
     return (iniciales if len(iniciales) > 1 else ''.join(palabras)[:4] or 'UNIDAD').upper()[:12]
+
+
+@receiver(pre_delete, sender=Facultad, dispatch_uid='facultad_esperar_turno_al_borrar')
+def _esperar_turno_al_borrar(**kwargs):
+    """Antes de quitar sus vínculos: si no, se interbloquea con quien la está cambiando en un curso."""
+    esperar_turno_de_alta()
 
 
 def validar_nombre_nuevo(nombre, excluir_pk=None):

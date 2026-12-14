@@ -108,13 +108,15 @@ class FacultadesPorNombreTests(TestCase):
         vacia = [None] * 25
         docente = lambda facultad, nombre: [1, facultad, 'Hora Clase', nombre, 'Maestría', 'M', *[None] * 19]
         contenido = libro('Formación x persona D-SM', vacia, vacia,
-                          docente('Ciencias de la Salud', 'Paz Ruiz Ana'), docente(UGB['FDRI'], 'Sol Vega Luis'))
+                          docente('Ciencias de la Salud', 'Paz Ruiz Ana'), docente(UGB['FDRI'], 'Sol Vega Luis'),
+                          docente('   ', 'Mar Gil Eva'), docente(None, 'Rey Paz Leo'))
         with tempfile.TemporaryDirectory() as carpeta:
             ruta = Path(carpeta) / 'matriz.xlsx'
             ruta.write_bytes(contenido)
             call_command('import_matriz_excel', file=str(ruta), stdout=StringIO())
-        self.assertEqual(dict(Persona.objects.values_list('nombres', 'facultad__codigo')), {'Ana': 'FCS', 'Luis': 'FDRI'})
-        self.assertEqual(Facultad.objects.count(), len(UGB))
+        self.assertEqual(dict(Persona.objects.values_list('nombres', 'facultad__codigo')), {
+            'Ana': 'FCS', 'Luis': 'FDRI', 'Eva': 'GENE', 'Leo': 'GENE'})
+        self.assertEqual(Facultad.objects.count(), len(UGB) + 1)  # sin facultad: «General», una sola vez
 
     def test_busqueda(self):
         self.cargar_ugb()
@@ -150,6 +152,30 @@ class FacultadesPorNombreTests(TestCase):
                 buscar_facultad(ambigua)
         self.assertContains(self.importar(fila('Uno', 'FACULTAD DE NORTE')), 'es ambigua', status_code=400)
         self.assertFalse(Capacitacion.objects.exists())
+
+    def test_el_nombre_completo_manda_sobre_el_abreviado(self):
+        norte = Facultad.objects.create(codigo='NORTE', nombre='Norte')
+        Facultad.objects.create(codigo='FN', nombre='Facultad de Norte')
+        for texto in ('Norte', 'NORTE', 'norte'):
+            with self.subTest(texto=texto):
+                self.assertEqual(buscar_facultad(texto), norte)
+
+    def test_un_espacio_interior_distingue_dos_heredadas(self):
+        doble = Facultad.objects.create(codigo='C1', nombre='Costa  Azul', activo=False)
+        simple = Facultad.objects.create(codigo='C2', nombre='Costa Azul')
+        self.assertEqual(self.importar(fila('Uno', doble.nombre), fila('Dos', simple.nombre)).status_code, 200)
+        self.assertEqual((self.codigos('Uno'), self.codigos('Dos')), ({'C1'}, {'C2'}))
+        cap = Capacitacion.objects.get(nombre='Uno')
+        for elegida in (doble, simple, doble):
+            cap.refresh_from_db()
+            response = self.client.post(reverse('capacitaciones:guardar_pif'), {
+                'id': str(cap.pk), 'nombre_evento': 'Uno', 'fecha_inicio': '2026-03-15',
+                'unidades': elegida.nombre, 'version': cap.updated_at.isoformat(),
+            }, content_type='application/json')
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(list(cap.facultades.all()), [elegida])
+        with self.assertRaisesMessage(ValidationError, 'es ambigua'):
+            buscar_facultad('costa azul')
 
     def test_django_admin_no_espera_el_turno_sin_permiso_de_edicion(self):
         facultad = Facultad.objects.create(codigo='FN', nombre='Facultad de Norte')

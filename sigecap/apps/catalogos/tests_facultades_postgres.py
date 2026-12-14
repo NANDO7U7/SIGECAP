@@ -104,6 +104,56 @@ class AltasSimultaneasTests(TransactionTestCase):
         hilo.join(15)
         self.assertCountEqual(Facultad.objects.values_list('nombre', flat=True), [norte, sur])
 
+    def test_borrar_una_facultad_mientras_se_cambia_en_un_curso(self):
+        url, editor = reverse('capacitaciones:guardar_pif'), self.cliente()
+        base = {'nombre_evento': 'Evento', 'fecha_inicio': '2026-04-02', 'tipo': 'Taller',
+                'modalidad': 'Virtual', 'area': 'Especialidad'}
+        respuesta = editor.post(url, {**base, 'unidades': NOMBRES[0]}, content_type='application/json')
+        self.assertEqual(respuesta.status_code, 200)
+        cap, vieja = Capacitacion.objects.get(), Facultad.objects.get()
+        vias = {
+            'panel': (reverse('core:catalogo_crud', args=['facultad', 'eliminar']), {'id': vieja.pk}),
+            'admin': (reverse('admin:catalogos_facultad_delete', args=[vieja.pk]), {'post': 'yes'}),
+            'accion': (reverse('admin:catalogos_facultad_changelist'),
+                       {'action': 'delete_selected', '_selected_action': str(vieja.pk), 'post': 'yes'}),
+        }
+        alta, con_tabla, salida = BuscadorFacultades._alta, threading.Event(), {}
+
+        def alta_y_espera(buscador, nombre):
+            # La edición ya tiene la tabla de facultades: espera a que el borrado quede detenido.
+            con_tabla.set()
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT pg_backend_pid()')
+                self.otro_espera(cursor.fetchone()[0])
+            return alta(buscador, nombre)
+
+        def enviar(nombre, cliente, *args, **kwargs):
+            try:
+                salida[nombre] = cliente.post(*args, **kwargs).status_code
+            finally:
+                connection.close()
+
+        for via, (borrar, datos) in vias.items():
+            with self.subTest(via=via):
+                con_tabla.clear()
+                Facultad.objects.exclude(pk=vieja.pk).delete()
+                vieja.save(force_insert=not Facultad.objects.filter(pk=vieja.pk).exists())
+                cap.facultades.set([vieja])
+                borrador = self.cliente()
+                editor.raise_request_exception = borrador.raise_request_exception = False
+                with patch.object(BuscadorFacultades, '_alta', alta_y_espera):
+                    hilos = [threading.Thread(target=enviar, args=('editar', editor, url, {
+                        **base, 'id': str(cap.pk), 'unidades': NOMBRES[1]}), kwargs={'content_type': 'application/json'})]
+                    hilos[0].start()
+                    self.assertTrue(con_tabla.wait(15))
+                    hilos.append(threading.Thread(target=enviar, args=('borrar', borrador, borrar, datos)))
+                    hilos[1].start()
+                    for hilo in hilos:
+                        hilo.join(30)
+                self.assertEqual(salida, {'editar': 200, 'borrar': 302})
+                self.assertEqual(cap.facultades.get().nombre, NOMBRES[1])
+                self.assertFalse(Facultad.objects.filter(pk=vieja.pk).exists())
+
     def test_editar_con_y_sin_montos_a_la_vez_no_se_interbloquea(self):
         url, cliente, otro = reverse('capacitaciones:guardar_pif'), self.cliente(), self.cliente()
         base = {'nombre_evento': 'Evento', 'fecha_inicio': '2026-04-02', 'unidades': NOMBRES[0],

@@ -46,7 +46,7 @@ from .reglas import (
     comprobar_eliminacion, inscripciones_vigentes, validar_cambio_proyecto,
 )
 from .revision_horas import puede_revisar, puede_ver_historial
-from apps.catalogos.facultades import BuscadorFacultades, texto_limpio
+from apps.catalogos.facultades import BuscadorFacultades
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
@@ -1145,7 +1145,7 @@ def _facultades_pif(buscador, nombres, cap):
     actuales = list(cap.facultades.all()) if cap else []
     facultades = []
     for nombre in nombres:
-        mismas = [f for f in actuales if texto_limpio(f.nombre) == texto_limpio(nombre)]
+        mismas = [f for f in actuales if f.nombre.strip() == nombre.strip()]
         facultades += mismas or [buscador.obtener(nombre)]
     return facultades
 

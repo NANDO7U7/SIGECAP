@@ -157,7 +157,7 @@ class Command(BaseCommand):
                 continue
 
             nombre_str = str(nombre_raw).strip()
-            fac_nombre = celda(2) or 'General'
+            fac_nombre = str(celda(2) or '').strip() or 'General'
             tipo_contrato = celda(3) or 'Tiempo Completo'
             grado_acad = celda(5) or 'Licenciatura / Ingeniería'
             sexo = celda(6) or 'M'
