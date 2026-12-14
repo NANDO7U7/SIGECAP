@@ -5,10 +5,12 @@
 {% block page_subtitle %}Seguimiento al Plan Integral de Formación y Trayectoria de Competencias por Docente{% endblock %}
 
 {% block header_buttons %}
+{% if perms.personas.view_persona %}
 <a href="{% url 'personas:lista' %}" class="btn btn-outline">
     <span class="material-symbols-outlined">badge</span>
     <span>Padrón General</span>
 </a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -214,8 +216,9 @@
 
             <div class="form-group" style="margin-bottom: 18px;">
                 <label for="modal_especialidad">Observaciones o Nombre de Especialidad:</label>
-                {# De varias líneas: un campo de una sola uniría los textos que ya tienen saltos de línea. #}
-                <textarea name="nombre_curso_especialidad" id="modal_especialidad" class="form-control" rows="3" maxlength="250" style="font-family: inherit;" placeholder="Ej. Taller Internacional SQL para Análisis de Datos"></textarea>
+                {% comment %} De varias líneas: un campo de una sola uniría los textos que ya tienen saltos de línea.
+                   Sin maxlength: recortaría en silencio lo pegado; el servidor avisa si sobra texto. {% endcomment %}
+                <textarea name="nombre_curso_especialidad" id="modal_especialidad" class="form-control" rows="3" style="font-family: inherit;" placeholder="Ej. Taller Internacional SQL para Análisis de Datos"></textarea>
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 10px;">

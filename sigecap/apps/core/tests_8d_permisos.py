@@ -337,6 +337,7 @@ class BotonesTests(Base):
                 self.assertEqual('data-especialidad="Especialidad 8D"' in html, con_matricula)
                 self.assertNotIn("abrirModalMatricula('', '')", html)
                 self.assertNotIn(reverse('personas:ficha', args=[self.inscrita.pk]), html)
+                self.assertNotIn(f'href="{reverse("personas:lista")}"', html)
                 self.assertIn('id="modalMatricula"', html)
         self.client.force_login(self.coordinadores[0])
         html = self.client.get(reverse('personas:matriz_docente')).content.decode()

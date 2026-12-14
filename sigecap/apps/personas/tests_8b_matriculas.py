@@ -5,6 +5,7 @@ y redirección solo interna.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 from unittest import mock
@@ -92,12 +93,16 @@ class MatriculaTests(TestCase):
         self.client.force_login(self.coord)
         html = self.client.get(reverse('personas:matriz_docente')).content.decode()
         self.assertIn('data-especialidad="Curso de Datos\nNivel 1"', html)
-        self.assertRegex(html, r'<textarea[^>]* id="modal_especialidad"')  # un <input> uniría las líneas
+        campo = re.search(r'<textarea[^>]* id="modal_especialidad"[^>]*>', html)  # un <input> uniría las líneas
+        self.assertIsNotNone(campo)
+        self.assertNotIn('maxlength', campo.group())  # el navegador recortaría en silencio lo pegado
         self.matricular(self.coord, nombre_curso_especialidad='Curso de Datos\r\nNivel 2')
         self.assertEqual(MatriculaMatrizDocente.objects.get().nombre_curso_especialidad, 'Curso de Datos\nNivel 2')
-        # El máximo cuenta cada salto como un carácter, igual que el maxlength del navegador.
+        # El máximo cuenta cada salto como un carácter; si sobra texto se rechaza sin tocar lo guardado.
         self.matricular(self.coord, nombre_curso_especialidad='x' * 200 + '\r\n' + 'y' * 49)
         self.assertEqual(len(MatriculaMatrizDocente.objects.get().nombre_curso_especialidad), 250)
+        self.matricular(self.coord, nombre_curso_especialidad='z' * 251)
+        self.assertTrue(MatriculaMatrizDocente.objects.get().nombre_curso_especialidad.startswith('x'))
 
     def test_el_formulario_envia_solo_lo_que_cambio(self):
         if shutil.which('node') is None:
