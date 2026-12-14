@@ -148,10 +148,11 @@ class FacultadesPorNombreTests(TestCase):
         Facultad.objects.create(codigo='NORTE', nombre='Facultad de Este')
         self.assertEqual(buscar_facultad('Facultad de Norte'), norte)
         self.assertEqual(buscar_facultad('facultad de norte'), norte)
-        for ambigua in ('FACULTAD DE NORTE', 'NORTE', 'Norte'):
+        self.assertEqual(buscar_facultad('FACULTAD DE NORTE'), norte)
+        for ambigua in ('NORTE', 'Norte', 'norte'):
             with self.subTest(ambigua=ambigua), self.assertRaisesMessage(ValidationError, 'es ambigua'):
                 buscar_facultad(ambigua)
-        self.assertContains(self.importar(fila('Uno', 'FACULTAD DE NORTE')), 'es ambigua', status_code=400)
+        self.assertContains(self.importar(fila('Uno', 'norte')), 'es ambigua', status_code=400)
         self.assertFalse(Capacitacion.objects.exists())
 
     def test_el_nombre_completo_manda_sobre_el_abreviado(self):
@@ -194,6 +195,24 @@ class FacultadesPorNombreTests(TestCase):
                 for cap in Capacitacion.objects.all():
                     self.assertEqual(cap.facultades.get().nombre, cap.nombre)
                 self.assertEqual(Facultad.objects.count(), 4)
+
+    def test_el_codigo_de_una_y_el_nombre_corto_de_otra_es_ambiguo_en_cualquier_grafia(self):
+        norte = Facultad.objects.create(codigo='N', nombre='Norte')
+        Facultad.objects.create(codigo='NORTE', nombre='Unidad de Sur')
+        self.assertEqual(buscar_facultad('Norte'), norte)
+        for ambigua in ('NORTE', 'norte'):
+            with self.subTest(ambigua=ambigua), self.assertRaisesMessage(ValidationError, 'es ambigua'):
+                buscar_facultad(ambigua)
+
+    def test_dos_grafias_de_un_nombre_que_es_codigo_de_otra_no_dependen_del_orden(self):
+        sur = Facultad.objects.create(codigo='FACULTAD DE NORTE', nombre='Unidad de Sur')
+        for orden in permutations(('Facultad de Norte', 'FACULTAD DE NORTE')):
+            with self.subTest(orden=orden):
+                Capacitacion.objects.all().delete()
+                Facultad.objects.exclude(pk=sur.pk).delete()
+                self.assertEqual(self.importar(*(fila(nombre, nombre) for nombre in orden)).status_code, 200)
+                nueva = Facultad.objects.exclude(pk=sur.pk).get()
+                self.assertEqual({c.facultades.get() for c in Capacitacion.objects.all()}, {nueva})
 
     def test_un_nombre_completo_no_va_a_otra_ficha_por_codigo_ni_abreviatura(self):
         Facultad.objects.create(codigo='FACULTAD DE NORTE', nombre='Unidad de Sur')

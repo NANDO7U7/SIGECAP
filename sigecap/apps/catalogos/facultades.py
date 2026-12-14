@@ -79,15 +79,13 @@ class BuscadorFacultades:
         # nombres completos distintos, y «Unidad de…» también acabaría en la misma ficha.
         # Las creadas en esta carga no se reconocen por su abreviatura ni por su código recién puesto:
         # dependería del orden de las filas. Solo cuentan para avisar de que hay ambigüedad.
-        completas = [f for f in self._fichas if f.clave == clave]
-        if not completas and _PREFIJO.match(clave):
-            return None  # «Facultad de…» ya es un nombre completo, no una abreviatura ni un código
-        cortas = [f for f in self._fichas if f.corta == clave]
-        por_nombre = completas or (cortas if any(not f.nueva for f in cortas) else [])
-        anteriores = [f for f in self._fichas if not f.nueva]
-        por_codigo = [f for f in anteriores if f.facultad.codigo == nombre]
-        if not por_codigo and not completas:
-            por_codigo = [f for f in anteriores if f.clave_codigo == clave]
+        por_nombre, por_codigo = [f for f in self._fichas if f.clave == clave], []
+        if not _PREFIJO.match(clave):  # «Facultad de…» es un nombre completo: ni abreviatura ni código
+            cortas = [f for f in self._fichas if f.corta == clave]
+            if not por_nombre and any(not f.nueva for f in cortas):
+                por_nombre = cortas
+            con_codigo = [f for f in self._fichas if f.clave_codigo == clave and not f.nueva]
+            por_codigo = [f for f in con_codigo if f.facultad.codigo == nombre] or con_codigo
         # Si el texto es el código de una y el nombre de otra, tampoco se elige. El nombre completo sí
         # manda sobre el abreviado: «NORTE» es «Norte» aunque exista «Facultad de Norte».
         fichas = por_codigo + por_nombre
