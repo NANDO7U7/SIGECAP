@@ -28,7 +28,8 @@ class FacultadAdmin(admin.ModelAdmin):
     form = FacultadForm
 
     def get_object(self, request, object_id, from_field=None):
-        if request.method == 'POST' and transaction.get_connection().in_atomic_block:
+        if (request.method == 'POST' and transaction.get_connection().in_atomic_block
+                and self.has_change_permission(request)):
             esperar_turno_de_alta()  # se compara con el nombre vigente
         return super().get_object(request, object_id, from_field)
 

@@ -2,6 +2,7 @@
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -9,6 +10,8 @@ from django.db import connection, transaction
 from django.test import Client, TransactionTestCase
 from django.urls import reverse
 
+from apps.capacitaciones import views
+from apps.capacitaciones.entrada_pif import CAMPOS_MONTOS_ENTRADA_PIF
 from apps.capacitaciones.models import Capacitacion
 from apps.capacitaciones.services.excel_pif import ENCABEZADOS_REGISTRO
 from apps.core.tests_codigos_postgres import esperar_backend_bloqueado
@@ -100,6 +103,43 @@ class AltasSimultaneasTests(TransactionTestCase):
             Facultad.objects.create(codigo='FS', nombre=sur)
         hilo.join(15)
         self.assertCountEqual(Facultad.objects.values_list('nombre', flat=True), [norte, sur])
+
+    def test_editar_con_y_sin_montos_a_la_vez_no_se_interbloquea(self):
+        url, cliente, otro = reverse('capacitaciones:guardar_pif'), self.cliente(), self.cliente()
+        base = {'nombre_evento': 'Evento', 'fecha_inicio': '2026-04-02', 'unidades': NOMBRES[0],
+                'tipo': 'Taller', 'modalidad': 'Virtual', 'area': 'Especialidad'}
+        self.assertEqual(cliente.post(url, base, content_type='application/json').status_code, 200)
+        cap = Capacitacion.objects.get()
+        bloquear, con_fila, salida = views.bloquear_capacitacion, threading.Event(), {}
+
+        def bloquear_y_avisar(*args):
+            # La primera edición retiene la capacitación hasta que la otra espera un bloqueo.
+            obj = bloquear(*args)
+            if not con_fila.is_set():
+                con_fila.set()
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT pg_backend_pid()')
+                    self.otro_espera(cursor.fetchone()[0])
+            return obj
+
+        def editar(nombre, quien, datos):
+            try:
+                salida[nombre] = quien.post(url, {**base, 'id': str(cap.pk), **datos}, content_type='application/json')
+            finally:
+                connection.close()
+
+        montos = {campo: '0' for campo in CAMPOS_MONTOS_ENTRADA_PIF}
+        cliente.raise_request_exception = otro.raise_request_exception = False
+        with patch.object(views, 'bloquear_capacitacion', bloquear_y_avisar):
+            hilos = [threading.Thread(target=editar, args=('con', cliente, montos))]
+            hilos[0].start()
+            self.assertTrue(con_fila.wait(15))
+            hilos.append(threading.Thread(target=editar, args=('sin', otro, {})))
+            hilos[1].start()
+            for hilo in hilos:
+                hilo.join(30)
+        self.assertEqual({n: r.status_code for n, r in salida.items()}, {'con': 200, 'sin': 200},
+                         [r.content for r in salida.values()])
 
     def test_consola_excel_y_panel_a_la_vez(self):
         consola, excel, panel = self.cliente(), self.cliente(), self.cliente()

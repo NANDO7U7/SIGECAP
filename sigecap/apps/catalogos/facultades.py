@@ -72,24 +72,20 @@ class BuscadorFacultades:
         for ficha in self._fichas:
             if ficha.nombre == nombre:
                 return ficha.facultad
-        for ficha in self._fichas:
-            if ficha.facultad.codigo == nombre:
-                return ficha.facultad
         corta = _PREFIJO.sub('', clave)
-        for coincide in (
-            lambda f: f.clave == clave,
-            lambda f: f.clave_codigo == clave,
-            # «Ciencia y Tecnología» por «Facultad de Ciencia y Tecnología», o al revés.
-            lambda f: f.corta == corta and corta in (clave, f.clave),
-        ):
-            fichas = [f for f in self._fichas if coincide(f)]
-            if len({f.nombre for f in fichas}) > 1:
-                opciones = ', '.join(f'«{f.nombre}» ({f.facultad.codigo})' for f in fichas)
-                raise ValidationError(f'La facultad «{nombre}» es ambigua: existen {opciones}. '
-                                      'Escriba el nombre exactamente como está en el catálogo.')
-            if fichas:
-                return fichas[0].facultad
-        return None
+        # «Ciencia y Tecnología» vale por «Facultad de Ciencia y Tecnología», o al revés.
+        por_nombre = ([f for f in self._fichas if f.clave == clave]
+                      or [f for f in self._fichas if f.corta == corta and corta in (clave, f.clave)])
+        por_codigo = [f for f in self._fichas if f.facultad.codigo == nombre]
+        if not por_codigo and not any(f.clave == clave for f in por_nombre):
+            por_codigo = [f for f in self._fichas if f.clave_codigo == clave]
+        # Si el texto es el código de una y el nombre de otra, tampoco se elige.
+        fichas = por_codigo + por_nombre
+        if len({f.nombre for f in fichas}) > 1:
+            opciones = ', '.join(dict.fromkeys(f'«{f.nombre}» ({f.facultad.codigo})' for f in fichas))
+            raise ValidationError(f'La facultad «{nombre}» es ambigua: existen {opciones}. '
+                                  'Escriba el nombre exactamente como está en el catálogo.')
+        return fichas[0].facultad if fichas else None
 
     def obtener(self, nombre):
         """Facultad del nombre; si no existe la da de alta con un código libre."""

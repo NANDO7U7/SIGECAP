@@ -15,7 +15,7 @@ from django.db import IntegrityError, connection, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
-from apps.catalogos.codigos_proyecto import buscar_proyecto, crear_proyecto
+from apps.catalogos.codigos_proyecto import buscar_proyecto, crear_proyecto, esperar_turno_de_alta
 from apps.core.consultas import contar
 from apps.core.filtros import filtros_por_id
 from apps.core.paginacion import paginar
@@ -1033,7 +1033,11 @@ def guardar_capacitacion_pif_api(request):
     # Los gastos solo se reescriben si el payload trae montos; hacerlo exige permisos de costos.
     if any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF) and not puede_editar_montos(request.user):
         raise PermissionDenied
-    actuales = _montos_guardados_pif(cap_id) if cap_id and any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF) else None
+    actuales = None
+    if cap_id and any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF):
+        # Con o sin montos, el turno de altas va antes que la capacitación: otro orden interbloquea.
+        esperar_turno_de_alta()
+        actuales = _montos_guardados_pif(cap_id)
     try:
         entrada = validar_entrada_pif(data, actuales)
     except ValidationError as error:

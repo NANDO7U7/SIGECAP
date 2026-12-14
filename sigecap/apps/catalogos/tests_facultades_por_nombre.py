@@ -128,16 +128,42 @@ class FacultadesPorNombreTests(TestCase):
     def test_lo_escrito_exactamente_manda_sobre_lo_parecido(self):
         sal = Facultad.objects.create(codigo='SAL', nombre='Salud', activo=False)
         Facultad.objects.create(codigo='Sal', nombre='Salinas')
+        self.assertEqual(buscar_facultad('SAL'), sal)
         Facultad.objects.create(codigo='UN', nombre='Sal')
         sin_tilde = Facultad.objects.create(codigo='T1', nombre='Facultad de Tecnologia', activo=False)
         con_tilde = Facultad.objects.create(codigo='T2', nombre='Facultad de Tecnología')
-        self.assertEqual(buscar_facultad('SAL'), sal)
         self.assertEqual(buscar_facultad('Facultad de Tecnologia'), sin_tilde)
         self.assertEqual(buscar_facultad('Facultad de Tecnología'), con_tilde)
         self.assertEqual(buscar_facultad('Sal').codigo, 'UN')
-        for ambigua in ('FACULTAD DE TECNOLOGIA', 'tecnologia'):
+        for ambigua in ('FACULTAD DE TECNOLOGIA', 'tecnologia', 'SAL'):
             with self.subTest(ambigua=ambigua), self.assertRaisesMessage(ValidationError, 'es ambigua'):
                 buscar_facultad(ambigua)
+
+    def test_el_codigo_de_una_no_desplaza_el_nombre_de_otra(self):
+        norte = Facultad.objects.create(codigo='FN', nombre='Facultad de Norte')
+        Facultad.objects.create(codigo='FACULTAD DE NORTE', nombre='Facultad de Sur', activo=False)
+        Facultad.objects.create(codigo='NORTE', nombre='Facultad de Este')
+        self.assertEqual(buscar_facultad('Facultad de Norte'), norte)
+        self.assertEqual(buscar_facultad('facultad de norte'), norte)
+        for ambigua in ('FACULTAD DE NORTE', 'NORTE', 'Norte'):
+            with self.subTest(ambigua=ambigua), self.assertRaisesMessage(ValidationError, 'es ambigua'):
+                buscar_facultad(ambigua)
+        self.assertContains(self.importar(fila('Uno', 'FACULTAD DE NORTE')), 'es ambigua', status_code=400)
+        self.assertFalse(Capacitacion.objects.exists())
+
+    def test_django_admin_no_espera_el_turno_sin_permiso_de_edicion(self):
+        facultad = Facultad.objects.create(codigo='FN', nombre='Facultad de Norte')
+        url = reverse('admin:catalogos_facultad_change', args=[facultad.pk])
+        lector = User.objects.create_user('lector_fac', is_staff=True)
+        lector.user_permissions.add(Permission.objects.get(codename='view_facultad'))
+        datos = {'codigo': 'FN', 'nombre': facultad.nombre, 'activo': 'on'}
+        with patch('apps.catalogos.admin.esperar_turno_de_alta') as turno:
+            self.client.force_login(lector)
+            self.assertEqual(self.client.post(url, datos).status_code, 403)
+            turno.assert_not_called()
+            self.client.force_login(self.admin)
+            self.assertEqual(self.client.post(url, datos).status_code, 302)
+            turno.assert_called_once()
 
     def test_importar_un_nombre_ambiguo_se_rechaza_sin_guardar_nada(self):
         Facultad.objects.create(codigo='T1', nombre='Facultad de Tecnologia', activo=False)
