@@ -73,7 +73,8 @@ def lista_capacitaciones(request):
     # Un id mal formado se ignora (lista sin ese filtro) en lugar de provocar un 500.
     ids, parametros = filtros_por_id(request, area=AreaFormacion, facultad=Facultad)
     area_filtro, facultad_filtro = ids['area'], ids['facultad']
-    solo_evidencias_pendientes = request.GET.get('evidencias_pendientes', '')
+    ver_evidencias = request.user.has_perm('capacitaciones.view_evidencia')
+    solo_evidencias_pendientes = request.GET.get('evidencias_pendientes', '') if ver_evidencias else ''
 
     # Inscritos y evidencias van en la misma consulta (antes: un COUNT por fila en la plantilla),
     # como subconsultas que PostgreSQL evalúa solo para las filas de la página (apps/core/consultas.py).
@@ -110,7 +111,8 @@ def lista_capacitaciones(request):
     facultades = Facultad.objects.filter(activo=True)
 
     # Conteo de capacitaciones con evidencias pendientes
-    total_evidencias_pendientes = Capacitacion.objects.filter(evidencias_pendientes).count()
+    total_evidencias_pendientes = (
+        Capacitacion.objects.filter(evidencias_pendientes).count() if ver_evidencias else 0)
 
     pagina = paginar(request, capacitaciones, parametros=parametros)
 
@@ -248,7 +250,10 @@ def detalle_capacitacion(request, pk):
     )
     
     # Encuestas de Satisfacción
-    encuestas = capacitacion.encuestas.select_related('participante').all()
+    # Los promedios son para todos; los comentarios individuales, solo con view_encuestasatisfaccion.
+    encuestas = capacitacion.encuestas.select_related('participante')
+    if not request.user.has_perm('capacitaciones.view_encuestasatisfaccion'):
+        encuestas = encuestas.none()
     resumen = resumen_encuestas(capacitacion.encuestas.all())
     total_encuestas = resumen['total']
 

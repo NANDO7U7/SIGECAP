@@ -126,7 +126,7 @@
                     <th>Fechas</th>
                     <th>Inscritos</th>
                     <th>Estado</th>
-                    <th>Evidencias</th>
+                    {% if perms.capacitaciones.view_evidencia %}<th>Evidencias</th>{% endif %}
                     <th>Acciones</th>
                 </tr>
             </thead>
@@ -171,6 +171,7 @@
                             {{ cap.estado }}
                         </span>
                     </td>
+                    {% if perms.capacitaciones.view_evidencia %}
                     <td>
                         {% if cap.estado == 'Finalizada' and cap.num_evidencias == 0 %}
                         <span class="badge badge-cancelada" title="Falta cargar actas, listas o diplomas">
@@ -184,6 +185,7 @@
                         <span style="font-size: 11px; color: var(--text-muted);">En plazo</span>
                         {% endif %}
                     </td>
+                    {% endif %}
                     <td>
                         <div style="display: flex; gap: 4px; align-items: center;">
                             <a href="{% url 'capacitaciones:detalle' cap.id %}" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" title="Ver Ficha Completa">

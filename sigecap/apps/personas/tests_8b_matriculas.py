@@ -58,6 +58,18 @@ class MatriculaTests(TestCase):
         self.assertEqual(self.matricular(self.coord, estado='En Curso').status_code, 302)
         self.assertEqual(MatriculaMatrizDocente.objects.get().estado, 'En Curso')
 
+    def test_cambiar_el_estado_no_borra_lo_que_el_formulario_no_envia(self):
+        MatriculaMatrizDocente.objects.create(
+            persona=self.persona, competencia=self.comp, estado='En Curso',
+            nombre_curso_especialidad='Curso previo', observaciones='Nota previa')
+        self.matricular(self.coord)
+        mat = MatriculaMatrizDocente.objects.get()
+        self.assertEqual((mat.estado, mat.nombre_curso_especialidad, mat.observaciones),
+                         ('Aprobado', 'Curso previo', 'Nota previa'))
+        self.matricular(self.coord, nombre_curso_especialidad='')  # vaciarlo a propósito sí se guarda
+        mat.refresh_from_db()
+        self.assertEqual((mat.nombre_curso_especialidad, mat.observaciones), ('', 'Nota previa'))
+
     def test_sin_permisos_403(self):
         self.client.force_login(User.objects.create_user('mt_nadie'))
         self.assertEqual(self.client.post(self.url, {}).status_code, 403)

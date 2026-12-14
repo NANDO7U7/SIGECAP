@@ -606,16 +606,17 @@ def _datos_matricula(post):
             fecha = date.fromisoformat(fecha)
         except ValueError:
             raise ValidationError('La fecha de finalización no es válida (AAAA-MM-DD).') from None
-    especialidad = post.get('nombre_curso_especialidad', '').strip()
+    defaults = {'estado': estado, 'fecha_completado': fecha}
+    # Un campo que el formulario no envía no se toca: guardar no debe borrar lo ya escrito.
+    if 'observaciones' in post:
+        defaults['observaciones'] = post['observaciones']
+    if 'nombre_curso_especialidad' not in post:
+        return persona, competencia, defaults
+    especialidad = post['nombre_curso_especialidad'].strip()
     largo = MatriculaMatrizDocente._meta.get_field('nombre_curso_especialidad').max_length
     if len(especialidad) > largo:
         raise ValidationError(f'El nombre del curso admite como máximo {largo} caracteres.')
-    return persona, competencia, {
-        'estado': estado,
-        'fecha_completado': fecha,
-        'nombre_curso_especialidad': especialidad,
-        'observaciones': post.get('observaciones', ''),
-    }
+    return persona, competencia, {**defaults, 'nombre_curso_especialidad': especialidad}
 
 
 def _guardar_matricula(user, persona, competencia, defaults):

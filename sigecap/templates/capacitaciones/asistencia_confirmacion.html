@@ -81,10 +81,12 @@
             <div><strong>Horas programadas:</strong> {{ capacitacion.horas_duracion }} horas. La acreditación requiere revisión administrativa.</div>
         </div>
 
+        {% if perms.personas.view_persona %}
         <a href="/personas/portal/?docente={{ persona.id }}" class="btn-portal">
             <span class="material-symbols-outlined">person</span>
             <span>Ver Mi Portal Docente</span>
         </a>
+        {% endif %}
     </div>
 </body>
 </html>

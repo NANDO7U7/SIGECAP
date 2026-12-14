@@ -12,7 +12,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from apps.capacitaciones.models import Capacitacion, Evidencia, Participacion
+from apps.capacitaciones.models import Capacitacion, EncuestaSatisfaccion, Evidencia, Participacion
 from apps.capacitaciones.reglas import anotar_eliminable
 from apps.catalogos.models import AreaFormacion, Proveedor, Proyecto, TipoModalidad
 from apps.personas.models import CompetenciaMatriz, MatriculaMatrizDocente, Persona
@@ -277,9 +277,40 @@ class BotonesTests(Base):
         self.assertIn(self.libre.codigo_empleado, html)
         self.assertIn(self.ev.nombre_original, html)
 
+    def test_registro_de_asistencia_no_recibe_resumen_de_evidencias_ni_comentarios(self):
+        EncuestaSatisfaccion.objects.create(
+            capacitacion=self.cap, claridad_facilitador=5, dominio_tema=5, utilidad_practica=5,
+            materiales_recursos=5, aspectos_positivos='Comentario privado 8D')
+        sin_evidencia = Capacitacion.objects.create(
+            codigo='CAP-8D-3', nombre='Sin evidencia', area_formacion=self.area, tipo_modalidad=self.modalidad,
+            horas_duracion=8, fecha_inicio=date(2026, 3, 1), fecha_fin=date(2026, 3, 1), estado='Finalizada')
+        lista = reverse('capacitaciones:lista_clasica')
+        for user, ve in ((self.asistencia, False), (self.consulta, True), (self.coordinadores[0], True)):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                ficha = self.client.get(self.url('detalle')).content.decode()
+                self.assertEqual('Comentario privado 8D' in ficha, ve)
+                self.assertEqual('Estado Evidencias' in ficha, ve)
+                self.assertIn('Índice de Satisfacción', ficha)  # el promedio sí es común
+                response = self.client.get(lista)
+                self.assertEqual('<th>Evidencias</th>' in response.content.decode(), ve)
+                self.assertEqual(response.context['total_evidencias_pendientes'], int(ve))
+                filtrada = self.client.get(lista, {'evidencias_pendientes': '1'}).context['capacitaciones']
+                self.assertEqual({c.pk for c in filtrada}, {sin_evidencia.pk} | (set() if ve else {self.cap.pk}))
+
+    def test_confirmacion_qr_enlaza_el_portal_solo_con_permiso(self):
+        for user, enlaza in ((self.asistencia, False), (self.coordinadores[0], True)):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                html = self.client.post(self.url('asistencia_qr'), {
+                    'identificador': self.inscrita.codigo_empleado}).content.decode()
+                self.assertIn('Asistencia Registrada', html)
+                self.assertEqual('/personas/portal/' in html, enlaza)
+
     def test_matriz_distingue_alta_y_modificacion(self):
         comp = CompetenciaMatriz.objects.get(codigo='COMP-8D')
-        MatriculaMatrizDocente.objects.create(persona=self.inscrita, competencia=comp, estado='En Curso')
+        MatriculaMatrizDocente.objects.create(persona=self.inscrita, competencia=comp, estado='En Curso',
+                                              nombre_curso_especialidad='Especialidad 8D')
         for permiso, con_matricula, vacia in (('add', False, True), ('change', True, False)):
             with self.subTest(permiso=permiso):
                 self.client.force_login(usuario_con_permisos(
@@ -288,8 +319,14 @@ class BotonesTests(Base):
                 html = self.client.get(reverse('personas:matriz_docente')).content.decode()
                 self.assertEqual(f"abrirModalMatricula('{self.inscrita.pk}'" in html, con_matricula)
                 self.assertEqual(f"abrirModalMatricula('{self.libre.pk}'" in html, vacia)
-                self.assertEqual("abrirModalMatricula('', ''" in html, vacia)
+                # El formulario lleva lo guardado; el botón de elección libre pide ambos permisos.
+                self.assertEqual('data-especialidad="Especialidad 8D"' in html, con_matricula)
+                self.assertNotIn("abrirModalMatricula('', '')", html)
+                self.assertNotIn(reverse('personas:ficha', args=[self.inscrita.pk]), html)
                 self.assertIn('id="modalMatricula"', html)
+        self.client.force_login(self.coordinadores[0])
+        html = self.client.get(reverse('personas:matriz_docente')).content.decode()
+        self.assertIn("abrirModalMatricula('', '')", html)
 
     def test_portal(self):
         encuesta, matriz = self.url('encuesta'), f'"{reverse("personas:matriz_docente")}" style='

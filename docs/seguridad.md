@@ -234,8 +234,9 @@ Las fichas, los listados, la Matriz, el Portal y el control de cursos muestran c
 solo con el permiso que exige su vista. «Eliminar» se ofrece solo si el curso no tiene
 inscripciones y el usuario puede borrar todo lo que caería con él. La ficha envía el padrón
 (selector para inscribir) solo con `add_participacion` y `view_persona`, y los datos de las
-evidencias solo con `view_evidencia`: Registro de asistencia inscribe escribiendo el código
-en el registro QR. Ocultar el botón es una ayuda: la autorización la decide
+evidencias (también su número y estado) solo con `view_evidencia`. Los comentarios de las
+encuestas exigen `view_encuestasatisfaccion`; los promedios son comunes.
+Registro de asistencia inscribe escribiendo el código en el registro QR. Ocultar el botón es una ayuda: la autorización la decide
 siempre el servidor.
 
 Asignación:
