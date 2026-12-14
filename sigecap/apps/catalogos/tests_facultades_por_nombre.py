@@ -2,8 +2,10 @@
 import tempfile
 from io import BytesIO, StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from django.contrib.auth.models import Permission, User
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase
@@ -110,6 +112,46 @@ class FacultadesPorNombreTests(TestCase):
         ):
             with self.subTest(texto=texto):
                 self.assertEqual(getattr(buscar_facultad(texto), 'codigo', None), codigo)
+
+    def test_lo_escrito_exactamente_manda_sobre_lo_parecido(self):
+        sal = Facultad.objects.create(codigo='SAL', nombre='Salud', activo=False)
+        Facultad.objects.create(codigo='Sal', nombre='Salinas')
+        sin_tilde = Facultad.objects.create(codigo='T1', nombre='Facultad de Tecnologia', activo=False)
+        con_tilde = Facultad.objects.create(codigo='T2', nombre='Facultad de Tecnología')
+        self.assertEqual(buscar_facultad('SAL'), sal)
+        self.assertEqual(buscar_facultad('Facultad de Tecnologia'), sin_tilde)
+        self.assertEqual(buscar_facultad('Facultad de Tecnología'), con_tilde)
+        with self.assertRaises(ValidationError):
+            buscar_facultad('sal')
+
+    def test_editar_el_titulo_en_la_consola_conserva_la_facultad_repetida(self):
+        self.assertEqual(self.importar(fila('Uno', UGB['FCT'])).status_code, 200)
+        cap = Capacitacion.objects.get()
+        vieja = Facultad.objects.create(codigo='FACU', nombre=UGB['FCT'], activo=False)
+        cap.facultades.set([vieja])
+        response = self.client.post(reverse('capacitaciones:guardar_pif'), {
+            'id': str(cap.pk), 'nombre_evento': 'Otro título', 'fecha_inicio': '2026-03-15',
+            'unidades': UGB['FCT'], 'version': cap.updated_at.isoformat(),
+        }, content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        cap.refresh_from_db()
+        self.assertEqual((cap.nombre, list(cap.facultades.all())), ('Otro título', [vieja]))
+
+    def test_importar_muchas_filas_busca_cada_facultad_una_vez(self):
+        self.cargar_ugb()
+        with patch('apps.capacitaciones.services.excel_pif.obtener_facultad', wraps=obtener_facultad) as buscar:
+            filas = [fila(f'Evento {n}', f"{UGB['FCT']}\n{UGB['FDRI']}") for n in range(20)]
+            self.assertEqual(self.importar(*filas).status_code, 200)
+        self.assertEqual(buscar.call_count, 2)
+
+    def test_alta_vuelve_a_buscar_despues_de_esperar_el_turno(self):
+        # Otro proceso confirma la misma facultad mientras este espera.
+        creadas = []
+        otra = lambda: creadas.append(Facultad.objects.create(codigo='FPS', nombre='Facultad de Prueba Sintética'))
+        with patch('apps.catalogos.facultades.esperar_turno_de_alta', side_effect=otra):
+            facultad = obtener_facultad('Facultad de Prueba Sintética')
+        self.assertEqual([facultad], creadas)
+        self.assertEqual(Facultad.objects.count(), 1)
 
     def test_entre_repetidas_prefiere_la_activa_y_la_del_catalogo(self):
         Facultad.objects.create(codigo='FACU', nombre=UGB['FCT'])

@@ -46,7 +46,7 @@ from .reglas import (
     comprobar_eliminacion, inscripciones_vigentes, validar_cambio_proyecto,
 )
 from .revision_horas import puede_revisar, puede_ver_historial
-from apps.catalogos.facultades import obtener_facultad
+from apps.catalogos.facultades import mismo_nombre, obtener_facultad
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
@@ -1132,6 +1132,17 @@ def _gasto_no_removible(rubro):
                            'consola. Elimínelo en la administración de gastos. No se guardó ningún cambio.')
 
 
+def _facultades_pif(request, nombres, cap):
+    """Facultades de los nombres recibidos. Las que el evento ya tiene con ese nombre se conservan,
+    aunque el catálogo tenga otra igual: guardar otro dato no las cambia."""
+    actuales = list(cap.facultades.all()) if cap else []
+    facultades = []
+    for nombre in nombres:
+        mismas = [f for f in actuales if f.nombre == nombre] or [f for f in actuales if mismo_nombre(f, nombre)]
+        facultades += mismas or [obtener_facultad(nombre, partial(catalog_get_or_create, request, Facultad))]
+    return facultades
+
+
 def _guardar_capacitacion_pif(request, data, entrada, cap):
     """Escrituras de guardar_capacitacion_pif_api sobre una entrada ya validada."""
     proy = resolver_proyecto_pif(request, entrada.codigo_proyecto, cap.proyecto_id if cap else None)
@@ -1159,6 +1170,9 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
         proveedor.contacto_nombre = contacto
         proveedor.pais = localidad
         proveedor.save()
+
+    # Antes de crear la capacitación: un alta de facultad espera el turno del catálogo.
+    fac_objs = _facultades_pif(request, entrada.unidades, cap)
 
     horas = horas_pif(data, cap.horas_duracion if cap else 8)
     observaciones = f"{entrada.comentarios} | Horario: {entrada.horario}".strip(" |")
@@ -1193,9 +1207,6 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
         cap.observaciones = observaciones
         cap.save()
 
-    # Facultades
-    fac_objs = [obtener_facultad(nombre, partial(catalog_get_or_create, request, Facultad))
-                for nombre in entrada.unidades]
     cap.facultades.set(fac_objs)
 
     # Asistentes

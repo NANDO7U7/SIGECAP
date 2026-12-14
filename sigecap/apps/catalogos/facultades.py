@@ -7,8 +7,10 @@ import re
 import unicodedata
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
 from .carga import nombre_normalizado
+from .codigos_proyecto import esperar_turno_de_alta
 from .models import Facultad
 
 _PREFIJO = re.compile(r'^(?:facultad|unidad) de (?:la |el |los |las )?')
@@ -29,19 +31,40 @@ def _preferencia(facultad):
     return not facultad.activo, heredado, facultad.created_at, facultad.codigo
 
 
+def _texto(valor):
+    return ' '.join(str(valor).split())
+
+
+def mismo_nombre(facultad, nombre):
+    return nombre_normalizado(facultad.nombre) == nombre_normalizado(nombre)
+
+
 def buscar_facultad(nombre):
-    """Facultad con ese nombre, con ese código o con el nombre sin «Facultad de»; None si no está."""
+    """Facultad con ese nombre, con ese código o con el nombre sin «Facultad de»; None si no está.
+
+    De lo más exacto a lo menos: lo escrito igual que en el catálogo siempre manda.
+    """
+    nombre = _texto(nombre)
     clave = _clave(nombre)
     if not clave:
         return None
     facultades = sorted(Facultad.objects.all(), key=_preferencia)
     for coincide in (
+        lambda f: _texto(f.nombre) == nombre,
+        lambda f: mismo_nombre(f, nombre),
         lambda f: _clave(f.nombre) == clave,
-        lambda f: _clave(f.codigo) == clave,
+        lambda f: f.codigo == nombre,
     ):
         for facultad in facultades:
             if coincide(facultad):
                 return facultad
+    por_codigo = [f for f in facultades if _clave(f.codigo) == clave]
+    if len(por_codigo) > 1:
+        codigos = ', '.join(f'«{f.codigo}»' for f in por_codigo)
+        raise ValidationError(f'La facultad «{nombre}» es ambigua: existen los códigos {codigos}. '
+                              'Escriba el nombre completo.')
+    if por_codigo:
+        return por_codigo[0]
     # «Ciencia y Tecnología» por «Facultad de Ciencia y Tecnología», solo si no hay otra posible.
     corta = _PREFIJO.sub('', clave)
     parecidas = [f for f in facultades if _PREFIJO.sub('', _clave(f.nombre)) == corta
@@ -59,20 +82,26 @@ def _codigo_sugerido(nombre):
 def obtener_facultad(nombre, crear=Facultad.objects.get_or_create):
     """Facultad del nombre; si no existe se da de alta con `crear` (get_or_create o su variante con permisos).
 
-    Si el código sugerido ya es de otra facultad se prueba con el siguiente número: nunca se devuelve
-    una facultad con otro nombre, tampoco si dos altas coinciden en el tiempo.
+    Las altas esperan el turno común del catálogo y vuelven a buscar: dos procesos no crean la misma
+    facultad dos veces ni se bloquean entre sí. Llámela antes de pedir el código de una capacitación.
     """
-    nombre = ' '.join(str(nombre).split())
+    nombre = _texto(nombre)
     facultad = buscar_facultad(nombre)
     if facultad is not None:
         return facultad
-    base, clave = _codigo_sugerido(nombre), _clave(nombre)
-    ocupados = {codigo.upper() for codigo in Facultad.objects.values_list('codigo', flat=True)}
-    for numero in range(1, INTENTOS):
-        codigo = base if numero == 1 else f'{base}-{numero}'
-        if codigo in ocupados:
-            continue
-        facultad, creada = crear(codigo=codigo, defaults={'nombre': nombre})
-        if creada or _clave(facultad.nombre) == clave:
+    with transaction.atomic():
+        esperar_turno_de_alta()
+        facultad = buscar_facultad(nombre)
+        if facultad is not None:
             return facultad
+        base, clave = _codigo_sugerido(nombre), _clave(nombre)
+        ocupados = {_clave(codigo) for codigo in Facultad.objects.values_list('codigo', flat=True)}
+        for numero in range(1, INTENTOS):
+            codigo = base if numero == 1 else f'{base}-{numero}'
+            if _clave(codigo) in ocupados:
+                continue
+            # El panel y Django Admin no esperan el turno: se comprueba que no sea una recién creada.
+            facultad, creada = crear(codigo=codigo, defaults={'nombre': nombre})
+            if creada or _clave(facultad.nombre) == clave:
+                return facultad
     raise ValidationError(f'No se pudo asignar un código a «{nombre}». Regístrela en el catálogo de facultades.')

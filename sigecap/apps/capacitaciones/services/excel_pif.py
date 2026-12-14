@@ -451,6 +451,7 @@ def _importar_hoja_registro(request, wb):
     eventos_sin_columna = _eventos_con_gastos_sin_columna(wb)
     # Mismo orden que la consola: primero el turno de proyectos y después el contador de códigos.
     esperar_turno_de_alta()
+    facultades = {}
     formulas = _formulas_sin_resultado(ws)
     # Sin el tipo no se distingue un evento de una nota, y la fila puede no existir en el archivo.
     for numero_fila in sorted(numero for numero, columnas in formulas.items()
@@ -530,7 +531,9 @@ def _importar_hoja_registro(request, wb):
         )
 
         for unidad in unidades:
-            cap.facultades.add(obtener_facultad(unidad, partial(catalog_get_or_create, request, Facultad)))
+            if unidad not in facultades:  # una búsqueda por nombre distinto, no por fila
+                facultades[unidad] = obtener_facultad(unidad, partial(catalog_get_or_create, request, Facultad))
+        cap.facultades.add(*(facultades[unidad] for unidad in unidades))
 
         for idx, nombre_completo in enumerate(nombres):
             puesto = puestos[idx] if idx < len(puestos) else (puestos[0] if puestos else "Docente")
