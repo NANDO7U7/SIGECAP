@@ -232,7 +232,7 @@ Permiso exigido por las vistas de consulta:
 
 Las fichas, los listados, la Matriz, el Portal y el control de cursos muestran cada acción
 solo con el permiso que exige su vista. «Eliminar» se ofrece solo si el curso no tiene
-inscripciones y el usuario puede borrar todo lo que caería con él. La ficha envía el padrón
+inscripciones y el usuario puede borrar también gastos, encuestas y evidencias. La ficha envía el padrón
 (selector para inscribir) solo con `add_participacion` y `view_persona`, y los datos de las
 evidencias (también su número y estado) solo con `view_evidencia`. Los comentarios de las
 encuestas exigen `view_encuestasatisfaccion`; los promedios son comunes.

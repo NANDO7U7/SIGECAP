@@ -252,6 +252,10 @@ class BotonesTests(Base):
         Evidencia.objects.create(capacitacion=libre, tipo_evidencia='Otro', nombre_original='b.pdf', archivo='b.pdf')
         parcial = usuario_con_permisos('p_parcial', 'capacitaciones.view_capacitacion',
                                        'capacitaciones.delete_capacitacion')
+        sin_evidencia = Capacitacion.objects.create(
+            codigo='CAP-8D-4', nombre='Sin nada', area_formacion=self.area, tipo_modalidad=self.modalidad,
+            horas_duracion=8, fecha_inicio=date(2026, 3, 1), fecha_fin=date(2026, 3, 1))
+        # El valor es igual con y sin evidencias: no revela si existen a quien no puede verlas.
         for user, esperado in ((self.admin, True), (parcial, False), (self.coordinadores[0], False)):
             with self.subTest(user=user.username):
                 self.client.force_login(user)
@@ -259,7 +263,8 @@ class BotonesTests(Base):
                 self.assertEqual(reverse('capacitaciones:eliminar', args=[libre.pk]) in ficha, esperado)
                 consola = self.client.get(reverse('capacitaciones:sistema_gestion'), {'anio': 'todos'})
                 datos = {c['id']: c['eliminable'] for c in json.loads(consola.context['capacitaciones_json'])}
-                self.assertEqual(datos, {str(libre.pk): esperado, str(self.cap.pk): False})
+                self.assertEqual(datos, {str(libre.pk): esperado, str(sin_evidencia.pk): esperado,
+                                         str(self.cap.pk): False})
         self.client.force_login(self.admin)
         panel = self.client.get(reverse('core:panel_administracion') + '?tab=capacitaciones').content.decode()
         self.assertIn(reverse('capacitaciones:eliminar', args=[libre.pk]), panel)
@@ -306,6 +311,15 @@ class BotonesTests(Base):
                     'identificador': self.inscrita.codigo_empleado}).content.decode()
                 self.assertIn('Asistencia Registrada', html)
                 self.assertEqual('/personas/portal/' in html, enlaza)
+
+    def test_encuesta_nominada_vuelve_a_una_pagina_permitida(self):
+        for user, portal in ((self.asistencia, False), (self.coordinadores[0], True)):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                url = f"{self.url('encuesta')}?docente={self.inscrita.pk}"
+                self.assertEqual('href="/personas/portal/?docente=' in self.client.get(url).content.decode(), portal)
+                response = self.client.post(url, {}, follow=True)
+                self.assertEqual(response.status_code, 200)
 
     def test_matriz_distingue_alta_y_modificacion(self):
         comp = CompetenciaMatriz.objects.get(codigo='COMP-8D')

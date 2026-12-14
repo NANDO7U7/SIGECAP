@@ -175,7 +175,7 @@
             <button type="button" onclick="cerrarModalMatricula()" style="border: none; background: none; cursor: pointer; font-size: 20px; color: var(--text-muted);">&times;</button>
         </div>
 
-        <form method="POST" action="{% url 'personas:matricular_docente_matriz' %}">
+        <form method="POST" action="{% url 'personas:matricular_docente_matriz' %}" onsubmit="enviarSoloCambios()">
             {% csrf_token %}
             
             <div class="form-group" style="margin-bottom: 14px;">
@@ -243,17 +243,38 @@ function abrirModalMatricula(personaId, compId) {
     document.getElementById('modalMatricula').style.display = 'flex';
 }
 
-// Muestra lo ya guardado, para que cambiar el estado no borre la fecha ni la especialidad.
+// Muestra lo ya guardado y recuerda el valor inicial de cada campo.
 function cargarMatricula() {
     const clave = document.getElementById('modal_persona_id').value + '|' + document.getElementById('modal_competencia_id').value;
     const celda = document.querySelector(`[data-matricula="${clave}"]`);
-    document.getElementById('modal_estado').value = celda ? celda.dataset.estado : 'Pendiente';
-    document.getElementById('modal_fecha').value = celda ? celda.dataset.fecha : '';
-    document.getElementById('modal_especialidad').value = celda ? celda.dataset.especialidad : '';
+    for (const [id, valor] of [
+        ['modal_estado', celda ? celda.dataset.estado : 'Pendiente'],
+        ['modal_fecha', celda ? celda.dataset.fecha : ''],
+        ['modal_especialidad', celda ? celda.dataset.especialidad : ''],
+    ]) {
+        const campo = document.getElementById(id);
+        campo.disabled = false;
+        campo.value = valor;
+        campo.dataset.inicial = campo.value;
+    }
+}
+
+// Un campo deshabilitado no se envía y el servidor lo conserva: guardar el estado no pisa la fecha
+// ni la especialidad, aunque otra persona las haya corregido con esta página abierta.
+function enviarSoloCambios() {
+    for (const id of ['modal_estado', 'modal_fecha', 'modal_especialidad']) {
+        const campo = document.getElementById(id);
+        campo.disabled = campo.value === campo.dataset.inicial;
+    }
 }
 
 function cerrarModalMatricula() {
     document.getElementById('modalMatricula').style.display = 'none';
 }
+
+// Al volver atrás, el navegador puede restaurar el formulario con campos deshabilitados.
+window.addEventListener('pageshow', evento => {
+    if (evento.persisted && document.getElementById('modalMatricula')) cerrarModalMatricula();
+});
 </script>
 {% endblock %}

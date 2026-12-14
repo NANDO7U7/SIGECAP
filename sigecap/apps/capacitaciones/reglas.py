@@ -1,11 +1,11 @@
 """Reglas de capacitaciones comunes a la web, la Consola PIF y Django Admin."""
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q, Value
+from django.db.models import BooleanField, Exists, OuterRef, Q, Value
 
 from apps.core.montos import MAX_MONTO_INSTITUCIONAL
 from apps.core.permissions import puede_ver_montos
 
-from .models import Capacitacion, Participacion
+from .models import Participacion
 
 MENSAJE_HISTORIAL = 'La capacitación conserva inscripciones y su historial.'
 MENSAJE_DEPENDIENTES = ('No tiene permiso para eliminar los gastos, encuestas o evidencias asociados '
@@ -37,17 +37,13 @@ def comprobar_eliminacion(user, cap):
 
 
 def anotar_eliminable(capacitaciones, user):
-    """Anota `eliminable`: si `comprobar_eliminacion` dejaría borrar cada una. Solo decide si se
-    ofrece el botón, sin consultas por fila; el servidor vuelve a comprobarlo al borrar."""
-    if not user.has_perm('capacitaciones.delete_capacitacion'):
+    """Anota `eliminable`: si se ofrece «Eliminar». Exige todos los permisos de borrado y que no haya
+    inscripciones. No depende de si hay gastos, encuestas o evidencias: lo revelaría a quien no puede
+    verlos. El servidor decide al borrar con `comprobar_eliminacion`, que no cambia."""
+    permisos = ['capacitaciones.delete_capacitacion', *(permiso for _, permiso in DEPENDIENTES_CAPACITACION)]
+    if not user.has_perms(permisos):
         return capacitaciones.annotate(eliminable=Value(False, output_field=BooleanField()))
-    protegidas = [Participacion] + [
-        Capacitacion._meta.get_field(relacion).related_model
-        for relacion, permiso in DEPENDIENTES_CAPACITACION if not user.has_perm(permiso)]
-    condicion = Q()
-    for modelo in protegidas:
-        condicion &= ~Exists(modelo.objects.filter(capacitacion=OuterRef('pk')))
-    return capacitaciones.annotate(eliminable=ExpressionWrapper(condicion, output_field=BooleanField()))
+    return capacitaciones.annotate(eliminable=~Exists(Participacion.objects.filter(capacitacion=OuterRef('pk'))))
 
 
 def validar_cambio_proyecto(guardada, proyecto_id, user):

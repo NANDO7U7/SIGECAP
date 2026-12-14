@@ -3,6 +3,10 @@
 Alta con add_matriculamatrizdocente, actualización con change_; validación de entradas
 y redirección solo interna.
 """
+import json
+import os
+import shutil
+import subprocess
 from unittest import mock
 
 from django.contrib.auth.models import Group, Permission, User
@@ -69,6 +73,55 @@ class MatriculaTests(TestCase):
         self.matricular(self.coord, nombre_curso_especialidad='')  # vaciarlo a propósito sí se guarda
         mat.refresh_from_db()
         self.assertEqual((mat.nombre_curso_especialidad, mat.observaciones), ('', 'Nota previa'))
+
+    def test_guardar_solo_el_estado_conserva_lo_que_otra_persona_corrigio(self):
+        MatriculaMatrizDocente.objects.create(
+            persona=self.persona, competencia=self.comp, estado='En Curso', fecha_completado='2026-05-02',
+            nombre_curso_especialidad='Línea uno\nLínea dos')
+        # Dos formularios abiertos a la vez: uno corrige la especialidad y el otro, solo el estado.
+        self.matricular(self.coord, nombre_curso_especialidad='Corregida', fecha_completado='2026-06-01')
+        self.matricular(self.coord, estado='Pendiente')
+        mat = MatriculaMatrizDocente.objects.get()
+        self.assertEqual((mat.estado, str(mat.fecha_completado), mat.nombre_curso_especialidad),
+                         ('Pendiente', '2026-06-01', 'Corregida'))
+
+    def test_el_formulario_envia_solo_lo_que_cambio(self):
+        if shutil.which('node') is None:
+            if os.environ.get('SIGECAP_EXIGIR_NODE') == '1':
+                self.fail('Falta node: esta prueba ejecuta el JavaScript de la Matriz.')
+            self.skipTest('node no está disponible')
+        self.coord.refresh_from_db()
+        self.client.force_login(self.coord)
+        html = self.client.get(reverse('personas:matriz_docente')).content.decode()
+        self.assertIn('onsubmit="enviarSoloCambios()"', html)
+        inicio = html.rindex('<script>', 0, html.index('function abrirModalMatricula(')) + len('<script>')
+        funciones = html[inicio:html.index('</script>', inicio)]
+        programa = '''
+            const campos = {};
+            for (const id of ['modalMatricula', 'modal_persona_id', 'modal_competencia_id', 'modal_estado', 'modal_fecha'])
+                campos[id] = {value: '', dataset: {}, style: {}, options: []};
+            // Como un <input type="text">: descarta los saltos de línea.
+            let texto = '';
+            campos.modal_especialidad = {dataset: {}, get value() { return texto; },
+                                         set value(v) { texto = v.replace(/[\\r\\n]/g, ''); }};
+            let celda = {dataset: {estado: 'En Curso', fecha: '2026-05-02', especialidad: 'uno\\ndos'}};
+            globalThis.window = {addEventListener() {}};
+            globalThis.document = {getElementById: id => campos[id], querySelector: () => celda};
+            %s
+            const enviados = () => { enviarSoloCambios();
+                return ['estado', 'fecha', 'especialidad'].filter(c => !campos['modal_' + c].disabled).join(); };
+            const casos = [];
+            abrirModalMatricula('p', 'c'); campos.modal_estado.value = 'Aprobado'; casos.push(enviados());
+            abrirModalMatricula('p', 'c'); campos.modal_especialidad.value = ''; casos.push(enviados());
+            celda = null;
+            abrirModalMatricula('p', 'd'); casos.push(enviados());
+            abrirModalMatricula('p', 'd'); campos.modal_fecha.value = '2026-01-01'; casos.push(enviados());
+            console.log(JSON.stringify(casos));
+        ''' % funciones
+        resultado = subprocess.run(['node', '-'], input=programa, capture_output=True, text=True,
+                                   encoding='utf-8', timeout=30)
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertEqual(json.loads(resultado.stdout), ['estado', 'especialidad', '', 'fecha'])
 
     def test_sin_permisos_403(self):
         self.client.force_login(User.objects.create_user('mt_nadie'))

@@ -670,7 +670,7 @@ def responder_encuesta(request, pk):
                 )
             messages.success(request, "¡Muchas gracias! Tu evaluación y retroalimentación han sido registradas exitosamente.")
             
-            if docente:
+            if docente and request.user.has_perm('personas.view_persona'):
                 return redirect(f'/personas/portal/?docente={docente.id}')
             return redirect('capacitaciones:detalle', pk=capacitacion.id)
         except ValueError:
