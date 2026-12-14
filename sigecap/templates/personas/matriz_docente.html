@@ -213,8 +213,9 @@
             </div>
 
             <div class="form-group" style="margin-bottom: 18px;">
-                <label>Observaciones o Nombre de Especialidad:</label>
-                <input type="text" name="nombre_curso_especialidad" id="modal_especialidad" class="form-control" placeholder="Ej. Taller Internacional SQL para Análisis de Datos">
+                <label for="modal_especialidad">Observaciones o Nombre de Especialidad:</label>
+                {# De varias líneas: un campo de una sola uniría los textos que ya tienen saltos de línea. #}
+                <textarea name="nombre_curso_especialidad" id="modal_especialidad" class="form-control" rows="3" maxlength="250" style="font-family: inherit;" placeholder="Ej. Taller Internacional SQL para Análisis de Datos"></textarea>
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 10px;">

@@ -85,6 +85,20 @@ class MatriculaTests(TestCase):
         self.assertEqual((mat.estado, str(mat.fecha_completado), mat.nombre_curso_especialidad),
                          ('Pendiente', '2026-06-01', 'Corregida'))
 
+    def test_corregir_la_especialidad_conserva_sus_lineas(self):
+        MatriculaMatrizDocente.objects.create(
+            persona=self.persona, competencia=self.comp, nombre_curso_especialidad='Curso de Datos\nNivel 1')
+        self.coord.refresh_from_db()
+        self.client.force_login(self.coord)
+        html = self.client.get(reverse('personas:matriz_docente')).content.decode()
+        self.assertIn('data-especialidad="Curso de Datos\nNivel 1"', html)
+        self.assertRegex(html, r'<textarea[^>]* id="modal_especialidad"')  # un <input> uniría las líneas
+        self.matricular(self.coord, nombre_curso_especialidad='Curso de Datos\r\nNivel 2')
+        self.assertEqual(MatriculaMatrizDocente.objects.get().nombre_curso_especialidad, 'Curso de Datos\nNivel 2')
+        # El máximo cuenta cada salto como un carácter, igual que el maxlength del navegador.
+        self.matricular(self.coord, nombre_curso_especialidad='x' * 200 + '\r\n' + 'y' * 49)
+        self.assertEqual(len(MatriculaMatrizDocente.objects.get().nombre_curso_especialidad), 250)
+
     def test_el_formulario_envia_solo_lo_que_cambio(self):
         if shutil.which('node') is None:
             if os.environ.get('SIGECAP_EXIGIR_NODE') == '1':
@@ -98,13 +112,14 @@ class MatriculaTests(TestCase):
         funciones = html[inicio:html.index('</script>', inicio)]
         programa = '''
             const campos = {};
-            for (const id of ['modalMatricula', 'modal_persona_id', 'modal_competencia_id', 'modal_estado', 'modal_fecha'])
+            for (const id of ['modalMatricula', 'modal_persona_id', 'modal_competencia_id', 'modal_estado',
+                              'modal_fecha'])
                 campos[id] = {value: '', dataset: {}, style: {}, options: []};
-            // Como un <input type="text">: descarta los saltos de línea.
+            // Como un <textarea>: normaliza los saltos de línea al leer el valor.
             let texto = '';
             campos.modal_especialidad = {dataset: {}, get value() { return texto; },
-                                         set value(v) { texto = v.replace(/[\\r\\n]/g, ''); }};
-            let celda = {dataset: {estado: 'En Curso', fecha: '2026-05-02', especialidad: 'uno\\ndos'}};
+                                         set value(v) { texto = v.replace(/\\r\\n?/g, '\\n'); }};
+            let celda = {dataset: {estado: 'En Curso', fecha: '2026-05-02', especialidad: 'uno\\r\\ndos'}};
             globalThis.window = {addEventListener() {}};
             globalThis.document = {getElementById: id => campos[id], querySelector: () => celda};
             %s

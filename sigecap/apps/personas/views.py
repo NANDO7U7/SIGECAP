@@ -611,7 +611,8 @@ def _datos_matricula(post):
         except ValueError:
             raise ValidationError('La fecha de finalización no es válida (AAAA-MM-DD).') from None
     if 'nombre_curso_especialidad' in post:
-        cambios['nombre_curso_especialidad'] = post['nombre_curso_especialidad'].strip()
+        # El navegador envía los saltos de línea como \r\n: contarían doble para el máximo.
+        cambios['nombre_curso_especialidad'] = post['nombre_curso_especialidad'].replace('\r\n', '\n').strip()
         largo = MatriculaMatrizDocente._meta.get_field('nombre_curso_especialidad').max_length
         if len(cambios['nombre_curso_especialidad']) > largo:
             raise ValidationError(f'El nombre del curso admite como máximo {largo} caracteres.')
