@@ -160,6 +160,15 @@ class FacultadesPorNombreTests(TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(buscar_facultad(texto), norte)
 
+    def test_una_abreviatura_que_se_vuelve_ambigua_en_la_misma_carga_se_rechaza(self):
+        Facultad.objects.create(codigo='FEC', nombre='Facultad de Educación Continua')
+        corta, nueva = 'Educación Continua', 'Unidad de Educación Continua'
+        # La primera alta relee el catálogo; el fallo aparecía con la segunda.
+        response = self.importar(fila('Cero', 'Rectoría'), fila('Uno', corta), fila('Dos', nueva), fila('Tres', corta))
+        self.assertContains(response, 'es ambigua', status_code=400)
+        self.assertFalse(Capacitacion.objects.exists())
+        self.assertFalse(Facultad.objects.filter(nombre=nueva).exists())
+
     def test_un_espacio_interior_distingue_dos_heredadas(self):
         doble = Facultad.objects.create(codigo='C1', nombre='Costa  Azul', activo=False)
         simple = Facultad.objects.create(codigo='C2', nombre='Costa Azul')

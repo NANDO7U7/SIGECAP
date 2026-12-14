@@ -113,6 +113,7 @@ class BuscadorFacultades:
         codigo = next(c for c in (base if n == 1 else f'{base}-{n}' for n in count(1)) if _clave(c) not in ocupados)
         facultad, _ = self._crear(codigo=codigo, defaults={'nombre': nombre})
         self._fichas.append(_Ficha(facultad))
+        self._resueltas = {}  # la nueva puede volver ambiguo un texto ya resuelto
         return facultad
 
 
