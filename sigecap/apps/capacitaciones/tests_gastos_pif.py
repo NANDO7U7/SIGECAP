@@ -12,6 +12,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from apps.catalogos.models import AreaFormacion, Proveedor, Proyecto, TipoModalidad
+from apps.core.fabricas_pruebas import permitir_editar_capacitaciones
 from apps.costos.models import GastoCapacitacion
 
 from .models import Capacitacion
@@ -32,6 +33,7 @@ class ProteccionGastosPifTests(TestCase):
         User = get_user_model()
         cls.coordinador = User.objects.create_user('coord_gastos')
         cls.coordinador.groups.add(Group.objects.get(name='Coordinador de capacitación'))
+        permitir_editar_capacitaciones(cls.coordinador)
         cls.administrador = User.objects.create_user('admin_gastos')
         cls.administrador.groups.add(Group.objects.get(name='Administrador'))
 

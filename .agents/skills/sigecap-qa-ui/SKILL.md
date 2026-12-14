@@ -57,7 +57,8 @@ Ejecuta primero los «Pasos para QA» del PR. Después, la lista común de abajo
 - [ ] Para `qa_finanzas`, el acceso a `/capacitaciones/nueva/` devuelve 403. Una solicitud
       de guardado PIF autenticada con CSRF válido también devuelve 403. Si el alcance incluye
       autorización financiera de escritura, repite el guardado en QA con una cuenta que combine
-      **Coordinador de capacitación** y **Consulta financiera**. Envía el ID de la capacitación
+      **Coordinador de capacitación**, **Consulta financiera** y el permiso directo
+      `capacitaciones.change_capacitacion` (el Coordinador solo ya no edita). Envía el ID de la capacitación
       sintética y un campo de monto según el contrato PIF. Espera 403 y verifica que el gasto
       persiste sin cambios. Así se comprueba el permiso financiero con permiso de edición general.
 

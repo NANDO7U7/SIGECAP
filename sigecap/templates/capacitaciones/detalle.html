@@ -37,22 +37,30 @@
         </div>
 
         <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            {% if perms.capacitaciones.change_capacitacion %}
             <a href="{% url 'capacitaciones:editar' capacitacion.id %}" class="btn btn-secondary" title="Editar información de la capacitación">
                 <span class="material-symbols-outlined" style="font-size: 16px;">edit</span>
                 <span>Editar</span>
             </a>
+            {% endif %}
+            {% if perms.capacitaciones.add_capacitacion %}
             <a href="{% url 'capacitaciones:duplicar' capacitacion.id %}" class="btn btn-secondary" title="Crear una nueva edición basada en esta">
                 <span class="material-symbols-outlined" style="font-size: 16px;">content_copy</span>
                 <span>Duplicar</span>
             </a>
+            {% endif %}
+            {% if perms.capacitaciones.add_participacion %}
             <a href="{% url 'capacitaciones:qr_asistencia' capacitacion.id %}" target="_blank" class="btn btn-primary" title="Proyectar o imprimir código QR para el aula">
                 <span class="material-symbols-outlined" style="font-size: 16px;">qr_code_2</span>
                 <span>Póster QR</span>
             </a>
+            {% endif %}
+            {% if perms.capacitaciones.delete_capacitacion %}
             <button type="button" onclick="document.getElementById('modalEliminarCapacitacionDetalle').style.display='flex';" class="btn btn-outline-danger" title="Eliminar capacitación permanentemente sin ir a Django Admin">
                 <span class="material-symbols-outlined" style="font-size: 16px;">delete</span>
                 <span>Eliminar</span>
             </button>
+            {% endif %}
             <a href="{% url 'capacitaciones:lista' %}" class="btn btn-outline">
                 <span class="material-symbols-outlined" style="font-size: 16px;">arrow_back</span>
                 <span>Listado</span>
@@ -115,10 +123,12 @@
             <span>Evidencias y Documentos de Respaldo ({{ evidencias.count }})</span>
         </div>
         <div style="display: flex; gap: 8px; align-items: center;">
+            {% if perms.capacitaciones.add_evidencia %}
             <button type="button" onclick="document.getElementById('modalEvidencia').style.display='flex';" class="btn btn-primary btn-sm">
                 <span class="material-symbols-outlined" style="font-size: 16px;">cloud_upload</span>
                 <span>+ Cargar Evidencia / Acta</span>
             </button>
+            {% endif %}
         </div>
     </div>
 
@@ -132,9 +142,11 @@
                     Atención: Este curso está en estado <strong>Finalizada</strong> pero aún no cuenta con listas firmadas ni constancias subidas al repositorio.
                 </span>
             </div>
+            {% if perms.capacitaciones.add_evidencia %}
             <button type="button" onclick="document.getElementById('modalEvidencia').style.display='flex';" class="btn btn-secondary" style="font-size: 11px; padding: 4px 12px;">
                 Cargar Ahora
             </button>
+            {% endif %}
         </div>
         {% elif evidencias.count > 0 %}
         <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: var(--radius-sm); padding: 10px 16px; display: flex; align-items: center; gap: 10px;">
@@ -189,12 +201,14 @@
                             <span class="badge badge-finalizada" style="font-size: 11px;">
                                 <span class="material-symbols-outlined" style="font-size: 13px;">verified</span> Verificado
                             </span>
+                            {% if perms.capacitaciones.change_capacitacion and perms.capacitaciones.delete_evidencia %}
                             <form method="POST" action="{% url 'capacitaciones:eliminar_evidencia' capacitacion.id ev.id %}" style="margin: 0; display: inline;" onsubmit="return confirm('¿Eliminar la evidencia {{ ev.nombre_original|escapejs }}?');">
                                 {% csrf_token %}
                                 <button type="submit" title="Eliminar evidencia" style="border: 1px solid rgba(220, 38, 38, 0.3); background: #fff5f5; color: #dc2626; border-radius: 4px; padding: 2px 6px; cursor: pointer; display: inline-flex; align-items: center;">
                                     <span class="material-symbols-outlined" style="font-size: 14px;">delete</span>
                                 </button>
                             </form>
+                            {% endif %}
                         </div>
                     </td>
                 </tr>
@@ -202,7 +216,7 @@
                 <tr>
                     <td colspan="6" style="text-align: center; padding: 24px; color: var(--text-muted);">
                         <span class="material-symbols-outlined" style="font-size: 32px; color: #cbd5e1;">folder_open</span>
-                        <p style="margin-top: 6px; font-size: 13px;">No hay evidencias ni actas cargadas todavía. Haz clic en <strong>+ Cargar Evidencia / Acta</strong> para respaldar este evento.</p>
+                        <p style="margin-top: 6px; font-size: 13px;">No hay evidencias ni actas cargadas todavía.{% if perms.capacitaciones.add_evidencia %} Haz clic en <strong>+ Cargar Evidencia / Acta</strong> para respaldar este evento.{% endif %}</p>
                     </td>
                 </tr>
                 {% endfor %}
@@ -212,6 +226,7 @@
 </div>
 
 <!-- Modal de Carga de Evidencia Digital -->
+{% if perms.capacitaciones.add_evidencia %}
 <div id="modalEvidencia" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); z-index: 100; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: var(--radius-lg); width: 90%; max-width: 520px; padding: 28px; box-shadow: var(--shadow-lg);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
@@ -272,6 +287,7 @@
         </form>
     </div>
 </div>
+{% endif %}
 
 <!-- Sección de Calidad y Encuesta de Satisfacción -->
 <div class="card">
@@ -280,10 +296,12 @@
             <span class="material-symbols-outlined" style="color: var(--color-warning);">stars</span>
             <span>Evaluación de Calidad y Satisfacción ({{ total_encuestas }} Respuestas)</span>
         </div>
+        {% if perms.capacitaciones.add_encuestasatisfaccion %}
         <a href="{% url 'capacitaciones:encuesta' capacitacion.id %}" class="btn btn-secondary" style="font-size: 12px; padding: 6px 14px;">
             <span class="material-symbols-outlined" style="font-size: 16px;">rate_review</span>
             <span>+ Responder Encuesta</span>
         </a>
+        {% endif %}
     </div>
 
     {% if total_encuestas > 0 %}
@@ -368,15 +386,18 @@
     {% else %}
     <div style="text-align: center; padding: 24px; color: var(--text-muted);">
         <p>Aún no se han registrado encuestas de satisfacción para esta capacitación.</p>
+        {% if perms.capacitaciones.add_encuestasatisfaccion %}
         <a href="{% url 'capacitaciones:encuesta' capacitacion.id %}" class="btn btn-primary" style="margin-top: 10px;">
             <span class="material-symbols-outlined">rate_review</span>
             <span>Completar Primera Evaluación</span>
         </a>
+        {% endif %}
     </div>
     {% endif %}
 </div>
 
 <!-- Modal de Confirmación de Eliminación de Capacitación -->
+{% if perms.capacitaciones.delete_capacitacion %}
 <div id="modalEliminarCapacitacionDetalle" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: var(--radius-lg); width: 90%; max-width: 460px; padding: 24px; box-shadow: var(--shadow-lg);">
         <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px;">
@@ -407,4 +428,5 @@
         </form>
     </div>
 </div>
+{% endif %}
 {% endblock %}

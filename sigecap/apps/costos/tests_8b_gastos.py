@@ -15,6 +15,7 @@ from django.urls import reverse
 from apps.capacitaciones.models import Capacitacion
 from apps.capacitaciones.tests_excel_pif import CONTENT_TYPE_XLSX, fila_registro, libro_registro
 from apps.catalogos.models import AreaFormacion, Proveedor, Proyecto, TipoModalidad
+from apps.core.fabricas_pruebas import permitir_editar_capacitaciones
 from apps.core.montos import MAX_MONTO_INSTITUCIONAL, validar_monto
 
 from .models import GastoCapacitacion
@@ -53,9 +54,11 @@ class GastosPifTests(TestCase):
         cls.admin.groups.add(Group.objects.get(name='Administrador'))
         cls.coord = User.objects.create_user('g_coord')
         cls.coord.groups.add(Group.objects.get(name='Coordinador de capacitación'))
+        permitir_editar_capacitaciones(cls.coord)
         cls.financiero = User.objects.create_user('g_fin')
         for grupo in ('Coordinador de capacitación', 'Consulta financiera'):
             cls.financiero.groups.add(Group.objects.get(name=grupo))
+        permitir_editar_capacitaciones(cls.financiero)
 
     def setUp(self):
         self.client.raise_request_exception = False

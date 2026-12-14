@@ -60,14 +60,18 @@
     </div>
 
     <div style="display: flex; gap: 8px;">
+        {% if perms.personas.add_persona %}
         <a href="{% url 'personas:crear' %}" class="btn btn-secondary" style="font-size: 12px; padding: 6px 14px;">
             <span class="material-symbols-outlined" style="font-size: 16px;">person_add</span>
             <span>+ Nuevo Docente</span>
         </a>
+        {% endif %}
+        {% if puede_matricular %}
         <button type="button" class="btn btn-primary" onclick="abrirModalMatricula('', '', 'Pendiente', '')" style="font-size: 12px; padding: 6px 14px;">
             <span class="material-symbols-outlined" style="font-size: 16px;">edit_calendar</span>
             <span>Registrar / Actualizar Matrícula</span>
         </button>
+        {% endif %}
     </div>
 </div>
 
@@ -121,25 +125,25 @@
                     <td style="text-align: center; border-left: 1px solid var(--border-subtle); padding: 8px 6px;">
                         {% if celda.matricula %}
                             {% if celda.matricula.estado == 'Aprobado' %}
-                                <div style="cursor: pointer;" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Aprobado', '{{ celda.matricula.fecha_completado|date:'Y-m-d' }}')" title="Aprobado el {{ celda.matricula.fecha_completado|date:'d/m/Y'|default:'S/F' }}">
+                                <div style="{% if puede_matricular %}cursor: pointer;{% endif %}" {% if puede_matricular %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Aprobado', '{{ celda.matricula.fecha_completado|date:'Y-m-d' }}')"{% endif %} title="Aprobado el {{ celda.matricula.fecha_completado|date:'d/m/Y'|default:'S/F' }}">
                                     <span class="badge badge-finalizada" style="font-size: 10px; padding: 2px 6px;">
                                         ✓ {% if celda.matricula.fecha_completado %}{{ celda.matricula.fecha_completado|date:"d/m/y" }}{% else %}Completado{% endif %}
                                     </span>
                                 </div>
                             {% elif celda.matricula.estado == 'En Curso' %}
-                                <div style="cursor: pointer;" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'En Curso', '')" title="En Curso">
+                                <div style="{% if puede_matricular %}cursor: pointer;{% endif %}" {% if puede_matricular %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'En Curso', '')"{% endif %} title="En Curso">
                                     <span class="badge badge-en-curso" style="font-size: 10px; padding: 2px 6px;">
                                         En Curso
                                     </span>
                                 </div>
                             {% else %}
-                                <div style="cursor: pointer; color: var(--text-muted);" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Pendiente', '')" title="Pendiente">
+                                <div style="{% if puede_matricular %}cursor: pointer;{% endif %} color: var(--text-muted);" {% if puede_matricular %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Pendiente', '')"{% endif %} title="Pendiente">
                                     -
                                 </div>
                             {% endif %}
                         {% else %}
-                            <div style="cursor: pointer; color: #cbd5e1;" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Pendiente', '')" title="Clic para matricular o registrar">
-                                <span class="material-symbols-outlined" style="font-size: 14px;">add</span>
+                            <div style="{% if puede_matricular %}cursor: pointer;{% endif %} color: #cbd5e1;" {% if puede_matricular %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Pendiente', '')"{% endif %} title="{% if puede_matricular %}Clic para matricular o registrar{% else %}Sin matrícula{% endif %}">
+                                {% if puede_matricular %}<span class="material-symbols-outlined" style="font-size: 14px;">add</span>{% else %}-{% endif %}
                             </div>
                         {% endif %}
                     </td>
@@ -158,6 +162,7 @@
 </div>
 
 <!-- Modal Flotante para Registrar/Actualizar Matrícula -->
+{% if puede_matricular %}
 <div id="modalMatricula" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); z-index: 100; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: var(--radius-lg); width: 90%; max-width: 520px; padding: 28px; box-shadow: var(--shadow-lg);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
@@ -220,6 +225,7 @@
         </form>
     </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}

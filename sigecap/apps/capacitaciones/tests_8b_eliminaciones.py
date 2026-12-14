@@ -83,7 +83,7 @@ class EliminarEvidenciaTests(EliminacionBase):
     def test_borra_registro_bitacora_y_archivo_tras_el_commit(self):
         for nombre_usuario, user in (('individual', usuario('d_ok', 'capacitaciones.change_capacitacion',
                                                              'capacitaciones.delete_evidencia')),
-                                     ('coordinador', usuario('d_coord', grupo='Coordinador de capacitación'))):
+                                     ('administrador', self.admin)):
             with self.subTest(nombre_usuario):
                 ev, storage, nombre = self.evidencia()
                 self.client.force_login(user)

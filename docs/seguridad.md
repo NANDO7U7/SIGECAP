@@ -188,6 +188,15 @@ a cada operación. La política no concede privilegios por nombres de usuario.
 
 ## Roles y asignación de permisos
 
+La migración `core/0008_coordinador_sin_editar_capacitaciones` (Tarea 8d, decisión de
+Fernando del 2026-12-13) retira al Coordinador `change_capacitacion`, `delete_evidencia`
+y `change_evidencia`: no edita capacitaciones guardadas, no retira participantes, no
+cambia el estado de un curso y no borra evidencias. `change_evidencia` se retira porque
+en Django Admin permite reemplazar el archivo. Solo cambia ese grupo: los permisos
+asignados directamente a un usuario se conservan y los revisa un superusuario. Es
+reversible: guarda en `permisos_agregados_migracion`, con la clave
+`core.0008:retirados`, los que el grupo tenía, y `migrate core 0007` devuelve solo esos.
+
 La migración `core/0006_coordinador_eliminar_evidencia_alta_matricula` (Tarea 8b,
 decisiones D6 y D8) añade al Coordinador `capacitaciones.delete_evidencia` y
 `personas.add_matriculamatrizdocente`. Es idempotente y reversible: la tabla
@@ -209,7 +218,7 @@ migración; cambiar un rol exige una migración nueva.
 | Grupo | Permisos nativos | Vistas |
 | --- | --- | --- |
 | Administrador | Todos los de `capacitaciones`, `personas`, `catalogos` y `costos`, más `core.view_auditlog`. | Todas, con montos. Catálogos, panel, auditoría y aprobación de horas exigen además `is_staff`. |
-| Coordinador de capacitación | `capacitaciones`: view/add/change de capacitación y participación; view/add/change/delete de evidencia; view/add de encuesta; `aprobar_horas`. `personas`: view/add/change de persona; view/add/change de matrícula; view de competencia. `catalogos`: view de los cinco. | Dashboard, Consola PIF, fichas, calendario, detalle, QR, crear/editar/duplicar, inscribir, evidencias, encuestas, exportar, Padrón, Matriz, Portal. Sin montos ni borrado de cursos. Aprobar horas exige además `is_staff`. |
+| Coordinador de capacitación | `capacitaciones`: view/add de capacitación; view/add/change de participación; view/add de evidencia; view/add de encuesta; `aprobar_horas`. `personas`: view/add/change de persona; view/add/change de matrícula; view de competencia. `catalogos`: view de los cinco. | Dashboard, Consola PIF, fichas, calendario, detalle, QR, crear/duplicar, inscribir, subir evidencias, encuestas, exportar, Padrón (con edición), Matriz, Portal. Sin montos, sin editar ni borrar cursos guardados, sin retirar participantes y sin borrar evidencias. Aprobar horas exige además `is_staff`. |
 | Registro de asistencia | `capacitaciones`: view de capacitación, view/add de participación, add de encuesta. | Dashboard, Consola PIF (lectura), fichas, calendario, detalle, póster QR y registro QR (escribiendo el código), encuesta. Sin montos ni padrón. |
 | Consulta | `capacitaciones`: view de capacitación, participación, evidencia y encuesta. `personas`: view de persona y de matrícula. | Dashboard, Consola PIF (lectura), fichas, calendario, detalle, exportar, Padrón, Matriz, Portal, constancia PDF. Sin montos. |
 | Consulta financiera | `costos.view_gastocapacitacion`, `costos.view_presupuestoanual`. | Costos y Presupuesto. Opcional: se suma a otro rol para que vea montos. Sola no abre las vistas de capacitaciones. |
@@ -220,6 +229,10 @@ Permiso exigido por las vistas de consulta:
 | --- | --- |
 | Dashboard, Consola PIF, fichas de cursos, calendario, detalle | `capacitaciones.view_capacitacion` |
 | Póster QR de asistencia | `capacitaciones.add_participacion` (el mismo que el registro QR) |
+
+Las fichas, los listados, la Matriz y el control de cursos muestran cada acción solo con
+el permiso que exige su vista. Ocultar el botón es una ayuda: la autorización la decide
+siempre el servidor.
 
 Asignación:
 

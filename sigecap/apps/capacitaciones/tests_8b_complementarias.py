@@ -19,6 +19,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from apps.catalogos.models import AreaFormacion, Proveedor, Proyecto, TipoModalidad
+from apps.core.fabricas_pruebas import permitir_editar_capacitaciones
 from apps.costos.admin import GastoCapacitacionForm, PresupuestoAnualForm
 from apps.costos.models import GastoCapacitacion, PresupuestoAnual
 
@@ -50,6 +51,7 @@ class Base(TestCase):
         cls.admin.groups.add(Group.objects.get(name='Administrador'))
         cls.coord = User.objects.create_user('c_coord')
         cls.coord.groups.add(Group.objects.get(name='Coordinador de capacitación'))
+        permitir_editar_capacitaciones(cls.coord)
 
     def setUp(self):
         self.client.raise_request_exception = False
@@ -164,6 +166,7 @@ class ExcepcionHistoricaPifTests(Base):
         financiero = User.objects.create_user('c_fin')
         for grupo in ('Coordinador de capacitación', 'Consulta financiera'):
             financiero.groups.add(Group.objects.get(name=grupo))
+        permitir_editar_capacitaciones(financiero)
         for user in (self.coord, financiero):
             with self.subTest(user=user.username):
                 response = self.guardar({**CEROS, 'codigo_proyecto': 'IGA004', 'inv_honorarios': '1500000.00'},

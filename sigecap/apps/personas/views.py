@@ -565,6 +565,8 @@ def matriz_docente_view(request):
         'query': query,
         'total_docentes': docentes.count(),
         'total_competencias': competencias.count(),
+        'puede_matricular': (request.user.has_perm('personas.add_matriculamatrizdocente')
+                             or request.user.has_perm('personas.change_matriculamatrizdocente')),
     }
     return render(request, 'personas/matriz_docente.html', context)
 

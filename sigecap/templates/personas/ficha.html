@@ -31,10 +31,12 @@
         </div>
 
         <div style="display: flex; gap: 8px;">
+            {% if perms.personas.change_persona %}
             <a href="{% url 'personas:editar' persona.id %}" class="btn btn-secondary">
                 <span class="material-symbols-outlined" style="font-size: 16px;">edit</span>
                 <span>Editar Datos</span>
             </a>
+            {% endif %}
             <a href="{% url 'personas:lista' %}" class="btn btn-outline">
                 <span class="material-symbols-outlined" style="font-size: 16px;">arrow_back</span>
                 <span>Volver al Padrón</span>

@@ -90,8 +90,10 @@ def pif_user_profile(user):
     can_delete = user.has_perm('capacitaciones.delete_capacitacion')
     if user.is_superuser:
         role, label = 'ADMIN', 'Edición Total'
-    elif can_create or can_edit or can_delete:
+    elif can_edit or can_delete:
         role, label = 'UGB_PIF', 'Edición UGB · PIF'
+    elif can_create:
+        role, label = 'UGB_PIF', 'Registro UGB · PIF'  # da de alta, pero no edita lo guardado
     else:
         role, label = 'CONSULTA', 'Solo Lectura'
     return {'username': user.username, 'nombre': user.get_full_name() or user.username,

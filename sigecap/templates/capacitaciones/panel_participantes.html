@@ -69,7 +69,7 @@
                     <input type="hidden" form="aprobar-lote" name="version_{{ part.pk }}" value="{{ part.version_revision }}">
                     {% endif %}
                 </td>
-                <td class="pp-person"><a href="{% url 'personas:ficha' part.persona.pk %}">{{ part.persona.nombre_completo }}</a><small>{{ part.persona.codigo_empleado }}</small></td>
+                <td class="pp-person">{% if perms.personas.view_persona %}<a href="{% url 'personas:ficha' part.persona.pk %}">{{ part.persona.nombre_completo }}</a>{% else %}{{ part.persona.nombre_completo }}{% endif %}<small>{{ part.persona.codigo_empleado }}</small></td>
                 <td class="pp-faculty">{{ part.persona.facultad.nombre|default:"Sin asignar" }}</td>
                 <td class="pp-number" data-column="Nota">{{ part.calificacion|default_if_none:"—" }}</td>
                 <td class="pp-number" data-column="Programadas">{{ capacitacion.horas_duracion }} h</td>

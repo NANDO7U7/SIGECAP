@@ -29,7 +29,7 @@ son relativas al directorio `sigecap/`.
 | Grupo | Resumen | ¿Ve montos? |
 |---|---|---|
 | Administrador | Todo en capacitaciones, personas, catálogos y costos, más `core.view_auditlog` | Sí |
-| Coordinador de capacitación | Gestiona cursos, participantes, evidencias y personas; `aprobar_horas`; **sin** `delete_capacitacion` | No |
+| Coordinador de capacitación | Registra cursos, inscribe, sube evidencias y edita personas; `aprobar_horas`; **sin** editar ni borrar cursos guardados, retirar participantes ni borrar evidencias (`core/0008`) | No |
 | Registro de asistencia | Ver cursos, registrar asistencia (QR) y encuestas | No |
 | Consulta | Solo lectura de cursos y personas | No |
 | Consulta financiera | Solo `costos.view_gastocapacitacion` y `costos.view_presupuestoanual`; se combina con otro rol | Sí (lectura) |
