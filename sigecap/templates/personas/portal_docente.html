@@ -169,10 +169,12 @@
                                 <span class="material-symbols-outlined" style="font-size: 14px;">check</span> Encuesta Respondida
                             </span>
                             {% elif item.estado_asistencia != 'Cancelado' %}
+                            {% if perms.capacitaciones.add_encuestasatisfaccion %}
                             <a href="{% url 'capacitaciones:encuesta' item.capacitacion.id %}?docente={{ docente.id }}" class="btn btn-secondary" style="font-size: 11px; padding: 4px 10px;">
                                 <span class="material-symbols-outlined" style="font-size: 14px;">rate_review</span>
                                 <span>Evaluar Formación</span>
                             </a>
+                            {% endif %}
                             {% endif %}
                         </div>
                     </div>
@@ -195,7 +197,7 @@
                     <span class="material-symbols-outlined" style="color: var(--color-primary);">grid_view</span>
                     <span>Competencias del Plan</span>
                 </div>
-                <a href="{% url 'personas:matriz_docente' %}" style="font-size: 11px; color: var(--color-secondary); text-decoration: none; font-weight: 600;">Gestión de Matrículas</a>
+                {% if perms.personas.view_matriculamatrizdocente %}<a href="{% url 'personas:matriz_docente' %}" style="font-size: 11px; color: var(--color-secondary); text-decoration: none; font-weight: 600;">Gestión de Matrículas</a>{% endif %}
             </div>
 
             <div style="display: flex; flex-direction: column; gap: 10px; max-height: 480px; overflow-y: auto;">

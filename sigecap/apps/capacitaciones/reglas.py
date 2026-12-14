@@ -1,6 +1,6 @@
 """Reglas de capacitaciones comunes a la web, la Consola PIF y Django Admin."""
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Q
+from django.db.models import BooleanField, Exists, OuterRef, Q, Value
 
 from apps.core.montos import MAX_MONTO_INSTITUCIONAL
 from apps.core.permissions import puede_ver_montos
@@ -34,6 +34,16 @@ def comprobar_eliminacion(user, cap):
     if any(getattr(cap, relacion).exists() and not user.has_perm(permiso)
            for relacion, permiso in DEPENDIENTES_CAPACITACION):
         raise DependientesSinPermiso(MENSAJE_DEPENDIENTES)
+
+
+def anotar_eliminable(capacitaciones, user):
+    """Anota `eliminable`: si se ofrece «Eliminar». Exige todos los permisos de borrado y que no haya
+    inscripciones. No depende de si hay gastos, encuestas o evidencias: lo revelaría a quien no puede
+    verlos. El servidor decide al borrar con `comprobar_eliminacion`, que no cambia."""
+    permisos = ['capacitaciones.delete_capacitacion', *(permiso for _, permiso in DEPENDIENTES_CAPACITACION)]
+    if not user.has_perms(permisos):
+        return capacitaciones.annotate(eliminable=Value(False, output_field=BooleanField()))
+    return capacitaciones.annotate(eliminable=~Exists(Participacion.objects.filter(capacitacion=OuterRef('pk'))))
 
 
 def validar_cambio_proyecto(guardada, proyecto_id, user):

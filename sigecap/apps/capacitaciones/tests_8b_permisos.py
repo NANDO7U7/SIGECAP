@@ -74,7 +74,8 @@ class ParticipacionDesdePifTests(AltasIndirectasBase):
     def test_con_add_participacion_inscribe(self):
         for nombre, user in (
             ('individual', usuario('p_alta', 'capacitaciones.change_capacitacion', 'capacitaciones.add_participacion')),
-            ('coordinador', usuario('p_coord', grupo='Coordinador de capacitación')),
+            ('coordinador que además edita', usuario('p_coord', 'capacitaciones.change_capacitacion',
+                                                     grupo='Coordinador de capacitación')),
         ):
             with self.subTest(nombre):
                 Participacion.objects.filter(persona=self.persona).delete()

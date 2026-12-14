@@ -41,8 +41,8 @@ from .entrada_pif import (
     CAMPOS_MONTOS_ENTRADA_PIF, ConflictoEdicion, horas as horas_pif, leer_cuerpo, validar_entrada_pif,
 )
 from .reglas import (
-    MENSAJE_DEPENDIENTES, MENSAJE_HISTORIAL, ConHistorial, DependientesSinPermiso, comprobar_eliminacion,
-    inscripciones_vigentes, validar_cambio_proyecto,
+    MENSAJE_DEPENDIENTES, MENSAJE_HISTORIAL, ConHistorial, DependientesSinPermiso, anotar_eliminable,
+    comprobar_eliminacion, inscripciones_vigentes, validar_cambio_proyecto,
 )
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
@@ -73,7 +73,8 @@ def lista_capacitaciones(request):
     # Un id mal formado se ignora (lista sin ese filtro) en lugar de provocar un 500.
     ids, parametros = filtros_por_id(request, area=AreaFormacion, facultad=Facultad)
     area_filtro, facultad_filtro = ids['area'], ids['facultad']
-    solo_evidencias_pendientes = request.GET.get('evidencias_pendientes', '')
+    ver_evidencias = request.user.has_perm('capacitaciones.view_evidencia')
+    solo_evidencias_pendientes = request.GET.get('evidencias_pendientes', '') if ver_evidencias else ''
 
     # Inscritos y evidencias van en la misma consulta (antes: un COUNT por fila en la plantilla),
     # como subconsultas que PostgreSQL evalúa solo para las filas de la página (apps/core/consultas.py).
@@ -110,7 +111,8 @@ def lista_capacitaciones(request):
     facultades = Facultad.objects.filter(activo=True)
 
     # Conteo de capacitaciones con evidencias pendientes
-    total_evidencias_pendientes = Capacitacion.objects.filter(evidencias_pendientes).count()
+    total_evidencias_pendientes = (
+        Capacitacion.objects.filter(evidencias_pendientes).count() if ver_evidencias else 0)
 
     pagina = paginar(request, capacitaciones, parametros=parametros)
 
@@ -222,10 +224,10 @@ def detalle_capacitacion(request, pk):
     Ficha de detalle integral de una capacitación: participantes, evidencias, finanzas, QR y encuestas.
     """
     capacitacion = get_object_or_404(
-        proyectos_sin_montos(
+        anotar_eliminable(proyectos_sin_montos(
             Capacitacion.objects.select_related('area_formacion', 'tipo_modalidad', 'proveedor', 'proyecto'),
             request.user, 'proyecto__',
-        ),
+        ), request.user),
         pk=pk
     )
     participaciones = list(capacitacion.participaciones.select_related('persona', 'persona__facultad', 'revision_por'))
@@ -233,14 +235,25 @@ def detalle_capacitacion(request, pk):
         part.persona.facultad.nombre if part.persona.facultad else 'Sin asignar'
         for part in participaciones
     })
-    evidencias = capacitacion.evidencias.all()
+    # Sin view_evidencia no se envían ni los nombres de los archivos.
+    evidencias = (capacitacion.evidencias.all() if request.user.has_perm('capacitaciones.view_evidencia')
+                  else capacitacion.evidencias.none())
     # Sin permiso de montos no se consultan los gastos.
     ver_montos = puede_ver_montos(request.user)
     gastos = capacitacion.gastos.all() if ver_montos else capacitacion.gastos.none()
-    personas_disponibles = Persona.objects.filter(activo=True).exclude(participaciones__capacitacion=capacitacion)
+    # El selector lleva el padrón: solo para quien puede inscribir y consultarlo. Registro de
+    # asistencia inscribe escribiendo el código en el registro QR.
+    puede_inscribir = request.user.has_perms(['capacitaciones.add_participacion', 'personas.view_persona'])
+    personas_disponibles = (
+        Persona.objects.filter(activo=True).exclude(participaciones__capacitacion=capacitacion)
+        if puede_inscribir else Persona.objects.none()
+    )
     
     # Encuestas de Satisfacción
-    encuestas = capacitacion.encuestas.select_related('participante').all()
+    # Los promedios son para todos; los comentarios individuales, solo con view_encuestasatisfaccion.
+    encuestas = capacitacion.encuestas.select_related('participante')
+    if not request.user.has_perm('capacitaciones.view_encuestasatisfaccion'):
+        encuestas = encuestas.none()
     resumen = resumen_encuestas(capacitacion.encuestas.all())
     total_encuestas = resumen['total']
 
@@ -278,6 +291,7 @@ def detalle_capacitacion(request, pk):
         'gastos': gastos,
         'puede_ver_montos': ver_montos,
         'personas_disponibles': personas_disponibles,
+        'puede_inscribir': puede_inscribir,
         'encuestas': encuestas,
         'total_encuestas': total_encuestas,
         'avg_claridad': round(avg_claridad, 1),
@@ -656,7 +670,7 @@ def responder_encuesta(request, pk):
                 )
             messages.success(request, "¡Muchas gracias! Tu evaluación y retroalimentación han sido registradas exitosamente.")
             
-            if docente:
+            if docente and request.user.has_perm('personas.view_persona'):
                 return redirect(f'/personas/portal/?docente={docente.id}')
             return redirect('capacitaciones:detalle', pk=capacitacion.id)
         except ValueError:
@@ -848,7 +862,7 @@ def sistema_gestion_view(request):
     """
     ver_montos = puede_ver_montos(request.user)
     anio = anio_consola_pif(request)
-    caps = consulta_capacitaciones_pif(incluir_montos=ver_montos)
+    caps = anotar_eliminable(consulta_capacitaciones_pif(incluir_montos=ver_montos), request.user)
     if anio is not None:
         # El filtro va en el servidor, antes de serializar: el navegador solo recibe ese año.
         # Django traduce __year a un rango de fechas, que aprovecha cap_fecha_inicio_idx.
@@ -859,7 +873,8 @@ def sistema_gestion_view(request):
         reverse=True,
     )
 
-    serialized_caps = [serialize_capacitacion_pif(c, incluir_montos=ver_montos) for c in caps]
+    serialized_caps = [
+        {**serialize_capacitacion_pif(c, incluir_montos=ver_montos), 'eliminable': c.eliminable} for c in caps]
 
     # Presupuesto aprobado por proyecto: también es un monto. Van los activos y los inactivos
     # que usan los eventos mostrados, con su presupuesto real (D13). Un presupuesto no
@@ -1036,7 +1051,10 @@ def guardar_capacitacion_pif_api(request):
         cap = _guardar_capacitacion_pif(request, data, entrada, cap)
     except ValidationError as error:
         return _respuesta_invalida(error)
-    return JsonResponse({'status': 'success', 'data': serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user)), 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
+    datos = serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user))
+    datos['eliminable'] = anotar_eliminable(
+        Capacitacion.objects.filter(pk=cap.pk), request.user).values_list('eliminable', flat=True).get()
+    return JsonResponse({'status': 'success', 'data': datos, 'message': f'Capacitación "{cap.nombre}" guardada exitosamente.'})
 
 
 def _montos_guardados_pif(cap_id):

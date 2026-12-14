@@ -565,6 +565,9 @@ def matriz_docente_view(request):
         'query': query,
         'total_docentes': docentes.count(),
         'total_competencias': competencias.count(),
+        # Alta y modificación son permisos distintos (D8): cada celda exige el suyo.
+        'puede_matricular': request.user.has_perm('personas.add_matriculamatrizdocente'),
+        'puede_cambiar_matricula': request.user.has_perm('personas.change_matriculamatrizdocente'),
     }
     return render(request, 'personas/matriz_docente.html', context)
 
@@ -582,7 +585,7 @@ ESTADOS_MATRICULA = {clave for clave, _ in MatriculaMatrizDocente.ESTADOS}
 
 
 def _datos_matricula(post):
-    """Valida el POST de la matrícula. Devuelve (persona, competencia, defaults) o lanza ValidationError."""
+    """Valida el POST de la matrícula. Devuelve (persona, competencia, cambios) o lanza ValidationError."""
     persona_id = post.get('persona_id')
     competencia_id = post.get('competencia_id')
     if not persona_id or not competencia_id:
@@ -594,25 +597,28 @@ def _datos_matricula(post):
         persona = competencia = None
     if persona is None or competencia is None:
         raise ValidationError('El docente o la competencia no existen.')
-    estado = post.get('estado', 'Pendiente')
-    if estado not in ESTADOS_MATRICULA:
-        raise ValidationError('El estado de la matrícula no es válido.')
-    fecha = (post.get('fecha_completado') or '').strip() or None
-    if fecha is not None:
+    # Un campo que el formulario no envía no se toca (en un alta queda el valor del modelo): la
+    # Matriz manda solo lo que el usuario cambió, y así no pisa lo que otra persona corrigió.
+    cambios = {}
+    if 'estado' in post:
+        cambios['estado'] = post['estado']
+        if cambios['estado'] not in ESTADOS_MATRICULA:
+            raise ValidationError('El estado de la matrícula no es válido.')
+    if 'fecha_completado' in post:
+        fecha = post['fecha_completado'].strip()
         try:
-            fecha = date.fromisoformat(fecha)
+            cambios['fecha_completado'] = date.fromisoformat(fecha) if fecha else None
         except ValueError:
             raise ValidationError('La fecha de finalización no es válida (AAAA-MM-DD).') from None
-    especialidad = post.get('nombre_curso_especialidad', '').strip()
-    largo = MatriculaMatrizDocente._meta.get_field('nombre_curso_especialidad').max_length
-    if len(especialidad) > largo:
-        raise ValidationError(f'El nombre del curso admite como máximo {largo} caracteres.')
-    return persona, competencia, {
-        'estado': estado,
-        'fecha_completado': fecha,
-        'nombre_curso_especialidad': especialidad,
-        'observaciones': post.get('observaciones', ''),
-    }
+    if 'nombre_curso_especialidad' in post:
+        # El navegador envía los saltos de línea como \r\n: contarían doble para el máximo.
+        cambios['nombre_curso_especialidad'] = post['nombre_curso_especialidad'].replace('\r\n', '\n').strip()
+        largo = MatriculaMatrizDocente._meta.get_field('nombre_curso_especialidad').max_length
+        if len(cambios['nombre_curso_especialidad']) > largo:
+            raise ValidationError(f'El nombre del curso admite como máximo {largo} caracteres.')
+    if 'observaciones' in post:
+        cambios['observaciones'] = post['observaciones']
+    return persona, competencia, cambios
 
 
 def _guardar_matricula(user, persona, competencia, defaults):

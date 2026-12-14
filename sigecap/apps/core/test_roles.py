@@ -14,6 +14,9 @@ from apps.catalogos.models import AreaFormacion, TipoModalidad
 roles = importlib.import_module('apps.core.migrations.0005_grupos_roles')
 # Tarea 8b (D6 y D8): 0006 añade dos permisos al Coordinador sobre la lista de 0005.
 roles_8b = importlib.import_module('apps.core.migrations.0006_coordinador_eliminar_evidencia_alta_matricula')
+# Tarea 8d: 0008 retira tres permisos al Coordinador.
+roles_8d = importlib.import_module('apps.core.migrations.0008_coordinador_sin_editar_capacitaciones')
+RETIRADOS_8D = {f'capacitaciones.{codename}' for codename in roles_8d.PERMISOS_RETIRADOS}
 
 ADMIN = 'Administrador'
 COORDINADOR = 'Coordinador de capacitación'
@@ -39,7 +42,7 @@ class MigracionGruposTests(TestCase):
         for nombre, esperados in roles.ROLES.items():
             if esperados is not None:
                 if nombre == COORDINADOR:
-                    esperados = [*esperados, *roles_8b.PERMISOS_AGREGADOS]
+                    esperados = {*esperados, *roles_8b.PERMISOS_AGREGADOS} - RETIRADOS_8D
                 with self.subTest(rol=nombre):
                     self.assertEqual(permisos_de(nombre), set(esperados))
 
@@ -174,6 +177,7 @@ class MigracionPermisosCoordinador8bTests(TestCase):
     """core/0006: añade delete_evidencia y add_matriculamatrizdocente al Coordinador (D6, D8)."""
 
     def test_reversion_y_reaplicacion_solo_tocan_los_dos_permisos(self):
+        roles_8d.devolver_permisos(global_apps, None)  # estado de 0007
         ajeno = Group.objects.create(name='Grupo ajeno 8b')
         ajeno.permissions.add(Permission.objects.get(codename='delete_evidencia'))
         antes = {nombre: permisos_de(nombre) for nombre in roles.ROLES}

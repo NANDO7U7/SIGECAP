@@ -12,10 +12,12 @@
     <span>Nuevo Usuario</span>
 </button>
 {% endif %}
+{% if perms.capacitaciones.add_capacitacion %}
 <a href="{% url 'capacitaciones:crear' %}" class="btn btn-secondary">
     <span class="material-symbols-outlined" style="font-size: 18px;">add_circle</span>
     <span>Nueva Capacitación</span>
 </a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -598,10 +600,12 @@
             <span class="material-symbols-outlined" style="color: var(--color-primary);">school</span>
             <span>Control de Capacitaciones y Acciones de Mantenimiento</span>
         </div>
+        {% if perms.capacitaciones.add_capacitacion %}
         <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary" style="padding: 6px 14px; font-size: 13px;">
             <span class="material-symbols-outlined" style="font-size: 16px;">add</span>
             <span>Nueva Capacitación</span>
         </a>
+        {% endif %}
     </div>
 
     <div class="table-responsive">
@@ -637,6 +641,7 @@
                         <span class="badge badge-planificada">{{ cap.num_inscritos }} / {{ cap.cupo_maximo }}</span>
                     </td>
                     <td>
+                        {% if perms.capacitaciones.change_capacitacion %}
                         <form method="POST" action="{% url 'core:cambiar_estado_capacitacion' cap.id %}" style="margin: 0;">
                             {% csrf_token %}
                             <select name="nuevo_estado" onchange="this.form.submit()" style="font-size: 12px; font-weight: 600; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border-light); cursor: pointer;
@@ -650,20 +655,25 @@
                                 <option value="Cancelada" {% if cap.estado == 'Cancelada' %}selected{% endif %}>Cancelada</option>
                             </select>
                         </form>
+                        {% else %}{{ cap.estado }}{% endif %}
                     </td>
                     <td style="text-align: right;">
+                        {% if perms.capacitaciones.change_capacitacion %}
                         <a href="{% url 'capacitaciones:editar' cap.id %}" class="action-btn-sm" style="text-decoration: none;">
                             <span class="material-symbols-outlined" style="font-size: 14px;">edit</span>
                             <span>Editar</span>
                         </a>
+                        {% endif %}
                         <a href="{% url 'capacitaciones:detalle' cap.id %}" class="action-btn-sm" style="text-decoration: none;">
                             <span class="material-symbols-outlined" style="font-size: 14px;">visibility</span>
                             <span>Ficha</span>
                         </a>
+                        {% if cap.eliminable %}
                         <button type="button" class="action-btn-sm action-btn-danger" onclick="confirmarEliminarCapacitacionWeb('{% url 'capacitaciones:eliminar' cap.id %}', '{{ cap.codigo|escapejs }} — {{ cap.nombre|escapejs }}')">
                             <span class="material-symbols-outlined" style="font-size: 14px;">delete</span>
                             <span>Eliminar</span>
                         </button>
+                        {% endif %}
                     </td>
                 </tr>
                 {% empty %}

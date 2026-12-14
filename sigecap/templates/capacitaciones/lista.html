@@ -126,7 +126,7 @@
                     <th>Fechas</th>
                     <th>Inscritos</th>
                     <th>Estado</th>
-                    <th>Evidencias</th>
+                    {% if perms.capacitaciones.view_evidencia %}<th>Evidencias</th>{% endif %}
                     <th>Acciones</th>
                 </tr>
             </thead>
@@ -171,6 +171,7 @@
                             {{ cap.estado }}
                         </span>
                     </td>
+                    {% if perms.capacitaciones.view_evidencia %}
                     <td>
                         {% if cap.estado == 'Finalizada' and cap.num_evidencias == 0 %}
                         <span class="badge badge-cancelada" title="Falta cargar actas, listas o diplomas">
@@ -184,20 +185,27 @@
                         <span style="font-size: 11px; color: var(--text-muted);">En plazo</span>
                         {% endif %}
                     </td>
+                    {% endif %}
                     <td>
                         <div style="display: flex; gap: 4px; align-items: center;">
                             <a href="{% url 'capacitaciones:detalle' cap.id %}" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" title="Ver Ficha Completa">
                                 <span class="material-symbols-outlined" style="font-size: 15px;">visibility</span>
                             </a>
+                            {% if perms.capacitaciones.change_capacitacion %}
                             <a href="{% url 'capacitaciones:editar' cap.id %}" class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;" title="Editar Capacitación">
                                 <span class="material-symbols-outlined" style="font-size: 15px;">edit</span>
                             </a>
+                            {% endif %}
+                            {% if perms.capacitaciones.add_capacitacion %}
                             <a href="{% url 'capacitaciones:duplicar' cap.id %}" class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;" title="Duplicar / Clonar Capacitación">
                                 <span class="material-symbols-outlined" style="font-size: 15px;">content_copy</span>
                             </a>
+                            {% endif %}
+                            {% if perms.capacitaciones.add_participacion %}
                             <a href="{% url 'capacitaciones:qr_asistencia' cap.id %}" target="_blank" class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;" title="Póster QR de Asistencia">
                                 <span class="material-symbols-outlined" style="font-size: 15px;">qr_code_2</span>
                             </a>
+                            {% endif %}
                         </div>
                     </td>
                 </tr>

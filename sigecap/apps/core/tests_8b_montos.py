@@ -19,6 +19,9 @@ from apps.catalogos.models import AreaFormacion, Proveedor, Proyecto, TipoModali
 PRESUPUESTO = Decimal('7777.77')
 CIFRAS = ('7,777.77', '7777.77', '7777,77', '7.777,77')
 
+# El Coordinador no edita capacitaciones desde la 8d: se añade para probar a quien edita sin ver montos.
+EDITAR = ('capacitaciones.change_capacitacion',)
+
 
 def usuario(nombre, *grupos, staff=False, permisos=()):
     user = User.objects.create_user(nombre, is_staff=staff)
@@ -41,11 +44,12 @@ class PresupuestoProyectoTests(TestCase):
             codigo='CAP-8B-1', nombre='Curso 8b', area_formacion=cls.area, tipo_modalidad=cls.modalidad,
             proyecto=cls.proyecto, proveedor=cls.proveedor, horas_duracion=8,
             fecha_inicio=date(2026, 3, 1), fecha_fin=date(2026, 3, 1))
-        cls.coord = usuario('m_coord', 'Coordinador de capacitación')
-        cls.coord_staff = usuario('m_coord_staff', 'Coordinador de capacitación', staff=True)
+        cls.coord = usuario('m_coord', 'Coordinador de capacitación', permisos=EDITAR)
+        cls.coord_staff = usuario('m_coord_staff', 'Coordinador de capacitación', staff=True, permisos=EDITAR)
         cls.staff_catalogo = usuario('m_staff_cat', staff=True, permisos=(
             'catalogos.view_proyecto', 'catalogos.add_proyecto', 'catalogos.change_proyecto'))
-        cls.financiero = usuario('m_fin', 'Coordinador de capacitación', 'Consulta financiera', staff=True)
+        cls.financiero = usuario('m_fin', 'Coordinador de capacitación', 'Consulta financiera', staff=True,
+                                 permisos=EDITAR)
         cls.admin = usuario('m_admin', 'Administrador', staff=True)
         cls.superusuario = User.objects.create_superuser('m_super')
 

@@ -766,10 +766,10 @@
           `<span class="inline-block bg-slate-100 text-slate-700 text-[11px] font-semibold px-2 py-0.5 rounded mr-1 mb-1 border border-slate-200">${escapeHtml(u)}</span>`
         ).join("");
 
-        const accionesHtml = (canEdit() || canDelete()) ? `
+        const accionesHtml = (canEdit() || (canDelete() && c.eliminable)) ? `
           <div class="flex items-center justify-center gap-1.5">
             ${canEdit() ? `<button onclick="openCapacitacionModal('${c.id}')" class="bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 py-1 rounded text-xs font-bold border border-blue-200 transition">Editar</button>` : ""}
-            ${canDelete() ? `<button onclick="deleteCapacitacion('${c.id}')" class="bg-rose-50 hover:bg-rose-100 text-rose-700 px-2.5 py-1 rounded text-xs font-bold border border-rose-200 transition">Eliminar</button>` : ""}
+            ${canDelete() && c.eliminable ? `<button onclick="deleteCapacitacion('${c.id}')" class="bg-rose-50 hover:bg-rose-100 text-rose-700 px-2.5 py-1 rounded text-xs font-bold border border-rose-200 transition">Eliminar</button>` : ""}
           </div>
         ` : `<span class="text-xs text-slate-400 italic">Solo lectura</span>`;
 
@@ -1026,7 +1026,7 @@
 
     function openCapacitacionModal(editId = null) {
       if (editId ? !canEdit() : !canCreate()) {
-        showAlert("Acceso denegado: En el panel del coordinador la edición está deshabilitada (excepto en la sección de Auditoría).", "error");
+        showAlert("Acceso denegado: su usuario no tiene permiso para esta acción.", "error");
         return;
       }
       document.getElementById("formErrorBox").classList.add("hidden");
@@ -1089,7 +1089,7 @@
     async function saveCapacitacion(e) {
       e.preventDefault();
       if (document.getElementById("capId").value ? !canEdit() : !canCreate()) {
-        showAlert("Acceso denegado: En el panel del coordinador la edición está deshabilitada (excepto en la sección de Auditoría).", "error");
+        showAlert("Acceso denegado: su usuario no tiene permiso para esta acción.", "error");
         return;
       }
       const errors = [];

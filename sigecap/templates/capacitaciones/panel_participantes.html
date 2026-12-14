@@ -11,7 +11,7 @@
         <div class="pp-metric-approved"><span class="pp-icon" aria-hidden="true">✓</span><dt>Participantes acreditados</dt><dd>{{ participantes_acreditados }}</dd></div>
         <div class="pp-metric-approved"><span class="pp-icon" aria-hidden="true">◷</span><dt>Horas acreditadas</dt><dd>{{ horas_acreditadas_curso }} <small>h</small></dd></div>
     </dl>
-    {% if perms.capacitaciones.add_participacion %}
+    {% if puede_inscribir %}
     <form class="pp-enrollment" method="post" action="{% url 'capacitaciones:inscribir' capacitacion.pk %}" data-panel-post>
         {% csrf_token %}
         <label data-enhanced hidden>Buscar en el padrón
@@ -69,7 +69,7 @@
                     <input type="hidden" form="aprobar-lote" name="version_{{ part.pk }}" value="{{ part.version_revision }}">
                     {% endif %}
                 </td>
-                <td class="pp-person"><a href="{% url 'personas:ficha' part.persona.pk %}">{{ part.persona.nombre_completo }}</a><small>{{ part.persona.codigo_empleado }}</small></td>
+                <td class="pp-person">{% if perms.personas.view_persona %}<a href="{% url 'personas:ficha' part.persona.pk %}">{{ part.persona.nombre_completo }}</a>{% else %}{{ part.persona.nombre_completo }}{% endif %}<small>{{ part.persona.codigo_empleado }}</small></td>
                 <td class="pp-faculty">{{ part.persona.facultad.nombre|default:"Sin asignar" }}</td>
                 <td class="pp-number" data-column="Nota">{{ part.calificacion|default_if_none:"—" }}</td>
                 <td class="pp-number" data-column="Programadas">{{ capacitacion.horas_duracion }} h</td>

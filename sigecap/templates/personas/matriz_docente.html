@@ -5,10 +5,12 @@
 {% block page_subtitle %}Seguimiento al Plan Integral de Formación y Trayectoria de Competencias por Docente{% endblock %}
 
 {% block header_buttons %}
+{% if perms.personas.view_persona %}
 <a href="{% url 'personas:lista' %}" class="btn btn-outline">
     <span class="material-symbols-outlined">badge</span>
     <span>Padrón General</span>
 </a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -60,14 +62,18 @@
     </div>
 
     <div style="display: flex; gap: 8px;">
+        {% if perms.personas.add_persona %}
         <a href="{% url 'personas:crear' %}" class="btn btn-secondary" style="font-size: 12px; padding: 6px 14px;">
             <span class="material-symbols-outlined" style="font-size: 16px;">person_add</span>
             <span>+ Nuevo Docente</span>
         </a>
-        <button type="button" class="btn btn-primary" onclick="abrirModalMatricula('', '', 'Pendiente', '')" style="font-size: 12px; padding: 6px 14px;">
+        {% endif %}
+        {% if puede_matricular and puede_cambiar_matricula %}
+        <button type="button" class="btn btn-primary" onclick="abrirModalMatricula('', '')" style="font-size: 12px; padding: 6px 14px;">
             <span class="material-symbols-outlined" style="font-size: 16px;">edit_calendar</span>
             <span>Registrar / Actualizar Matrícula</span>
         </button>
+        {% endif %}
     </div>
 </div>
 
@@ -99,9 +105,11 @@
                 <tr>
                     <!-- Columna fija Docente -->
                     <td style="position: sticky; left: 0; z-index: 20; background: #ffffff; box-shadow: 2px 0 5px rgba(0,0,0,0.05);">
+                        {% if perms.personas.view_persona %}
                         <a href="{% url 'personas:ficha' fila.docente.id %}" style="font-weight: 700; color: var(--color-primary); text-decoration: none;">
                             {{ fila.docente.nombre_completo }}
                         </a>
+                        {% else %}<strong>{{ fila.docente.nombre_completo }}</strong>{% endif %}
                         <br><small style="color: var(--text-muted); font-size: 10px;">{{ fila.docente.codigo_empleado }}</small>
                     </td>
                     <td>{{ fila.docente.facultad.codigo|default:"-" }}</td>
@@ -121,25 +129,25 @@
                     <td style="text-align: center; border-left: 1px solid var(--border-subtle); padding: 8px 6px;">
                         {% if celda.matricula %}
                             {% if celda.matricula.estado == 'Aprobado' %}
-                                <div style="cursor: pointer;" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Aprobado', '{{ celda.matricula.fecha_completado|date:'Y-m-d' }}')" title="Aprobado el {{ celda.matricula.fecha_completado|date:'d/m/Y'|default:'S/F' }}">
+                                <div style="{% if puede_cambiar_matricula %}cursor: pointer;{% endif %}" {% if puede_cambiar_matricula %}data-matricula="{{ fila.docente.id }}|{{ celda.competencia.id }}" data-estado="{{ celda.matricula.estado }}" data-fecha="{{ celda.matricula.fecha_completado|date:'Y-m-d' }}" data-especialidad="{{ celda.matricula.nombre_curso_especialidad|default_if_none:'' }}" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}')"{% endif %} title="Aprobado el {{ celda.matricula.fecha_completado|date:'d/m/Y'|default:'S/F' }}">
                                     <span class="badge badge-finalizada" style="font-size: 10px; padding: 2px 6px;">
                                         ✓ {% if celda.matricula.fecha_completado %}{{ celda.matricula.fecha_completado|date:"d/m/y" }}{% else %}Completado{% endif %}
                                     </span>
                                 </div>
                             {% elif celda.matricula.estado == 'En Curso' %}
-                                <div style="cursor: pointer;" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'En Curso', '')" title="En Curso">
+                                <div style="{% if puede_cambiar_matricula %}cursor: pointer;{% endif %}" {% if puede_cambiar_matricula %}data-matricula="{{ fila.docente.id }}|{{ celda.competencia.id }}" data-estado="{{ celda.matricula.estado }}" data-fecha="{{ celda.matricula.fecha_completado|date:'Y-m-d' }}" data-especialidad="{{ celda.matricula.nombre_curso_especialidad|default_if_none:'' }}" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}')"{% endif %} title="En Curso">
                                     <span class="badge badge-en-curso" style="font-size: 10px; padding: 2px 6px;">
                                         En Curso
                                     </span>
                                 </div>
                             {% else %}
-                                <div style="cursor: pointer; color: var(--text-muted);" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Pendiente', '')" title="Pendiente">
+                                <div style="{% if puede_cambiar_matricula %}cursor: pointer;{% endif %} color: var(--text-muted);" {% if puede_cambiar_matricula %}data-matricula="{{ fila.docente.id }}|{{ celda.competencia.id }}" data-estado="{{ celda.matricula.estado }}" data-fecha="{{ celda.matricula.fecha_completado|date:'Y-m-d' }}" data-especialidad="{{ celda.matricula.nombre_curso_especialidad|default_if_none:'' }}" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}')"{% endif %} title="Pendiente">
                                     -
                                 </div>
                             {% endif %}
                         {% else %}
-                            <div style="cursor: pointer; color: #cbd5e1;" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Pendiente', '')" title="Clic para matricular o registrar">
-                                <span class="material-symbols-outlined" style="font-size: 14px;">add</span>
+                            <div style="{% if puede_matricular %}cursor: pointer;{% endif %} color: #cbd5e1;" {% if puede_matricular %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}')"{% endif %} title="{% if puede_matricular %}Clic para matricular o registrar{% else %}Sin matrícula{% endif %}">
+                                {% if puede_matricular %}<span class="material-symbols-outlined" style="font-size: 14px;">add</span>{% else %}-{% endif %}
                             </div>
                         {% endif %}
                     </td>
@@ -158,6 +166,7 @@
 </div>
 
 <!-- Modal Flotante para Registrar/Actualizar Matrícula -->
+{% if puede_matricular or puede_cambiar_matricula %}
 <div id="modalMatricula" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); z-index: 100; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: var(--radius-lg); width: 90%; max-width: 520px; padding: 28px; box-shadow: var(--shadow-lg);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
@@ -168,12 +177,12 @@
             <button type="button" onclick="cerrarModalMatricula()" style="border: none; background: none; cursor: pointer; font-size: 20px; color: var(--text-muted);">&times;</button>
         </div>
 
-        <form method="POST" action="{% url 'personas:matricular_docente_matriz' %}">
+        <form method="POST" action="{% url 'personas:matricular_docente_matriz' %}" onsubmit="enviarSoloCambios()">
             {% csrf_token %}
             
             <div class="form-group" style="margin-bottom: 14px;">
                 <label>Docente:</label>
-                <select name="persona_id" id="modal_persona_id" required class="form-control">
+                <select name="persona_id" id="modal_persona_id" onchange="cargarMatricula()" required class="form-control">
                     <option value="">-- Seleccionar Docente --</option>
                     {% for fila in matriz_filas %}
                     <option value="{{ fila.docente.id }}">{{ fila.docente.nombre_completo }} ({{ fila.docente.codigo_empleado }})</option>
@@ -183,7 +192,7 @@
 
             <div class="form-group" style="margin-bottom: 14px;">
                 <label>Curso / Competencia del Plan Integral:</label>
-                <select name="competencia_id" id="modal_competencia_id" required class="form-control">
+                <select name="competencia_id" id="modal_competencia_id" onchange="cargarMatricula()" required class="form-control">
                     <option value="">-- Seleccionar Curso / Competencia --</option>
                     {% for comp in competencias %}
                     <option value="{{ comp.id }}">{{ comp.categoria }}: {{ comp.nombre }}</option>
@@ -206,8 +215,10 @@
             </div>
 
             <div class="form-group" style="margin-bottom: 18px;">
-                <label>Observaciones o Nombre de Especialidad:</label>
-                <input type="text" name="nombre_curso_especialidad" id="modal_especialidad" class="form-control" placeholder="Ej. Taller Internacional SQL para Análisis de Datos">
+                <label for="modal_especialidad">Observaciones o Nombre de Especialidad:</label>
+                {% comment %} De varias líneas: un campo de una sola uniría los textos que ya tienen saltos de línea.
+                   Sin maxlength: recortaría en silencio lo pegado; el servidor avisa si sobra texto. {% endcomment %}
+                <textarea name="nombre_curso_especialidad" id="modal_especialidad" class="form-control" rows="3" style="font-family: inherit;" placeholder="Ej. Taller Internacional SQL para Análisis de Datos"></textarea>
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 10px;">
@@ -220,20 +231,54 @@
         </form>
     </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
 <script>
-function abrirModalMatricula(personaId, compId, estado, fecha) {
+// Desde una celda, el docente y la competencia quedan fijos: el permiso se comprobó para esa celda.
+function abrirModalMatricula(personaId, compId) {
+    for (const [id, valor] of [['modal_persona_id', personaId], ['modal_competencia_id', compId]]) {
+        const selector = document.getElementById(id);
+        selector.value = valor;
+        for (const opcion of selector.options) opcion.disabled = Boolean(valor) && opcion.value !== valor;
+    }
+    cargarMatricula();
     document.getElementById('modalMatricula').style.display = 'flex';
-    if (personaId) document.getElementById('modal_persona_id').value = personaId;
-    if (compId) document.getElementById('modal_competencia_id').value = compId;
-    if (estado) document.getElementById('modal_estado').value = estado;
-    if (fecha) document.getElementById('modal_fecha').value = fecha;
+}
+
+// Muestra lo ya guardado y recuerda el valor inicial de cada campo.
+function cargarMatricula() {
+    const clave = document.getElementById('modal_persona_id').value + '|' + document.getElementById('modal_competencia_id').value;
+    const celda = document.querySelector(`[data-matricula="${clave}"]`);
+    for (const [id, valor] of [
+        ['modal_estado', celda ? celda.dataset.estado : 'Pendiente'],
+        ['modal_fecha', celda ? celda.dataset.fecha : ''],
+        ['modal_especialidad', celda ? celda.dataset.especialidad : ''],
+    ]) {
+        const campo = document.getElementById(id);
+        campo.disabled = false;
+        campo.value = valor;
+        campo.dataset.inicial = campo.value;
+    }
+}
+
+// Un campo deshabilitado no se envía y el servidor lo conserva: guardar el estado no pisa la fecha
+// ni la especialidad, aunque otra persona las haya corregido con esta página abierta.
+function enviarSoloCambios() {
+    for (const id of ['modal_estado', 'modal_fecha', 'modal_especialidad']) {
+        const campo = document.getElementById(id);
+        campo.disabled = campo.value === campo.dataset.inicial;
+    }
 }
 
 function cerrarModalMatricula() {
     document.getElementById('modalMatricula').style.display = 'none';
 }
+
+// Al volver atrás, el navegador puede restaurar el formulario con campos deshabilitados.
+window.addEventListener('pageshow', evento => {
+    if (evento.persisted && document.getElementById('modalMatricula')) cerrarModalMatricula();
+});
 </script>
 {% endblock %}

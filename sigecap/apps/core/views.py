@@ -11,6 +11,7 @@ from django.db.models.functions import ExtractMonth
 from django.utils import timezone
 from django.http import JsonResponse
 from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSatisfaccion
+from apps.capacitaciones.reglas import anotar_eliminable
 from apps.personas.models import Persona
 from apps.catalogos.codigos_proyecto import esperar_turno_de_alta, validar_codigo_nuevo
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
@@ -145,6 +146,7 @@ def panel_administracion_view(request):
     capacitaciones = Capacitacion.objects.select_related(
         'area_formacion', 'tipo_modalidad', 'proveedor'
     ).annotate(num_inscritos=Count('participaciones')).order_by('-fecha_inicio')
+    capacitaciones = anotar_eliminable(capacitaciones, request.user)
     if not allowed_tabs['capacitaciones']:
         capacitaciones = capacitaciones.none()
     auditorias = (AuditLog.objects.all() if allowed_tabs['auditoria'] else AuditLog.objects.none()).select_related('usuario').order_by('-fecha_hora')[:100]

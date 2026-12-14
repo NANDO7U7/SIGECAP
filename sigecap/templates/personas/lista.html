@@ -50,10 +50,12 @@
             <span class="material-symbols-outlined" style="color: var(--color-primary);">badge</span>
             <span>Personal Registrado ({{ page_obj.paginator.count }})</span>
         </div>
+        {% if perms.personas.add_persona %}
         <a href="{% url 'personas:crear' %}" class="btn btn-primary btn-sm">
             <span class="material-symbols-outlined" style="font-size: 16px;">person_add</span>
             <span>Nuevo Docente / Personal</span>
         </a>
+        {% endif %}
     </div>
 
     <div class="table-responsive">
