@@ -11,7 +11,9 @@ from django.urls import reverse
 
 from apps.capacitaciones.models import Capacitacion
 from apps.capacitaciones.services.excel_pif import ENCABEZADOS_REGISTRO
+from apps.core.tests_codigos_postgres import esperar_backend_bloqueado
 
+from .codigos_proyecto import esperar_turno_de_alta
 from .facultades import BuscadorFacultades
 from .models import AreaFormacion, Facultad, Proveedor, TipoModalidad
 from .tests_facultades_por_nombre import fila, libro
@@ -34,6 +36,17 @@ class AltasSimultaneasTests(TransactionTestCase):
         with ThreadPoolExecutor(len(acciones)) as hilos:
             return list(hilos.map(ejecutar, acciones))
 
+    def otro_espera(self, pid):
+        # Desde otra conexión: dentro de una transacción pg_stat_activity no se actualiza.
+        def mirar():
+            try:
+                return esperar_backend_bloqueado(pid)
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(1) as hilo:
+            return hilo.submit(mirar).result()
+
     def cliente(self):
         cliente = Client()
         cliente.force_login(User.objects.get_or_create(
@@ -51,6 +64,42 @@ class AltasSimultaneasTests(TransactionTestCase):
             uno, dos = self.a_la_vez(lambda: alta(NOMBRES), lambda: alta(NOMBRES[::-1]))
             self.assertEqual(uno, dos)
             self.assertCountEqual(Facultad.objects.values_list('nombre', flat=True), NOMBRES)
+
+    def test_renombrar_espera_a_quien_esta_asignando_o_editando(self):
+        norte, sur = 'Facultad de Norte', 'Facultad de Sur'
+        facultad = Facultad.objects.create(codigo='FN', nombre=norte)
+        editar = reverse('core:catalogo_crud', args=['facultad', 'editar'])
+        clientes = self.cliente(), self.cliente()
+
+        def renombrar(cliente, nombre):
+            try:
+                cliente.post(editar, {'id': facultad.pk, 'codigo': 'FN', 'nombre': nombre, 'activo': 'on'})
+            finally:
+                connection.close()
+
+        # Mientras se asigna «Norte», el cambio de nombre espera.
+        with transaction.atomic():
+            self.assertEqual(BuscadorFacultades().obtener(norte), facultad)
+            hilo = threading.Thread(target=renombrar, args=(clientes[0], sur))
+            hilo.start()
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT pg_backend_pid()')
+                pid = cursor.fetchone()[0]
+            self.assertTrue(self.otro_espera(pid))
+            self.assertEqual(Facultad.objects.get().nombre, norte)
+        hilo.join(15)
+        self.assertEqual(Facultad.objects.get().nombre, sur)
+
+        # Quien guarda después con el nombre anterior no deja dos «Norte».
+        with transaction.atomic():
+            esperar_turno_de_alta()
+            hilo = threading.Thread(target=renombrar, args=(clientes[1], sur))
+            hilo.start()
+            self.assertTrue(self.otro_espera(pid))
+            Facultad.objects.filter(pk=facultad.pk).update(nombre=norte)
+            Facultad.objects.create(codigo='FS', nombre=sur)
+        hilo.join(15)
+        self.assertCountEqual(Facultad.objects.values_list('nombre', flat=True), [norte, sur])
 
     def test_consola_excel_y_panel_a_la_vez(self):
         consola, excel, panel = self.cliente(), self.cliente(), self.cliente()

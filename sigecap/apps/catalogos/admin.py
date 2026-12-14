@@ -26,6 +26,12 @@ class FacultadForm(forms.ModelForm):
 @admin.register(Facultad)
 class FacultadAdmin(admin.ModelAdmin):
     form = FacultadForm
+
+    def get_object(self, request, object_id, from_field=None):
+        if request.method == 'POST' and transaction.get_connection().in_atomic_block:
+            esperar_turno_de_alta()  # se compara con el nombre vigente
+        return super().get_object(request, object_id, from_field)
+
     list_display = ('codigo', 'nombre', 'activo', 'created_at')
     list_filter = ('activo',)
     search_fields = ('codigo', 'nombre', 'descripcion')

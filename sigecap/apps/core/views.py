@@ -233,16 +233,16 @@ def catalogo_crud_view(request, modelo, accion):
                     messages.success(request, f"Facultad '{nombre}' creada exitosamente.")
             elif accion == 'editar':
                 obj_id = request.POST.get('id')
-                obj = get_object_or_404(Facultad, pk=obj_id)
-                nombre = request.POST.get('nombre', obj.nombre).strip()
-                nombre_cambia = nombre != obj.nombre  # una repetida anterior se puede seguir editando
-                obj.codigo = request.POST.get('codigo', obj.codigo).strip()
-                obj.nombre = nombre
-                obj.descripcion = request.POST.get('descripcion', '').strip()
-                obj.activo = request.POST.get('activo') == 'on'
                 with transaction.atomic():
-                    if nombre_cambia:
+                    esperar_turno_de_alta()  # se compara con el nombre vigente, no con uno leído antes
+                    obj = get_object_or_404(Facultad, pk=obj_id)
+                    nombre = request.POST.get('nombre', obj.nombre).strip()
+                    if nombre != obj.nombre:  # una repetida anterior se puede seguir editando
                         validar_nombre_nuevo(nombre, obj.pk)
+                    obj.codigo = request.POST.get('codigo', obj.codigo).strip()
+                    obj.nombre = nombre
+                    obj.descripcion = request.POST.get('descripcion', '').strip()
+                    obj.activo = request.POST.get('activo') == 'on'
                     obj.save()
                 registrar_log(request, 'UPDATE', 'facultades', obj.id, {'codigo': obj.codigo, 'nombre': obj.nombre})
                 messages.success(request, f"Facultad '{obj.nombre}' actualizada correctamente.")

@@ -124,8 +124,10 @@ def _codigo_sugerido(nombre):
 def validar_nombre_nuevo(nombre, excluir_pk=None):
     """Rechaza en el catálogo un nombre que ya tiene otra facultad, aunque cambien tildes o mayúsculas.
 
-    Debe llamarse en la transacción que guarda: el bloqueo dura hasta que termina.
+    Debe llamarse en la transacción que guarda: el bloqueo dura hasta que termina. Con el turno, una
+    facultad tampoco cambia de nombre mientras una importación o la Consola la están asignando.
     """
+    esperar_turno_de_alta()
     bloquear_catalogo(connection, Facultad)
     clave = _clave(nombre)
     for facultad in Facultad.objects.exclude(pk=excluir_pk):
