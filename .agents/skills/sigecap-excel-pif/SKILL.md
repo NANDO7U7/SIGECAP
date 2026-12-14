@@ -22,7 +22,7 @@ Siempre en este orden, **antes de escribir nada en la base de datos**:
   un mensaje genérico ante errores inesperados. Registra el detalle técnico en el log.
 - La vista exige `capacitaciones.add_capacitacion`. Una fila con importes positivos exige también
   `costos.add_gastocapacitacion`. Si falta ese permiso, se revierte toda la importación.
-- Las facultades se reconocen con `obtener_facultad()` (`apps/catalogos/facultades.py`), por el nombre
+- Las facultades se reconocen con `BuscadorFacultades` (`apps/catalogos/facultades.py`), por el nombre
   completo. No busques por las primeras letras: todas empiezan por «Facultad de».
 - Aplica `desanitizar_celda()` al leer texto: quita solo el `'` de protección.
 

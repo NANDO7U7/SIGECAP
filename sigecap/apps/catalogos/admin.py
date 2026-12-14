@@ -8,10 +8,24 @@ from apps.core.montos import monto_guardado, validar_monto
 from apps.core.permissions import CAMPOS_MONTO_PROYECTO, proyectos_sin_montos, puede_editar_montos, puede_ver_montos
 
 from .codigos_proyecto import esperar_turno_de_alta, validar_codigo_nuevo
+from .facultades import validar_nombre_nuevo
 from .models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
+
+class FacultadForm(forms.ModelForm):
+    class Meta:
+        model = Facultad
+        fields = '__all__'
+
+    def clean_nombre(self):
+        nombre = self.cleaned_data['nombre']
+        if 'nombre' in self.changed_data:  # una repetida anterior se puede seguir editando
+            validar_nombre_nuevo(nombre, self.instance.pk)
+        return nombre
+
 
 @admin.register(Facultad)
 class FacultadAdmin(admin.ModelAdmin):
+    form = FacultadForm
     list_display = ('codigo', 'nombre', 'activo', 'created_at')
     list_filter = ('activo',)
     search_fields = ('codigo', 'nombre', 'descripcion')

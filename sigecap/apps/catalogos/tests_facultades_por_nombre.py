@@ -8,7 +8,9 @@ from django.contrib.auth.models import Permission, User
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from openpyxl import Workbook
 
@@ -16,8 +18,18 @@ from apps.capacitaciones.models import Capacitacion
 from apps.capacitaciones.services.excel_pif import ENCABEZADOS_REGISTRO
 from apps.personas.models import Persona
 
-from .facultades import buscar_facultad, obtener_facultad
+from .carga import bloquear_catalogo
+from .facultades import BuscadorFacultades
 from .models import Facultad
+
+
+def buscar_facultad(nombre):
+    return BuscadorFacultades().buscar(nombre)
+
+
+def obtener_facultad(nombre):
+    return BuscadorFacultades().obtener(nombre)
+
 
 UGB = {
     'FCT': 'Facultad de Ciencia y Tecnología', 'FCE': 'Facultad de Ciencias Empresariales',
@@ -116,13 +128,55 @@ class FacultadesPorNombreTests(TestCase):
     def test_lo_escrito_exactamente_manda_sobre_lo_parecido(self):
         sal = Facultad.objects.create(codigo='SAL', nombre='Salud', activo=False)
         Facultad.objects.create(codigo='Sal', nombre='Salinas')
+        Facultad.objects.create(codigo='UN', nombre='Sal')
         sin_tilde = Facultad.objects.create(codigo='T1', nombre='Facultad de Tecnologia', activo=False)
         con_tilde = Facultad.objects.create(codigo='T2', nombre='Facultad de Tecnología')
         self.assertEqual(buscar_facultad('SAL'), sal)
         self.assertEqual(buscar_facultad('Facultad de Tecnologia'), sin_tilde)
         self.assertEqual(buscar_facultad('Facultad de Tecnología'), con_tilde)
-        with self.assertRaises(ValidationError):
-            buscar_facultad('sal')
+        self.assertEqual(buscar_facultad('Sal').codigo, 'UN')
+        for ambigua in ('FACULTAD DE TECNOLOGIA', 'tecnologia'):
+            with self.subTest(ambigua=ambigua), self.assertRaisesMessage(ValidationError, 'es ambigua'):
+                buscar_facultad(ambigua)
+
+    def test_importar_un_nombre_ambiguo_se_rechaza_sin_guardar_nada(self):
+        Facultad.objects.create(codigo='T1', nombre='Facultad de Tecnologia', activo=False)
+        Facultad.objects.create(codigo='T2', nombre='Facultad de Tecnología')
+        response = self.importar(fila('Uno', 'Facultad de Tecnología'), fila('Dos', 'tecnologia'))
+        self.assertContains(response, 'es ambigua', status_code=400)
+        self.assertFalse(Capacitacion.objects.exists())
+
+    def test_consola_respeta_el_nombre_exacto_elegido(self):
+        self.assertEqual(self.importar(fila('Uno', 'Facultad de Norte')).status_code, 200)
+        cap = Capacitacion.objects.get()
+        otra = Facultad.objects.create(codigo='N2', nombre='FACULTAD DE NORTE')
+        response = self.client.post(reverse('capacitaciones:guardar_pif'), {
+            'id': str(cap.pk), 'nombre_evento': 'Uno', 'fecha_inicio': '2026-03-15',
+            'unidades': otra.nombre, 'version': cap.updated_at.isoformat(),
+        }, content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(list(cap.facultades.all()), [otra])
+
+    def test_el_catalogo_no_admite_un_nombre_repetido(self):
+        self.cargar_ugb()
+        self.client.force_login(self.admin)
+        repetido = 'FACULTAD DE CIENCIA Y TECNOLOGIA'
+        fcs = Facultad.objects.get(codigo='FCS')
+        crud = lambda accion: reverse('core:catalogo_crud', args=['facultad', accion])
+        for url, datos in (
+            (crud('crear'), {'codigo': 'X', 'nombre': repetido}),
+            (crud('editar'), {'id': fcs.pk, 'codigo': 'FCS', 'nombre': repetido, 'activo': 'on'}),
+            (reverse('catalogos:administracion'), {'tipo_catalogo': 'facultad', 'codigo': 'X', 'nombre': repetido}),
+            (reverse('admin:catalogos_facultad_add'), {'codigo': 'X', 'nombre': repetido, 'activo': 'on'}),
+        ):
+            with self.subTest(url=url):
+                self.assertContains(self.client.post(url, datos, follow=True), 'Ya existe la facultad')
+        self.assertCountEqual(Facultad.objects.values_list('nombre', flat=True), UGB.values())
+        # Una repetida de antes se puede seguir editando si no cambia el nombre.
+        vieja = Facultad.objects.create(codigo='FACU', nombre=UGB['FCT'])
+        self.client.post(crud('editar'), {'id': vieja.pk, 'codigo': 'VIEJA', 'nombre': vieja.nombre})
+        vieja.refresh_from_db()
+        self.assertEqual((vieja.codigo, vieja.activo), ('VIEJA', False))
 
     def test_editar_el_titulo_en_la_consola_conserva_la_facultad_repetida(self):
         self.assertEqual(self.importar(fila('Uno', UGB['FCT'])).status_code, 200)
@@ -137,18 +191,26 @@ class FacultadesPorNombreTests(TestCase):
         cap.refresh_from_db()
         self.assertEqual((cap.nombre, list(cap.facultades.all())), ('Otro título', [vieja]))
 
-    def test_importar_muchas_filas_busca_cada_facultad_una_vez(self):
-        self.cargar_ugb()
-        with patch('apps.capacitaciones.services.excel_pif.obtener_facultad', wraps=obtener_facultad) as buscar:
-            filas = [fila(f'Evento {n}', f"{UGB['FCT']}\n{UGB['FDRI']}") for n in range(20)]
+    def lecturas(self, filas):
+        with CaptureQueriesContext(connection) as consultas:
             self.assertEqual(self.importar(*filas).status_code, 200)
-        self.assertEqual(buscar.call_count, 2)
+        return sum('FROM "facultades" ORDER BY' in q['sql'] for q in consultas)
 
-    def test_alta_vuelve_a_buscar_despues_de_esperar_el_turno(self):
+    def test_importar_lee_el_catalogo_una_vez_y_otra_si_da_de_alta(self):
+        self.cargar_ugb()
+        self.assertEqual(self.lecturas([fila(f'Evento {n}', UGB['FCT']) for n in range(20)]), 1)
+        self.assertEqual(self.lecturas([fila(f'Nuevo {n}', f'Facultad de Unidad{n}') for n in range(120)]), 2)
+        self.assertEqual(Facultad.objects.filter(nombre__startswith='Facultad de Unidad').count(), 120)
+
+    def test_alta_vuelve_a_leer_despues_de_bloquear_el_catalogo(self):
         # Otro proceso confirma la misma facultad mientras este espera.
         creadas = []
-        otra = lambda: creadas.append(Facultad.objects.create(codigo='FPS', nombre='Facultad de Prueba Sintética'))
-        with patch('apps.catalogos.facultades.esperar_turno_de_alta', side_effect=otra):
+
+        def bloquear(*args):
+            creadas.append(Facultad.objects.create(codigo='FPS', nombre='Facultad de Prueba Sintética'))
+            bloquear_catalogo(*args)
+
+        with patch('apps.catalogos.facultades.bloquear_catalogo', side_effect=bloquear):
             facultad = obtener_facultad('Facultad de Prueba Sintética')
         self.assertEqual([facultad], creadas)
         self.assertEqual(Facultad.objects.count(), 1)

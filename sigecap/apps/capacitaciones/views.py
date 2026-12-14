@@ -46,7 +46,7 @@ from .reglas import (
     comprobar_eliminacion, inscripciones_vigentes, validar_cambio_proyecto,
 )
 from .revision_horas import puede_revisar, puede_ver_historial
-from apps.catalogos.facultades import mismo_nombre, obtener_facultad
+from apps.catalogos.facultades import BuscadorFacultades, texto_limpio
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
@@ -1039,6 +1039,9 @@ def guardar_capacitacion_pif_api(request):
     except ValidationError as error:
         return _respuesta_invalida(error)
 
+    # Mismo orden que la importación de Excel: el turno de altas antes que cualquier otra escritura.
+    buscador = BuscadorFacultades(partial(catalog_get_or_create, request, Facultad))
+
     # An update must refer to an existing event; never fall back to creation.
     cap = None
     if cap_id:
@@ -1050,7 +1053,7 @@ def guardar_capacitacion_pif_api(request):
             return JsonResponse({'status': 'error', 'message': 'Capacitación no válida.'}, status=400)
 
     try:
-        cap = _guardar_capacitacion_pif(request, data, entrada, cap)
+        cap = _guardar_capacitacion_pif(request, data, entrada, cap, buscador)
     except ValidationError as error:
         return _respuesta_invalida(error)
     datos = serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user))
@@ -1132,18 +1135,18 @@ def _gasto_no_removible(rubro):
                            'consola. Elimínelo en la administración de gastos. No se guardó ningún cambio.')
 
 
-def _facultades_pif(request, nombres, cap):
-    """Facultades de los nombres recibidos. Las que el evento ya tiene con ese nombre se conservan,
-    aunque el catálogo tenga otra igual: guardar otro dato no las cambia."""
+def _facultades_pif(buscador, nombres, cap):
+    """Facultades de los nombres recibidos. Las que el evento ya tiene con ese mismo nombre se
+    conservan, aunque el catálogo tenga otra igual: guardar otro dato no las cambia."""
     actuales = list(cap.facultades.all()) if cap else []
     facultades = []
     for nombre in nombres:
-        mismas = [f for f in actuales if f.nombre == nombre] or [f for f in actuales if mismo_nombre(f, nombre)]
-        facultades += mismas or [obtener_facultad(nombre, partial(catalog_get_or_create, request, Facultad))]
+        mismas = [f for f in actuales if texto_limpio(f.nombre) == texto_limpio(nombre)]
+        facultades += mismas or [buscador.obtener(nombre)]
     return facultades
 
 
-def _guardar_capacitacion_pif(request, data, entrada, cap):
+def _guardar_capacitacion_pif(request, data, entrada, cap, buscador):
     """Escrituras de guardar_capacitacion_pif_api sobre una entrada ya validada."""
     proy = resolver_proyecto_pif(request, entrada.codigo_proyecto, cap.proyecto_id if cap else None)
     if cap is not None:
@@ -1171,8 +1174,7 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
         proveedor.pais = localidad
         proveedor.save()
 
-    # Antes de crear la capacitación: un alta de facultad espera el turno del catálogo.
-    fac_objs = _facultades_pif(request, entrada.unidades, cap)
+    fac_objs = _facultades_pif(buscador, entrada.unidades, cap)
 
     horas = horas_pif(data, cap.horas_duracion if cap else 8)
     observaciones = f"{entrada.comentarios} | Horario: {entrada.horario}".strip(" |")

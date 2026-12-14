@@ -2,20 +2,26 @@
 
 Antes se buscaba por las cuatro primeras letras («FACU») y todas las «Facultad de…» acababan en la
 misma. Lo usan la importación de Excel, la Consola PIF y la carga de la Matriz Docente.
+
+Orden de bloqueos: turno de altas, tabla de facultades y después lo demás.
 """
 import re
 import unicodedata
+from itertools import count
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection
 
-from .carga import nombre_normalizado
+from .carga import bloquear_catalogo, nombre_normalizado
 from .codigos_proyecto import esperar_turno_de_alta
 from .models import Facultad
 
 _PREFIJO = re.compile(r'^(?:facultad|unidad) de (?:la |el |los |las )?')
 _SIN_INICIAL = {'a', 'al', 'de', 'del', 'e', 'el', 'en', 'la', 'las', 'los', 'o', 'para', 'por', 'y'}
-INTENTOS = 100
+
+
+def texto_limpio(valor):
+    return ' '.join(str(valor).split())
 
 
 def _clave(texto):
@@ -25,51 +31,87 @@ def _clave(texto):
 
 
 def _preferencia(facultad):
-    """Entre repetidas: primero la activa y la que no tiene un código creado por el fallo anterior."""
+    """Entre nombres idénticos: primero la activa y la que no tiene un código creado por el fallo anterior."""
     codigo = facultad.codigo.upper()
     heredado = codigo in (facultad.nombre[:4].upper(), facultad.nombre[:10].upper().replace(' ', '_'))
     return not facultad.activo, heredado, facultad.created_at, facultad.codigo
 
 
-def _texto(valor):
-    return ' '.join(str(valor).split())
+class _Ficha:
+    def __init__(self, facultad):
+        self.facultad = facultad
+        self.nombre = texto_limpio(facultad.nombre)
+        self.clave = _clave(self.nombre)
+        self.clave_codigo = _clave(facultad.codigo)
+        self.corta = _PREFIJO.sub('', self.clave)
 
 
-def mismo_nombre(facultad, nombre):
-    return nombre_normalizado(facultad.nombre) == nombre_normalizado(nombre)
+class BuscadorFacultades:
+    """Facultad de cada nombre, con el catálogo leído una vez. Úselo dentro de una transacción.
 
-
-def buscar_facultad(nombre):
-    """Facultad con ese nombre, con ese código o con el nombre sin «Facultad de»; None si no está.
-
-    De lo más exacto a lo menos: lo escrito igual que en el catálogo siempre manda.
+    Crearlo espera el turno de altas: hágalo antes de bloquear capacitaciones, proyectos o contadores.
+    `crear` es get_or_create o su variante con permisos.
     """
-    nombre = _texto(nombre)
-    clave = _clave(nombre)
-    if not clave:
+
+    def __init__(self, crear=Facultad.objects.get_or_create):
+        esperar_turno_de_alta()
+        self._crear = crear
+        self._bloqueado = False
+        self._leer()
+
+    def _leer(self):
+        self._fichas = [_Ficha(f) for f in sorted(Facultad.objects.all(), key=_preferencia)]
+        self._resueltas = {}
+
+    def buscar(self, nombre):
+        """De lo más exacto a lo menos; None si no está. Entre varias parecidas no elige: la rechaza."""
+        nombre = texto_limpio(nombre)
+        clave = _clave(nombre)
+        if not clave:
+            return None
+        for ficha in self._fichas:
+            if ficha.nombre == nombre:
+                return ficha.facultad
+        for ficha in self._fichas:
+            if ficha.facultad.codigo == nombre:
+                return ficha.facultad
+        corta = _PREFIJO.sub('', clave)
+        for coincide in (
+            lambda f: f.clave == clave,
+            lambda f: f.clave_codigo == clave,
+            # «Ciencia y Tecnología» por «Facultad de Ciencia y Tecnología», o al revés.
+            lambda f: f.corta == corta and corta in (clave, f.clave),
+        ):
+            fichas = [f for f in self._fichas if coincide(f)]
+            if len({f.nombre for f in fichas}) > 1:
+                opciones = ', '.join(f'«{f.nombre}» ({f.facultad.codigo})' for f in fichas)
+                raise ValidationError(f'La facultad «{nombre}» es ambigua: existen {opciones}. '
+                                      'Escriba el nombre exactamente como está en el catálogo.')
+            if fichas:
+                return fichas[0].facultad
         return None
-    facultades = sorted(Facultad.objects.all(), key=_preferencia)
-    for coincide in (
-        lambda f: _texto(f.nombre) == nombre,
-        lambda f: mismo_nombre(f, nombre),
-        lambda f: _clave(f.nombre) == clave,
-        lambda f: f.codigo == nombre,
-    ):
-        for facultad in facultades:
-            if coincide(facultad):
-                return facultad
-    por_codigo = [f for f in facultades if _clave(f.codigo) == clave]
-    if len(por_codigo) > 1:
-        codigos = ', '.join(f'«{f.codigo}»' for f in por_codigo)
-        raise ValidationError(f'La facultad «{nombre}» es ambigua: existen los códigos {codigos}. '
-                              'Escriba el nombre completo.')
-    if por_codigo:
-        return por_codigo[0]
-    # «Ciencia y Tecnología» por «Facultad de Ciencia y Tecnología», solo si no hay otra posible.
-    corta = _PREFIJO.sub('', clave)
-    parecidas = [f for f in facultades if _PREFIJO.sub('', _clave(f.nombre)) == corta
-                 and corta in (clave, _clave(f.nombre))]
-    return parecidas[0] if len({_clave(f.nombre) for f in parecidas}) == 1 else None
+
+    def obtener(self, nombre):
+        """Facultad del nombre; si no existe la da de alta con un código libre."""
+        nombre = texto_limpio(nombre)
+        if nombre not in self._resueltas:
+            facultad = self.buscar(nombre)
+            if facultad is None and not self._bloqueado:
+                # Nadie más escribe en el catálogo hasta el final de la transacción: se relee y se crea.
+                bloquear_catalogo(connection, Facultad)
+                self._bloqueado = True
+                self._leer()
+                facultad = self.buscar(nombre)
+            self._resueltas[nombre] = facultad or self._alta(nombre)
+        return self._resueltas[nombre]
+
+    def _alta(self, nombre):
+        base = _codigo_sugerido(nombre)
+        ocupados = {ficha.clave_codigo for ficha in self._fichas}
+        codigo = next(c for c in (base if n == 1 else f'{base}-{n}' for n in count(1)) if _clave(c) not in ocupados)
+        facultad, _ = self._crear(codigo=codigo, defaults={'nombre': nombre})
+        self._fichas.append(_Ficha(facultad))
+        return facultad
 
 
 def _codigo_sugerido(nombre):
@@ -79,29 +121,13 @@ def _codigo_sugerido(nombre):
     return (iniciales if len(iniciales) > 1 else ''.join(palabras)[:4] or 'UNIDAD').upper()[:12]
 
 
-def obtener_facultad(nombre, crear=Facultad.objects.get_or_create):
-    """Facultad del nombre; si no existe se da de alta con `crear` (get_or_create o su variante con permisos).
+def validar_nombre_nuevo(nombre, excluir_pk=None):
+    """Rechaza en el catálogo un nombre que ya tiene otra facultad, aunque cambien tildes o mayúsculas.
 
-    Las altas esperan el turno común del catálogo y vuelven a buscar: dos procesos no crean la misma
-    facultad dos veces ni se bloquean entre sí. Llámela antes de pedir el código de una capacitación.
+    Debe llamarse en la transacción que guarda: el bloqueo dura hasta que termina.
     """
-    nombre = _texto(nombre)
-    facultad = buscar_facultad(nombre)
-    if facultad is not None:
-        return facultad
-    with transaction.atomic():
-        esperar_turno_de_alta()
-        facultad = buscar_facultad(nombre)
-        if facultad is not None:
-            return facultad
-        base, clave = _codigo_sugerido(nombre), _clave(nombre)
-        ocupados = {_clave(codigo) for codigo in Facultad.objects.values_list('codigo', flat=True)}
-        for numero in range(1, INTENTOS):
-            codigo = base if numero == 1 else f'{base}-{numero}'
-            if _clave(codigo) in ocupados:
-                continue
-            # El panel y Django Admin no esperan el turno: se comprueba que no sea una recién creada.
-            facultad, creada = crear(codigo=codigo, defaults={'nombre': nombre})
-            if creada or _clave(facultad.nombre) == clave:
-                return facultad
-    raise ValidationError(f'No se pudo asignar un código a «{nombre}». Regístrela en el catálogo de facultades.')
+    bloquear_catalogo(connection, Facultad)
+    clave = _clave(nombre)
+    for facultad in Facultad.objects.exclude(pk=excluir_pk):
+        if _clave(facultad.nombre) == clave:
+            raise ValidationError(f'Ya existe la facultad «{facultad.nombre}» con el código «{facultad.codigo}».')
