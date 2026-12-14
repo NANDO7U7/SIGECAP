@@ -10,7 +10,7 @@ from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
 from django.db.models import Q, Avg, Count, Exists, F, OuterRef, Prefetch, Sum, ProtectedError
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
@@ -46,6 +46,7 @@ from .reglas import (
 )
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
+from apps.personas.formacion import comprobar_inscripcion
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
 from apps.costos.totales import (
@@ -537,6 +538,12 @@ def registrar_asistencia_qr(request, pk):
         ).first()
 
         if persona:
+            if not capacitacion.participaciones.filter(persona=persona).exists():
+                try:
+                    comprobar_inscripcion(persona, capacitacion)
+                except ValidationError as error:
+                    messages.error(request, mensaje_validacion(error))
+                    return redirect('capacitaciones:asistencia_qr', pk=pk)
             part, _ = Participacion.objects.get_or_create(
                 capacitacion=capacitacion,
                 persona=persona,
@@ -604,9 +611,14 @@ def inscribir_participante(request, pk):
                 calificacion = DecimalField(
                     required=False, min_value=0, max_value=100, max_digits=5, decimal_places=2,
                 ).clean(request.POST.get('calificacion'))
+                persona = Persona.objects.filter(pk=persona_id).first()
+                if persona is None:
+                    raise ValidationError('No se pudo inscribir: la persona no existe.')
+                if not capacitacion.participaciones.filter(persona=persona).exists():
+                    comprobar_inscripcion(persona, capacitacion)
                 _, created = Participacion.objects.get_or_create(
                     capacitacion=capacitacion,
-                    persona_id=persona_id,
+                    persona=persona,
                     defaults={'calificacion': calificacion},
                 )
                 if created:
@@ -915,7 +927,6 @@ def sistema_gestion_view(request):
         'anio_seleccionado': anio,
         'anios_disponibles': anios_disponibles,
         'anio_todos': ANIO_TODOS,
-        'motor_catalogo': {'sqlite': 'SQLite', 'postgresql': 'PostgreSQL'}.get(connection.vendor, 'SIGECAP'),
         'areas': areas,
         'facultades': facultades,
         'tipos_modalidad': tipos_modalidad,
@@ -1012,6 +1023,13 @@ def _obtener_o_crear_docente(
     if facultad is not None:
         kwargs['facultad'] = facultad
     return Persona.objects.create(**kwargs), True
+
+
+def inscribir_persona(request, capacitacion, persona):
+    """Inscripción desde la consola o el Excel; la que ya existe se deja igual."""
+    if not persona.activo and not capacitacion.participaciones.filter(persona=persona).exists():
+        comprobar_inscripcion(persona, capacitacion)
+    return record_get_or_create(request, Participacion, capacitacion=capacitacion, persona=persona)
 
 
 def _respuesta_invalida(error):
@@ -1227,10 +1245,10 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
             if not request.user.has_perm('personas.change_persona'):
                 raise PermissionDenied
             persona.cargo_actual = a.puesto
-            persona.save()
+            persona.save(update_fields=['cargo_actual', 'updated_at'])
 
         # Inscribir a alguien nuevo exige add_participacion; una inscripción existente se deja igual.
-        record_get_or_create(request, Participacion, capacitacion=cap, persona=persona)
+        inscribir_persona(request, cap, persona)
 
     if entrada.montos is not None:
         _guardar_gastos_pif(cap, entrada.montos)
@@ -1310,7 +1328,7 @@ def importar_excel_pif_api(request):
         'imported_count': resultado.importadas,
         'skipped_notes': resultado.notas_omitidas,
         'advertencia': resultado.advertencia,
-        'message': f'Se importaron {resultado.importadas} capacitaciones a PostgreSQL exitosamente '
+        'message': f'Se importaron {resultado.importadas} capacitaciones '
                    f'({resultado.notas_omitidas} notas administrativas omitidas).'
                    f'{" " if resultado.advertencia else ""}{resultado.advertencia}'
     })

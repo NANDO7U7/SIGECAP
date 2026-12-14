@@ -6,6 +6,7 @@ from django.db import connections, models, router, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
+from apps.personas.formacion import comprobar_inscripcion
 from apps.personas.models import Persona
 
 
@@ -198,6 +199,12 @@ class Participacion(models.Model):
         default=0,
         verbose_name="Horas Acreditadas"
     )
+
+    def clean(self):
+        super().clean()
+        if self._state.adding and self.persona_id and self.capacitacion_id:
+            comprobar_inscripcion(self.persona, self.capacitacion)
+
     class Revision(models.TextChoices):
         INSCRITO = 'inscrito', 'Inscrito'
         PENDIENTE = 'pendiente', 'Pendiente de aprobación'

@@ -120,3 +120,46 @@ input.form-control, select.form-control { height: 48px; }
   .view-content :is(input, select, textarea) { min-width: 0; max-width: 100%; }
 }
 @media (max-width: 860px) { .view-content .fc .fc-toolbar { flex-wrap: wrap; gap: 10px; } }
+
+/* Docentes, formularios y PIF */
+.pila { display: grid; gap: 24px; }
+.pila > *, .renglon > *, .filtros > * { min-width: 0; }
+.pila h2 { font-size: 20px; margin-bottom: 12px; }
+.filtros { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; margin: 0; }
+.filtros > div { flex: 1 1 180px; }
+.filtros > .filtro-ancho { flex: 2 1 260px; }
+.filtros label { display: block; margin-bottom: 6px; font-size: 15px; font-weight: 600; color: var(--color-primary); }
+.opciones { display: flex; flex-wrap: wrap; gap: 8px; }
+.opciones > * { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border: 0; border-radius: 99px; background: #fff; color: var(--text-primary); font: inherit; font-size: 15px; font-weight: 500; text-decoration: none; cursor: pointer; }
+.opciones > :hover { background: #e3edff; }
+.opciones > [aria-current], .opciones > [aria-pressed="true"] { background: var(--color-secondary); color: #fff; font-weight: 600; }
+.fila small { display: block; }
+.fila-dato { flex: none; text-align: right; }
+.pila .card, .card.formulario { margin: 0; }
+.renglon { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
+.avance, .aviso { background: var(--t); color: var(--c); }
+.avance span, .aviso p { color: var(--text-primary); }
+.avance strong, .aviso strong { font-size: 18px; }
+.aviso { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; }
+.barra-avance { height: 14px; margin-top: 12px; border-radius: 99px; background: #fff; overflow: hidden; }
+.barra-avance i { display: block; height: 100%; border-radius: 99px; background: var(--c); }
+summary { display: flex; align-items: center; min-height: 44px; color: var(--color-primary); font-weight: 600; cursor: pointer; }
+summary::before { content: '+'; width: 24px; font-size: 20px; font-weight: 700; color: var(--color-secondary); }
+details[open] > summary::before { content: '−'; }
+summary::-webkit-details-marker { display: none; }
+details.card { padding-top: 12px; padding-bottom: 12px; }
+details > p, details > form { margin: 8px 0 12px; }
+.datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 16px; margin: 8px 0 12px; }
+.datos dt { font-size: 14px; color: var(--text-muted); }
+.datos dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.formulario { max-width: 920px; display: grid; gap: 24px; }
+.formulario .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 18px; }
+.formulario summary { margin-bottom: 8px; }
+.formulario label small { font-weight: 400; color: var(--text-muted); }
+.formulario-pie { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.form-control[readonly] { background: #eef0f5; }
+.form-control[aria-invalid] { border-color: #a3221a; }
+.error-campo { margin-top: 6px; color: #a3221a; font-size: 14px; font-weight: 500; }
+.form-control { width: 100%; }
+.btn:not(.btn-sm) { font-size: 15px; }
+@media (max-width: 860px) { .fila-dato { text-align: left; } }

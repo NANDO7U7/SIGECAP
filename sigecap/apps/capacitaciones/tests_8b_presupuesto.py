@@ -118,8 +118,8 @@ class PresupuestoConsolaTests(TestCase):
 
     @staticmethod
     def tarjetas(html_proyectos):
-        partes = re.split(r'<div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50">', html_proyectos)
-        return {re.search(r'<span>([^<]+)</span>', parte).group(1).split(' · ')[0]: parte for parte in partes[1:]}
+        partes = html_proyectos.split('<div class="presupuesto">')
+        return {re.search(r'<strong>([^<]+)</strong>', parte).group(1).split(' · ')[0]: parte for parte in partes[1:]}
 
     def test_logica_javascript_por_caso(self):
         html = self.consola(self.admin).content.decode()
@@ -147,7 +147,7 @@ class PresupuestoConsolaTests(TestCase):
 
         cero = tarjetas['PRY-CERO']  # presupuesto real de cero: disponible real, sin porcentaje
         self.assertIn('Monto aprobado: $0.00', cero)
-        self.assertIn('Disponible: -$40.00', cero)
+        self.assertIn('Excedido: $40.00', cero)
         self.assertIn('Invertido: $40.00<', cero)
         self.assertNotIn('%', cero)
 

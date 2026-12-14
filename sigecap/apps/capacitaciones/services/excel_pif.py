@@ -36,12 +36,12 @@ from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, 
 from apps.core.codigos import anio_desde_fecha, siguiente_codigo_capacitacion
 from apps.core.money import USD_EXCEL_FORMAT
 from apps.core.montos import validar_monto
-from apps.core.permissions import catalog_get_or_create, puede_ver_montos, record_get_or_create
+from apps.core.permissions import catalog_get_or_create, puede_ver_montos
 from apps.costos.models import GastoCapacitacion
 from apps.costos.totales import DESCRIPCION_COSTO_PUBLICADO, es_copia_del_costo_publicado
 from apps.personas.models import Persona
 
-from ..models import Capacitacion, Participacion
+from ..models import Capacitacion
 
 EXTENSIONES_PERMITIDAS = ('.xlsx', '.xlsm')
 MAX_TAMANO_ARCHIVO = 15 * 1024 * 1024  # bytes del archivo subido (comprimido)
@@ -436,7 +436,9 @@ def _formulas_sin_resultado(hoja):
 def _importar_hoja_registro(request, wb):
     # Utilidades compartidas con la Consola PIF; se importan aquí para no crear un ciclo
     # con views.py, que a su vez importa este servicio dentro de sus funciones.
-    from apps.capacitaciones.views import _obtener_o_crear_docente, resolver_area_pif, resolver_proyecto_pif
+    from apps.capacitaciones.views import (
+        _obtener_o_crear_docente, inscribir_persona, resolver_area_pif, resolver_proyecto_pif,
+    )
 
     sheet_name = "Registro" if "Registro" in wb.sheetnames else wb.sheetnames[0]
     ws = wb[sheet_name]
@@ -541,7 +543,7 @@ def _importar_hoja_registro(request, wb):
                 cargo_actual=puesto,
             )
             # Alta de inscripción: exige add_participacion; la denegación revierte la importación.
-            record_get_or_create(request, Participacion, capacitacion=cap, persona=persona)
+            inscribir_persona(request, cap, persona)
 
         # D1-D3: celda vacía = sin rubro; cualquier otro valor se valida (sin redondeos ni ceros
         # silenciosos). Un error rechaza la importación completa con un mensaje claro.

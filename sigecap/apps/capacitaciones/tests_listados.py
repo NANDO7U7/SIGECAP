@@ -22,8 +22,8 @@ from .models import Evidencia, Participacion
 # Consultas por petición, constantes (sesión + usuario + permisos + datos de la página).
 # La consola incluye la consulta de años disponibles para el selector ?anio=.
 CONSULTAS_LISTA = 9
-CONSULTAS_CONSOLA_CON_MONTOS = 11
-CONSULTAS_CONSOLA_SIN_MONTOS = 9
+CONSULTAS_CONSOLA_CON_MONTOS = 13  # con facultades y proyectos para el formulario
+CONSULTAS_CONSOLA_SIN_MONTOS = 11
 
 
 class ConsultasConstantesMixin:

@@ -1,81 +1,48 @@
 {% extends 'base.html' %}
 
-{% block title %}Gestión de Matrículas — SIGECAP{% endblock %}
+{% block title %}Registrar docente — SIGECAP{% endblock %}
 {% block page_title %}Registrar docente{% endblock %}
-{% block page_subtitle %}Avance de cada docente en las competencias del Plan Integral de Formación.{% endblock %}
+{% block page_subtitle %}Avance de cada docente en las competencias del PIF.{% endblock %}
 
 {% block header_buttons %}
-{% if perms.personas.view_persona %}
-<a href="{% url 'personas:lista' %}" class="btn btn-outline">
-    <span class="material-symbols-outlined">badge</span>
-    <span>Volver a docentes</span>
-</a>
+{% if puede_matricular and puede_cambiar_matricula %}
+<button type="button" class="btn btn-secondary" onclick="abrirModalMatricula('', '')">Anotar avance</button>
+{% endif %}
+{% if perms.personas.add_persona %}
+<a href="{% url 'personas:crear' %}" class="btn btn-primary">Nuevo docente</a>
 {% endif %}
 {% endblock %}
 
 {% block content %}
-<!-- Filtros y Búsqueda de la Matriz -->
-<div class="card" style="padding: 16px 24px; margin-bottom: 20px;">
-    <form method="GET" style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
-        <div style="flex: 1; min-width: 240px;">
-            <input type="text" name="q" value="{{ query }}" class="form-control" placeholder="Buscar docente por nombre o código...">
-        </div>
-
-        <div style="width: 220px;">
-            <select name="facultad" class="form-control">
-                <option value="">Todas las Facultades</option>
-                {% for f in facultades %}
-                <option value="{{ f.id }}" {% if facultad_filtro == f.id|stringformat:"s" %}selected{% endif %}>{{ f.codigo }} - {{ f.nombre }}</option>
-                {% endfor %}
-            </select>
-        </div>
-
-        <div style="width: 180px;">
-            <select name="contrato" class="form-control">
-                <option value="">Tipo de Contrato</option>
-                <option value="Tiempo Completo" {% if contrato_filtro == 'Tiempo Completo' %}selected{% endif %}>Tiempo Completo</option>
-                <option value="Hora Clase" {% if contrato_filtro == 'Hora Clase' %}selected{% endif %}>Hora Clase</option>
-                <option value="Medio Tiempo" {% if contrato_filtro == 'Medio Tiempo' %}selected{% endif %}>Medio Tiempo</option>
-            </select>
-        </div>
-
-        <button type="submit" class="btn btn-primary" style="padding: 10px 18px;">
-            <span class="material-symbols-outlined" style="font-size: 18px;">filter_alt</span>
-            <span>Filtrar</span>
-        </button>
-
-        {% if query or facultad_filtro or contrato_filtro %}
-        <a href="{% url 'personas:matriz_docente' %}" class="btn btn-outline" style="padding: 10px 14px;">
-            <span class="material-symbols-outlined" style="font-size: 18px;">restart_alt</span>
-        </a>
-        {% endif %}
-    </form>
-</div>
-
-<!-- Leyenda y Acciones de Matrícula -->
-<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
-    <div style="display: flex; gap: 16px; align-items: center; font-size: 12px;">
-        <span style="font-weight: 600; color: var(--text-secondary);">Leyenda de Estados:</span>
-        <span class="badge badge-finalizada"><span class="material-symbols-outlined" style="font-size: 14px;">check</span> Aprobado / Concluido</span>
-        <span class="badge badge-en-curso"><span class="material-symbols-outlined" style="font-size: 14px;">hourglass_top</span> En Curso</span>
-        <span class="badge badge-planificada"><span class="material-symbols-outlined" style="font-size: 14px;">remove</span> Pendiente / No cursado</span>
+<div class="pila">
+<form method="get" class="card filtros">
+    <div class="filtro-ancho">
+        <label for="q">Buscar</label>
+        <input type="search" id="q" name="q" value="{{ query }}" class="form-control" placeholder="Nombre o código">
     </div>
-
-    <div style="display: flex; gap: 8px;">
-        {% if perms.personas.add_persona %}
-        <a href="{% url 'personas:crear' %}" class="btn btn-secondary" style="font-size: 12px; padding: 6px 14px;">
-            <span class="material-symbols-outlined" style="font-size: 16px;">person_add</span>
-            <span>+ Nuevo Docente</span>
-        </a>
-        {% endif %}
-        {% if puede_matricular and puede_cambiar_matricula %}
-        <button type="button" class="btn btn-primary" onclick="abrirModalMatricula('', '')" style="font-size: 12px; padding: 6px 14px;">
-            <span class="material-symbols-outlined" style="font-size: 16px;">edit_calendar</span>
-            <span>Registrar / Actualizar Matrícula</span>
-        </button>
-        {% endif %}
+    <div>
+        <label for="facultad">Facultad</label>
+        <select id="facultad" name="facultad" class="form-control">
+            <option value="">Todas las facultades</option>
+            {% for f in facultades %}
+            <option value="{{ f.id }}" {% if facultad_filtro == f.id|stringformat:"s" %}selected{% endif %}>{{ f.nombre }}</option>
+            {% endfor %}
+        </select>
     </div>
-</div>
+    <div>
+        <label for="contrato">Contrato</label>
+        <select id="contrato" name="contrato" class="form-control">
+            <option value="">Todos</option>
+            <option value="Tiempo Completo" {% if contrato_filtro == 'Tiempo Completo' %}selected{% endif %}>Tiempo Completo</option>
+            <option value="Medio Tiempo" {% if contrato_filtro == 'Medio Tiempo' %}selected{% endif %}>Medio Tiempo</option>
+            <option value="Hora Clase" {% if contrato_filtro == 'Hora Clase' %}selected{% endif %}>Hora Clase</option>
+        </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Buscar</button>
+    {% if query or facultad_filtro or contrato_filtro %}
+    <a href="{% url 'personas:matriz_docente' %}" class="btn btn-outline">Quitar filtros</a>
+    {% endif %}
+</form>
 
 <!-- Tabla Cuadrícula de la Matriz Docente (Estilo Excel Institucional) -->
 <div class="card" style="padding: 0; overflow: hidden;">
@@ -84,13 +51,13 @@
             <thead style="position: sticky; top: 0; z-index: 30; background: #f8fafc;">
                 <tr>
                     <th style="position: sticky; left: 0; z-index: 35; background: #f1f5f9; min-width: 220px; box-shadow: 2px 0 5px rgba(0,0,0,0.05);">
-                        Docente / Colaborador
+                        Docente
                     </th>
                     <th style="min-width: 100px;">Facultad</th>
                     <th style="min-width: 110px;">Contrato</th>
                     <th style="min-width: 110px;">Grado</th>
-                    <th style="min-width: 90px; text-align: center;">% Competencias</th>
-                    <th>Horas acreditadas / meta anual</th>
+                    <th style="min-width: 90px; text-align: center;">Avance</th>
+                    <th>Horas del año</th>
                     
                     {% for comp in competencias %}
                     <th style="min-width: 160px; text-align: center; border-left: 1px solid var(--border-light); background: #f8fafc; font-size: 11px;" title="{{ comp.nombre }} ({{ comp.categoria }})">
@@ -156,7 +123,7 @@
                 {% empty %}
                 <tr>
                     <td colspan="15" style="text-align: center; padding: 36px; color: var(--text-muted);">
-                        No hay docentes registrados en Gestión de Matrículas.
+                        No hay docentes con esos filtros.
                     </td>
                 </tr>
                 {% endfor %}
@@ -165,25 +132,24 @@
     </div>
 </div>
 
+</div>
+
 <!-- Modal Flotante para Registrar/Actualizar Matrícula -->
 {% if puede_matricular or puede_cambiar_matricula %}
 <div id="modalMatricula" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); z-index: 100; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: var(--radius-lg); width: 90%; max-width: 520px; padding: 28px; box-shadow: var(--shadow-lg);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-            <h3 style="color: var(--color-primary); font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 8px;">
-                <span class="material-symbols-outlined" style="color: var(--color-secondary);">edit_note</span>
-                <span>Gestión de Matrículas</span>
-            </h3>
-            <button type="button" onclick="cerrarModalMatricula()" style="border: none; background: none; cursor: pointer; font-size: 20px; color: var(--text-muted);">&times;</button>
+            <h2 style="font-size: 20px;">Anotar avance</h2>
+            <button type="button" onclick="cerrarModalMatricula()" aria-label="Cerrar" style="min-width: 44px; min-height: 44px; border: none; background: none; cursor: pointer; font-size: 20px; color: var(--text-muted);">&times;</button>
         </div>
 
         <form method="POST" action="{% url 'personas:matricular_docente_matriz' %}" onsubmit="enviarSoloCambios()">
             {% csrf_token %}
             
             <div class="form-group" style="margin-bottom: 14px;">
-                <label>Docente:</label>
+                <label for="modal_persona_id">Docente</label>
                 <select name="persona_id" id="modal_persona_id" onchange="cargarMatricula()" required class="form-control">
-                    <option value="">-- Seleccionar Docente --</option>
+                    <option value="">Elige un docente</option>
                     {% for fila in matriz_filas %}
                     <option value="{{ fila.docente.id }}">{{ fila.docente.nombre_completo }} ({{ fila.docente.codigo_empleado }})</option>
                     {% endfor %}
@@ -191,9 +157,9 @@
             </div>
 
             <div class="form-group" style="margin-bottom: 14px;">
-                <label>Curso / Competencia del Plan Integral:</label>
+                <label for="modal_competencia_id">Competencia</label>
                 <select name="competencia_id" id="modal_competencia_id" onchange="cargarMatricula()" required class="form-control">
-                    <option value="">-- Seleccionar Curso / Competencia --</option>
+                    <option value="">Elige una competencia</option>
                     {% for comp in competencias %}
                     <option value="{{ comp.id }}">{{ comp.categoria }}: {{ comp.nombre }}</option>
                     {% endfor %}
@@ -201,21 +167,21 @@
             </div>
 
             <div class="form-group" style="margin-bottom: 14px;">
-                <label>Estado de la Matrícula / Avance:</label>
+                <label for="modal_estado">Estado</label>
                 <select name="estado" id="modal_estado" required class="form-control">
-                    <option value="Aprobado">Aprobado / Completado</option>
+                    <option value="Aprobado">Aprobado</option>
                     <option value="En Curso">En Curso</option>
-                    <option value="Pendiente">Pendiente / No Cursado</option>
+                    <option value="Pendiente">Pendiente</option>
                 </select>
             </div>
 
             <div class="form-group" style="margin-bottom: 14px;">
-                <label>Fecha de Finalización / Título / Diploma:</label>
+                <label for="modal_fecha">Fecha en que terminó</label>
                 <input type="date" name="fecha_completado" id="modal_fecha" class="form-control">
             </div>
 
             <div class="form-group" style="margin-bottom: 18px;">
-                <label for="modal_especialidad">Observaciones o Nombre de Especialidad:</label>
+                <label for="modal_especialidad">Nombre del curso u observaciones</label>
                 {% comment %} De varias líneas: un campo de una sola uniría los textos que ya tienen saltos de línea.
                    Sin maxlength: recortaría en silencio lo pegado; el servidor avisa si sobra texto. {% endcomment %}
                 <textarea name="nombre_curso_especialidad" id="modal_especialidad" class="form-control" rows="3" style="font-family: inherit;" placeholder="Ej. Taller Internacional SQL para Análisis de Datos"></textarea>
@@ -224,8 +190,7 @@
             <div style="display: flex; justify-content: flex-end; gap: 10px;">
                 <button type="button" onclick="cerrarModalMatricula()" class="btn btn-outline">Cancelar</button>
                 <button type="submit" class="btn btn-primary">
-                    <span class="material-symbols-outlined" style="font-size: 16px;">save</span>
-                    <span>Guardar Estado</span>
+                    Guardar
                 </button>
             </div>
         </form>

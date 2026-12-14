@@ -79,7 +79,7 @@ class ListaPersonasPaginacionTests(TestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(len(response.context['personas']), 25)
-        self.assertContains(response, 'Personal Registrado (55)')
+        self.assertEqual(response.context['page_obj'].paginator.count, 55)
         self.assertContains(response, '1–25</strong>')
 
     def test_pagina_2_conserva_los_filtros(self):
@@ -103,7 +103,7 @@ class ListaPersonasPaginacionTests(TestCase):
         response = self.client.get(self.url, {'tipo': 'Docente'})
 
         self.assertEqual(response.context['page_obj'].paginator.count, 35)
-        self.assertContains(response, 'Personal Registrado (35)')
+        self.assertEqual(response.context['page_obj'].paginator.count, 35)
 
     def test_pagina_invalida_y_fuera_de_rango_nunca_404(self):
         for valor, esperada in (('x', 1), ('', 1), ('-5', 1), ('50', 3)):
