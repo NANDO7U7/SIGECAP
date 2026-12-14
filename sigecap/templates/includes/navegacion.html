@@ -1,0 +1,10 @@
+{# Cada enlace solo aparece si la vista destino lo autorizaría (evita enlaces a 403). #}
+<a href="{% url 'core:inicio' %}"{% if NAV_ACTIVO == 'inicio' %} aria-current="page"{% endif %}>Inicio</a>
+{% if perms.capacitaciones.view_capacitacion %}
+<a href="{% url 'core:dashboard' %}" class="nav-ancho"{% if NAV_ACTIVO == 'dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
+<a href="{% url 'capacitaciones:lista_clasica' %}"{% if NAV_ACTIVO == 'capacitaciones' %} aria-current="page"{% endif %}>Capacitaciones</a>
+{% endif %}
+{% if perms.personas.view_persona %}
+<a href="{% url 'personas:lista' %}"{% if NAV_ACTIVO == 'docentes' %} aria-current="page"{% endif %}>Docentes</a>
+{% endif %}
+<a href="{% url 'core:mas' %}"{% if NAV_ACTIVO == 'mas' %} aria-current="page"{% endif %}>Más</a>

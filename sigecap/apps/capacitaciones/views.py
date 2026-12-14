@@ -42,7 +42,7 @@ from .entrada_pif import (
 )
 from .reglas import (
     MENSAJE_DEPENDIENTES, MENSAJE_HISTORIAL, ConHistorial, DependientesSinPermiso, anotar_eliminable,
-    comprobar_eliminacion, inscripciones_vigentes, validar_cambio_proyecto,
+    comprobar_eliminacion, evidencias_pendientes, inscripciones_vigentes, validar_cambio_proyecto,
 )
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
@@ -84,9 +84,14 @@ def lista_capacitaciones(request):
         num_inscritos=contar(Participacion, 'capacitacion', ~Q(estado_asistencia='Cancelado')),
         num_evidencias=contar(Evidencia, 'capacitacion'),
     ).order_by('-fecha_inicio', 'id')
-    # Finalizada y sin ninguna evidencia: NOT EXISTS (anti join), sin contar evidencias.
-    evidencias_pendientes = Q(estado='Finalizada') & ~Exists(
-        Evidencia.objects.filter(capacitacion=OuterRef('pk')))
+    # Desde el inicio se llega con una tarea: la misma lista, con las capacitaciones que le sirven.
+    tarea = request.GET.get('tarea', '')
+    if tarea == 'inscribir' and request.user.has_perm('capacitaciones.add_participacion'):
+        capacitaciones = capacitaciones.exclude(estado='Cancelada')
+    elif tarea == 'evidencias' and request.user.has_perm('capacitaciones.add_evidencia'):
+        capacitaciones = capacitaciones.exclude(estado='Cancelada').filter(fecha_inicio__lte=timezone.localdate())
+    else:
+        tarea = ''
 
     if query:
         capacitaciones = capacitaciones.filter(
@@ -105,14 +110,14 @@ def lista_capacitaciones(request):
         # y DISTINCT obligaría a calcular las subconsultas de todas las filas.
         capacitaciones = capacitaciones.filter(facultades__id=facultad_filtro)
     if solo_evidencias_pendientes == '1':
-        capacitaciones = capacitaciones.filter(evidencias_pendientes)
+        capacitaciones = capacitaciones.filter(evidencias_pendientes())
 
     areas = AreaFormacion.objects.filter(activo=True)
     facultades = Facultad.objects.filter(activo=True)
 
     # Conteo de capacitaciones con evidencias pendientes
     total_evidencias_pendientes = (
-        Capacitacion.objects.filter(evidencias_pendientes).count() if ver_evidencias else 0)
+        Capacitacion.objects.filter(evidencias_pendientes()).count() if ver_evidencias else 0)
 
     pagina = paginar(request, capacitaciones, parametros=parametros)
 
@@ -128,6 +133,10 @@ def lista_capacitaciones(request):
         'facultad_filtro': facultad_filtro,
         'solo_evidencias_pendientes': solo_evidencias_pendientes,
         'total_evidencias_pendientes': total_evidencias_pendientes,
+        'tarea': tarea,
+        'ancla': {'inscribir': '#participantes-panel', 'evidencias': '#evidencias'}.get(tarea, ''),
+        'ver_evidencias': ver_evidencias,
+        'columnas': 10 if ver_evidencias else 9,
     }
     return render(request, 'capacitaciones/lista.html', context)
 

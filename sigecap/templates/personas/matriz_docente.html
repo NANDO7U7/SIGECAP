@@ -1,14 +1,14 @@
 {% extends 'base.html' %}
 
 {% block title %}Gestión de Matrículas — SIGECAP{% endblock %}
-{% block page_title %}Gestión de Matrículas{% endblock %}
-{% block page_subtitle %}Seguimiento al Plan Integral de Formación y Trayectoria de Competencias por Docente{% endblock %}
+{% block page_title %}Registrar docente{% endblock %}
+{% block page_subtitle %}Avance de cada docente en las competencias del Plan Integral de Formación.{% endblock %}
 
 {% block header_buttons %}
 {% if perms.personas.view_persona %}
 <a href="{% url 'personas:lista' %}" class="btn btn-outline">
     <span class="material-symbols-outlined">badge</span>
-    <span>Padrón General</span>
+    <span>Volver a docentes</span>
 </a>
 {% endif %}
 {% endblock %}

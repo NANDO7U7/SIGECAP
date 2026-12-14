@@ -7,29 +7,18 @@
 {% endblock %}
 
 {% block title %}Listado de Capacitaciones — SIGECAP{% endblock %}
-{% block page_title %}Catálogo Maestro de Capacitaciones{% endblock %}
-{% block page_subtitle %}Historial y oferta formativa institucional para docentes y personal administrativo{% endblock %}
+{% block page_title %}{% if tarea == 'evidencias' %}¿De cuál son las evidencias?{% elif tarea and perms.personas.view_persona %}¿A cuál inscribes docentes?{% elif tarea %}¿De cuál registras la asistencia?{% else %}Capacitaciones{% endif %}{% endblock %}
+{% block page_subtitle %}{% if tarea %}Elige la capacitación.{% endif %}{% endblock %}
 
 {% block header_buttons %}
-<a href="{% url 'capacitaciones:sistema_gestion' %}" class="btn btn-secondary">
-    <span class="material-symbols-outlined">analytics</span>
-    <span>Consola PIF · UGB</span>
-</a>
-<a href="{% url 'capacitaciones:calendario' %}" class="btn btn-outline">
-    <span class="material-symbols-outlined">calendar_month</span>
-    <span>Ver Calendario</span>
-</a>
-{% if perms.capacitaciones.add_capacitacion %}
-<a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary">
-    <span class="material-symbols-outlined">add</span>
-    <span>Nueva Capacitación</span>
-</a>
+{% if perms.capacitaciones.add_capacitacion and not tarea %}
+<a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary">Registrar</a>
 {% endif %}
 {% endblock %}
 
 {% block content %}
 <!-- Alerta de Evidencias y Diplomas Pendientes -->
-{% if total_evidencias_pendientes > 0 %}
+{% if total_evidencias_pendientes > 0 and not tarea %}
 <div class="courses-alert" style="background: #fffbeb; border: 1px solid #fde68a; border-radius: var(--radius-md); padding: 14px 20px; margin-bottom: 20px;">
     <div class="courses-alert-message">
         <span class="material-symbols-outlined" style="color: var(--color-warning); font-size: 24px;">notification_important</span>
@@ -48,10 +37,12 @@
 <!-- Barra de Filtros Rápidos (Google Stitch Design) -->
 <div class="card courses-filters" style="margin-bottom: 20px;">
     <form method="GET" class="courses-filter-form">
+        {% if tarea %}<input type="hidden" name="tarea" value="{{ tarea }}">{% endif %}
         <div class="courses-filter-search">
             <input type="text" name="q" value="{{ query }}" class="form-control" placeholder="Buscar por código, tema o palabra clave...">
         </div>
 
+        {% if not tarea %}
         <div class="courses-filter-field">
             <select name="estado" class="form-control">
                 <option value="">Todos los Estados</option>
@@ -80,37 +71,43 @@
             </select>
         </div>
 
+        {% endif %}
         <button type="submit" class="btn btn-primary">
-            <span class="material-symbols-outlined" style="font-size: 18px;">filter_alt</span>
-            <span>Filtrar</span>
+            <span class="material-symbols-outlined" style="font-size: 18px;">{% if tarea %}search{% else %}filter_alt{% endif %}</span>
+            <span>{% if tarea %}Buscar{% else %}Filtrar{% endif %}</span>
         </button>
 
         {% if query or estado_filtro or area_filtro or modalidad_filtro or facultad_filtro or solo_evidencias_pendientes %}
-        <a href="{% url 'capacitaciones:lista_clasica' %}" class="btn btn-outline btn-icon" title="Limpiar filtros">
+        <a href="{% url 'capacitaciones:lista_clasica' %}{% if tarea %}?tarea={{ tarea }}{% endif %}" class="btn btn-outline btn-icon" title="Limpiar filtros">
             <span class="material-symbols-outlined" style="font-size: 18px;">restart_alt</span>
         </a>
         {% endif %}
     </form>
 </div>
 
+{% if tarea %}
+<div class="lista-filas">
+    {% for cap in capacitaciones %}
+    <a class="fila" href="{% url 'capacitaciones:detalle' cap.pk %}{{ ancla }}">
+        <span><strong>{{ cap.nombre }}</strong><small>{{ cap.fecha_inicio|date:"j \d\e F \d\e Y" }} · {{ cap.horas_duracion }} horas</small></span>
+        {% if tarea == 'inscribir' %}
+        <span class="etiqueta {% if cap.num_inscritos %}c-azul{% else %}c-naranja{% endif %}">{% if cap.num_inscritos %}{{ cap.num_inscritos }} inscrito{{ cap.num_inscritos|pluralize }}{% else %}Sin participantes{% endif %}</span>
+        {% elif ver_evidencias %}
+        <span class="etiqueta {% if cap.num_evidencias %}c-verde{% else %}c-naranja{% endif %}">{% if cap.num_evidencias %}{{ cap.num_evidencias }} archivo{{ cap.num_evidencias|pluralize }}{% else %}Sin evidencias{% endif %}</span>
+        {% endif %}
+    </a>
+    {% empty %}
+    <p class="fila">No hay capacitaciones así.</p>
+    {% endfor %}
+    {% include 'includes/paginacion.html' with pagina=page_obj %}
+</div>
+{% else %}
 <!-- Tabla Principal de Capacitaciones -->
 <div class="card">
     <div class="card-header">
         <div class="card-title">
             <span class="material-symbols-outlined" style="color: var(--color-primary);">format_list_bulleted</span>
             <span>Registros Encontrados ({{ page_obj.paginator.count }})</span>
-        </div>
-        <div class="courses-table-actions">
-            <a href="{% url 'capacitaciones:calendario' %}" class="btn btn-outline btn-sm">
-                <span class="material-symbols-outlined" style="font-size: 16px;">calendar_month</span>
-                <span>Calendario</span>
-            </a>
-            {% if perms.capacitaciones.add_capacitacion %}
-            <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary btn-sm">
-                <span class="material-symbols-outlined" style="font-size: 16px;">add</span>
-                <span>Nueva Capacitación</span>
-            </a>
-            {% endif %}
         </div>
     </div>
 
@@ -211,7 +208,7 @@
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="10" style="text-align: center; padding: 48px 24px; color: var(--text-muted);">
+                    <td colspan="{{ columnas }}" style="text-align: center; padding: 48px 24px; color: var(--text-muted);">
                         <span class="material-symbols-outlined" style="font-size: 48px; color: #cbd5e1; margin-bottom: 12px;">search_off</span>
                         <p style="font-size: 15px; font-weight: 600;">No se encontraron capacitaciones con los criterios especificados.</p>
                         <p style="font-size: 13px;">Prueba ajustando los filtros o registra una nueva capacitación.</p>
@@ -223,4 +220,5 @@
     </div>
     {% include 'includes/paginacion.html' with pagina=page_obj %}
 </div>
+{% endif %}
 {% endblock %}

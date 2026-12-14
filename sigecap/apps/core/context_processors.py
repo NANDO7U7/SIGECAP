@@ -1,24 +1,27 @@
 from django.utils import timezone
 
-from .permissions import admin_panel_tabs, can_view_catalogs
+_SECCION = {
+    'core:inicio': 'inicio', 'core:dashboard': 'dashboard', 'capacitaciones:lista_clasica': 'capacitaciones',
+    'capacitaciones:lista': 'mas', 'capacitaciones:sistema_gestion': 'mas', 'capacitaciones:calendario': 'mas',
+    'personas:portal_docente': 'mas', 'personas:matriz_docente': 'mas',
+}
+_SECCION_POR_APP = {'capacitaciones': 'capacitaciones', 'personas': 'docentes'}
+
+
+def seccion_activa(request):
+    """Opción del menú que corresponde a la página."""
+    ruta = getattr(request, 'resolver_match', None)
+    if ruta is None:
+        return ''
+    return _SECCION.get(ruta.view_name) or _SECCION_POR_APP.get(ruta.app_name, 'mas')
 
 
 def global_context(request):
-    """
-    Variables globales compartidas para todas las plantillas del sistema.
-
-    NAV_* replican las reglas de las vistas que no dependen de un solo permiso nativo
-    (exigen además is_staff), para que el menú no muestre enlaces que acaben en 403.
-    Son invocables: la plantilla solo las evalúa si llega a usarlas.
-    """
-    from django.contrib.auth.models import AnonymousUser
-
-    user = getattr(request, 'user', None) or AnonymousUser()
+    """Variables globales compartidas para todas las plantillas del sistema."""
     return {
         'APP_NAME': 'SIGECAP',
         'APP_FULL_NAME': 'Sistema de Gestión de Capacitaciones Docentes y Administrativas',
         'CURRENT_YEAR': timezone.now().year,
         'CURRENT_DATE': timezone.now().date(),
-        'NAV_CATALOGOS': lambda: can_view_catalogs(user),
-        'NAV_PANEL': lambda: any(admin_panel_tabs(user).values()),
+        'NAV_ACTIVO': seccion_activa(request),
     }

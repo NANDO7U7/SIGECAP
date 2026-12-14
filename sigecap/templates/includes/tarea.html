@@ -1,0 +1,4 @@
+<a class="tarea c-{{ tarea.color }}{% if principal %} tarea-principal{% endif %}" href="{{ tarea.url }}">
+    <span class="tarea-icono material-symbols-outlined" aria-hidden="true">{{ tarea.icono }}</span>
+    <span>{{ tarea.titulo }}{% if tarea.detalle %}<small>{{ tarea.detalle }}</small>{% endif %}</span>
+</a>
