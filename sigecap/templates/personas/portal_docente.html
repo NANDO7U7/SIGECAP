@@ -197,7 +197,7 @@
                     <span class="material-symbols-outlined" style="color: var(--color-primary);">grid_view</span>
                     <span>Competencias del Plan</span>
                 </div>
-                <a href="{% url 'personas:matriz_docente' %}" style="font-size: 11px; color: var(--color-secondary); text-decoration: none; font-weight: 600;">Gestión de Matrículas</a>
+                {% if perms.personas.view_matriculamatrizdocente %}<a href="{% url 'personas:matriz_docente' %}" style="font-size: 11px; color: var(--color-secondary); text-decoration: none; font-weight: 600;">Gestión de Matrículas</a>{% endif %}
             </div>
 
             <div style="display: flex; flex-direction: column; gap: 10px; max-height: 480px; overflow-y: auto;">

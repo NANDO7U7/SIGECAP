@@ -13,8 +13,11 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.capacitaciones.models import Capacitacion, Evidencia, Participacion
+from apps.capacitaciones.reglas import anotar_eliminable
 from apps.catalogos.models import AreaFormacion, Proveedor, Proyecto, TipoModalidad
-from apps.personas.models import CompetenciaMatriz, Persona
+from apps.personas.models import CompetenciaMatriz, MatriculaMatrizDocente, Persona
+
+from .fabricas_pruebas import usuario_con_permisos
 
 migracion = importlib.import_module('apps.core.migrations.0008_coordinador_sin_editar_capacitaciones')
 COORDINADOR = 'Coordinador de capacitación'
@@ -199,8 +202,8 @@ class BotonesTests(Base):
     def test_ficha(self):
         registrar = {'duplicar', 'qr', 'cargar', 'inscribir', 'encuesta'}
         for user, esperados in (
-            (self.admin, set(self.enlaces())), (self.coordinadores[0], registrar), (self.coordinadores[1], registrar),
-            (self.asistencia, {'qr', 'inscribir', 'encuesta'}), (self.consulta, set()),
+            (self.admin, set(self.enlaces()) - {'eliminar'}), (self.coordinadores[0], registrar), (self.coordinadores[1], registrar),
+            (self.asistencia, {'qr', 'encuesta'}), (self.consulta, set()),
         ):
             with self.subTest(user=user.username):
                 visibles, html = self.visibles(user, self.url('detalle'))
@@ -226,7 +229,7 @@ class BotonesTests(Base):
                 visibles, html = self.visibles(user, pagina)
                 self.assertEqual('editar' in visibles, puede)
                 self.assertEqual(f'"{estado}"' in html, puede)
-                self.assertEqual(self.url('eliminar') in html, puede)
+                self.assertNotIn(self.url('eliminar'), html)  # tiene una inscripción
 
     def test_docentes_y_matriz(self):
         for user, puede in ((self.admin, True), (self.coordinadores[0], True), (self.consulta, False)):
@@ -241,6 +244,64 @@ class BotonesTests(Base):
                 self.assertEqual((crear in padron, editar in ficha, crear in matriz), (puede,) * 3)
                 self.assertEqual('onclick="abrirModalMatricula' in matriz, puede)
                 self.assertEqual('id="modalMatricula"' in matriz, puede)
+
+    def test_eliminar_solo_se_ofrece_si_el_servidor_lo_permite(self):
+        libre = Capacitacion.objects.create(
+            codigo='CAP-8D-2', nombre='Sin inscripciones', area_formacion=self.area, tipo_modalidad=self.modalidad,
+            horas_duracion=8, fecha_inicio=date(2026, 3, 1), fecha_fin=date(2026, 3, 1))
+        Evidencia.objects.create(capacitacion=libre, tipo_evidencia='Otro', nombre_original='b.pdf', archivo='b.pdf')
+        parcial = usuario_con_permisos('p_parcial', 'capacitaciones.view_capacitacion',
+                                       'capacitaciones.delete_capacitacion')
+        for user, esperado in ((self.admin, True), (parcial, False), (self.coordinadores[0], False)):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                ficha = self.client.get(reverse('capacitaciones:detalle', args=[libre.pk])).content.decode()
+                self.assertEqual(reverse('capacitaciones:eliminar', args=[libre.pk]) in ficha, esperado)
+                consola = self.client.get(reverse('capacitaciones:sistema_gestion'), {'anio': 'todos'})
+                datos = {c['id']: c['eliminable'] for c in json.loads(consola.context['capacitaciones_json'])}
+                self.assertEqual(datos, {str(libre.pk): esperado, str(self.cap.pk): False})
+        self.client.force_login(self.admin)
+        panel = self.client.get(reverse('core:panel_administracion') + '?tab=capacitaciones').content.decode()
+        self.assertIn(reverse('capacitaciones:eliminar', args=[libre.pk]), panel)
+        with self.assertNumQueries(1):
+            list(anotar_eliminable(Capacitacion.objects.all(), User(is_active=True, is_superuser=True)))
+
+    def test_registro_de_asistencia_no_recibe_el_padron_ni_las_evidencias(self):
+        self.client.force_login(self.asistencia)
+        html = self.client.get(self.url('detalle')).content.decode()
+        for dato in (self.libre.codigo_empleado, str(self.libre.pk), self.ev.nombre_original):
+            self.assertNotIn(dato, html)
+        self.assertIn(self.inscrita.codigo_empleado, html)  # los inscritos sí
+        self.client.force_login(self.coordinadores[0])
+        html = self.client.get(self.url('detalle')).content.decode()
+        self.assertIn(self.libre.codigo_empleado, html)
+        self.assertIn(self.ev.nombre_original, html)
+
+    def test_matriz_distingue_alta_y_modificacion(self):
+        comp = CompetenciaMatriz.objects.get(codigo='COMP-8D')
+        MatriculaMatrizDocente.objects.create(persona=self.inscrita, competencia=comp, estado='En Curso')
+        for permiso, con_matricula, vacia in (('add', False, True), ('change', True, False)):
+            with self.subTest(permiso=permiso):
+                self.client.force_login(usuario_con_permisos(
+                    f'p_m_{permiso}', 'personas.view_matriculamatrizdocente',
+                    f'personas.{permiso}_matriculamatrizdocente'))
+                html = self.client.get(reverse('personas:matriz_docente')).content.decode()
+                self.assertEqual(f"abrirModalMatricula('{self.inscrita.pk}'" in html, con_matricula)
+                self.assertEqual(f"abrirModalMatricula('{self.libre.pk}'" in html, vacia)
+                self.assertEqual("abrirModalMatricula('', ''" in html, vacia)
+                self.assertIn('id="modalMatricula"', html)
+
+    def test_portal(self):
+        encuesta, matriz = self.url('encuesta'), f'"{reverse("personas:matriz_docente")}" style='
+        for user, responde, ve_matriz in (
+            (self.coordinadores[0], True, True), (self.consulta, False, True),
+            (usuario_con_permisos('p_padron', 'personas.view_persona'), False, False),
+        ):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                html = self.client.get(reverse('personas:portal_docente'), {'docente': self.inscrita.pk}).content.decode()
+                self.assertIn(self.cap.nombre, html)
+                self.assertEqual((encuesta in html, matriz in html), (responde, ve_matriz))
 
     def test_perfil_pif(self):
         self.client.force_login(self.coordinadores[0])

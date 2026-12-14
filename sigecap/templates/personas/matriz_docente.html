@@ -125,19 +125,19 @@
                     <td style="text-align: center; border-left: 1px solid var(--border-subtle); padding: 8px 6px;">
                         {% if celda.matricula %}
                             {% if celda.matricula.estado == 'Aprobado' %}
-                                <div style="{% if puede_matricular %}cursor: pointer;{% endif %}" {% if puede_matricular %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Aprobado', '{{ celda.matricula.fecha_completado|date:'Y-m-d' }}')"{% endif %} title="Aprobado el {{ celda.matricula.fecha_completado|date:'d/m/Y'|default:'S/F' }}">
+                                <div style="{% if puede_cambiar_matricula %}cursor: pointer;{% endif %}" {% if puede_cambiar_matricula %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Aprobado', '{{ celda.matricula.fecha_completado|date:'Y-m-d' }}')"{% endif %} title="Aprobado el {{ celda.matricula.fecha_completado|date:'d/m/Y'|default:'S/F' }}">
                                     <span class="badge badge-finalizada" style="font-size: 10px; padding: 2px 6px;">
                                         ✓ {% if celda.matricula.fecha_completado %}{{ celda.matricula.fecha_completado|date:"d/m/y" }}{% else %}Completado{% endif %}
                                     </span>
                                 </div>
                             {% elif celda.matricula.estado == 'En Curso' %}
-                                <div style="{% if puede_matricular %}cursor: pointer;{% endif %}" {% if puede_matricular %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'En Curso', '')"{% endif %} title="En Curso">
+                                <div style="{% if puede_cambiar_matricula %}cursor: pointer;{% endif %}" {% if puede_cambiar_matricula %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'En Curso', '')"{% endif %} title="En Curso">
                                     <span class="badge badge-en-curso" style="font-size: 10px; padding: 2px 6px;">
                                         En Curso
                                     </span>
                                 </div>
                             {% else %}
-                                <div style="{% if puede_matricular %}cursor: pointer;{% endif %} color: var(--text-muted);" {% if puede_matricular %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Pendiente', '')"{% endif %} title="Pendiente">
+                                <div style="{% if puede_cambiar_matricula %}cursor: pointer;{% endif %} color: var(--text-muted);" {% if puede_cambiar_matricula %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}', 'Pendiente', '')"{% endif %} title="Pendiente">
                                     -
                                 </div>
                             {% endif %}
@@ -162,7 +162,7 @@
 </div>
 
 <!-- Modal Flotante para Registrar/Actualizar Matrícula -->
-{% if puede_matricular %}
+{% if puede_matricular or puede_cambiar_matricula %}
 <div id="modalMatricula" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); z-index: 100; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: var(--radius-lg); width: 90%; max-width: 520px; padding: 28px; box-shadow: var(--shadow-lg);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">

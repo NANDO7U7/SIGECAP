@@ -1,11 +1,11 @@
 """Reglas de capacitaciones comunes a la web, la Consola PIF y Django Admin."""
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Q
+from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q, Value
 
 from apps.core.montos import MAX_MONTO_INSTITUCIONAL
 from apps.core.permissions import puede_ver_montos
 
-from .models import Participacion
+from .models import Capacitacion, Participacion
 
 MENSAJE_HISTORIAL = 'La capacitación conserva inscripciones y su historial.'
 MENSAJE_DEPENDIENTES = ('No tiene permiso para eliminar los gastos, encuestas o evidencias asociados '
@@ -34,6 +34,20 @@ def comprobar_eliminacion(user, cap):
     if any(getattr(cap, relacion).exists() and not user.has_perm(permiso)
            for relacion, permiso in DEPENDIENTES_CAPACITACION):
         raise DependientesSinPermiso(MENSAJE_DEPENDIENTES)
+
+
+def anotar_eliminable(capacitaciones, user):
+    """Anota `eliminable`: si `comprobar_eliminacion` dejaría borrar cada una. Solo decide si se
+    ofrece el botón, sin consultas por fila; el servidor vuelve a comprobarlo al borrar."""
+    if not user.has_perm('capacitaciones.delete_capacitacion'):
+        return capacitaciones.annotate(eliminable=Value(False, output_field=BooleanField()))
+    protegidas = [Participacion] + [
+        Capacitacion._meta.get_field(relacion).related_model
+        for relacion, permiso in DEPENDIENTES_CAPACITACION if not user.has_perm(permiso)]
+    condicion = Q()
+    for modelo in protegidas:
+        condicion &= ~Exists(modelo.objects.filter(capacitacion=OuterRef('pk')))
+    return capacitaciones.annotate(eliminable=ExpressionWrapper(condicion, output_field=BooleanField()))
 
 
 def validar_cambio_proyecto(guardada, proyecto_id, user):

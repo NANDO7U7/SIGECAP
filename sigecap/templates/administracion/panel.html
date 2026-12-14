@@ -668,7 +668,7 @@
                             <span class="material-symbols-outlined" style="font-size: 14px;">visibility</span>
                             <span>Ficha</span>
                         </a>
-                        {% if perms.capacitaciones.delete_capacitacion %}
+                        {% if cap.eliminable %}
                         <button type="button" class="action-btn-sm action-btn-danger" onclick="confirmarEliminarCapacitacionWeb('{% url 'capacitaciones:eliminar' cap.id %}', '{{ cap.codigo|escapejs }} — {{ cap.nombre|escapejs }}')">
                             <span class="material-symbols-outlined" style="font-size: 14px;">delete</span>
                             <span>Eliminar</span>

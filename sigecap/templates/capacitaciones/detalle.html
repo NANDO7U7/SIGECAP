@@ -55,7 +55,7 @@
                 <span>Póster QR</span>
             </a>
             {% endif %}
-            {% if perms.capacitaciones.delete_capacitacion %}
+            {% if capacitacion.eliminable %}
             <button type="button" onclick="document.getElementById('modalEliminarCapacitacionDetalle').style.display='flex';" class="btn btn-outline-danger" title="Eliminar capacitación permanentemente sin ir a Django Admin">
                 <span class="material-symbols-outlined" style="font-size: 16px;">delete</span>
                 <span>Eliminar</span>
@@ -116,11 +116,12 @@
 {% include 'capacitaciones/panel_participantes.html' %}
 
 <!-- Sección de Evidencias Digitales y Diplomas de Respaldo -->
+{% if perms.capacitaciones.view_evidencia or perms.capacitaciones.add_evidencia %}
 <div class="card" id="evidencias">
     <div class="card-header">
         <div class="card-title">
             <span class="material-symbols-outlined" style="color: var(--color-primary);">folder_shared</span>
-            <span>Evidencias y Documentos de Respaldo ({{ evidencias.count }})</span>
+            <span>Evidencias y Documentos de Respaldo{% if perms.capacitaciones.view_evidencia %} ({{ evidencias.count }}){% endif %}</span>
         </div>
         <div style="display: flex; gap: 8px; align-items: center;">
             {% if perms.capacitaciones.add_evidencia %}
@@ -159,6 +160,7 @@
     </div>
 
     <!-- Tabla de Evidencias -->
+    {% if perms.capacitaciones.view_evidencia %}
     <div class="table-responsive">
         <table class="data-table">
             <thead>
@@ -223,7 +225,9 @@
             </tbody>
         </table>
     </div>
+    {% endif %}
 </div>
+{% endif %}
 
 <!-- Modal de Carga de Evidencia Digital -->
 {% if perms.capacitaciones.add_evidencia %}
@@ -397,7 +401,7 @@
 </div>
 
 <!-- Modal de Confirmación de Eliminación de Capacitación -->
-{% if perms.capacitaciones.delete_capacitacion %}
+{% if capacitacion.eliminable %}
 <div id="modalEliminarCapacitacionDetalle" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: var(--radius-lg); width: 90%; max-width: 460px; padding: 24px; box-shadow: var(--shadow-lg);">
         <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px;">

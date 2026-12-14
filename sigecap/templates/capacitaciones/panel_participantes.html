@@ -11,7 +11,7 @@
         <div class="pp-metric-approved"><span class="pp-icon" aria-hidden="true">✓</span><dt>Participantes acreditados</dt><dd>{{ participantes_acreditados }}</dd></div>
         <div class="pp-metric-approved"><span class="pp-icon" aria-hidden="true">◷</span><dt>Horas acreditadas</dt><dd>{{ horas_acreditadas_curso }} <small>h</small></dd></div>
     </dl>
-    {% if perms.capacitaciones.add_participacion %}
+    {% if puede_inscribir %}
     <form class="pp-enrollment" method="post" action="{% url 'capacitaciones:inscribir' capacitacion.pk %}" data-panel-post>
         {% csrf_token %}
         <label data-enhanced hidden>Buscar en el padrón
