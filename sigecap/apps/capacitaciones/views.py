@@ -6,6 +6,7 @@ from pathlib import Path
 import qrcode
 from datetime import MAXYEAR, MINYEAR, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
@@ -45,6 +46,7 @@ from .reglas import (
     comprobar_eliminacion, inscripciones_vigentes, validar_cambio_proyecto,
 )
 from .revision_horas import puede_revisar, puede_ver_historial
+from apps.catalogos.facultades import obtener_facultad
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
@@ -1192,12 +1194,8 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
         cap.save()
 
     # Facultades
-    fac_objs = []
-    for u_nom in entrada.unidades:
-        fac = Facultad.objects.filter(nombre__iexact=u_nom).first()
-        if not fac:
-            fac, _ = catalog_get_or_create(request, Facultad, codigo=u_nom[:4].upper(), defaults={'nombre': u_nom})
-        fac_objs.append(fac)
+    fac_objs = [obtener_facultad(nombre, partial(catalog_get_or_create, request, Facultad))
+                for nombre in entrada.unidades]
     cap.facultades.set(fac_objs)
 
     # Asistentes

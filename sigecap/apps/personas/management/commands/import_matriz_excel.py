@@ -12,7 +12,7 @@ from apps.capacitaciones.services.excel_pif import (
     validar_archivo_excel,
     validar_dimensiones_hoja,
 )
-from apps.catalogos.models import Facultad
+from apps.catalogos.facultades import obtener_facultad
 from apps.personas.models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
 
 HOJA_MATRIZ = 'Formación x persona D-SM'
@@ -159,10 +159,7 @@ class Command(BaseCommand):
             sexo = celda(6) or 'M'
 
             # Facultad
-            fac_obj, _ = Facultad.objects.get_or_create(
-                codigo=str(fac_nombre)[:10].upper().replace(" ", "_"),
-                defaults={'nombre': str(fac_nombre)}
-            )
+            fac_obj = obtener_facultad(fac_nombre)
 
             # Split name
             parts = nombre_str.split(' ')

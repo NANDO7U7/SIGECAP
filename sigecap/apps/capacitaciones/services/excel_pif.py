@@ -21,6 +21,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import InvalidOperation
+from functools import partial
 from xml.etree.ElementTree import ParseError
 
 import openpyxl
@@ -32,6 +33,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet._reader import FORMULA_TAG, VALUE_TAG, WorkSheetParser
 
 from apps.catalogos.codigos_proyecto import esperar_turno_de_alta
+from apps.catalogos.facultades import obtener_facultad
 from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, TipoModalidad
 from apps.core.codigos import anio_desde_fecha, siguiente_codigo_capacitacion
 from apps.core.money import USD_EXCEL_FORMAT
@@ -528,8 +530,7 @@ def _importar_hoja_registro(request, wb):
         )
 
         for unidad in unidades:
-            fac, _ = catalog_get_or_create(request, Facultad, codigo=unidad[:4].upper(), defaults={'nombre': unidad})
-            cap.facultades.add(fac)
+            cap.facultades.add(obtener_facultad(unidad, partial(catalog_get_or_create, request, Facultad)))
 
         for idx, nombre_completo in enumerate(nombres):
             puesto = puestos[idx] if idx < len(puestos) else (puestos[0] if puestos else "Docente")
