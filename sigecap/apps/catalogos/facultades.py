@@ -40,7 +40,8 @@ def _preferencia(facultad):
 
 
 class _Ficha:
-    def __init__(self, facultad):
+    def __init__(self, facultad, nueva=False):
+        self.nueva = nueva  # dada de alta en esta misma carga
         self.facultad = facultad
         self.nombre = facultad.nombre.strip()  # dos heredadas pueden distinguirse por un espacio interior
         self.clave = _clave(self.nombre)
@@ -59,11 +60,11 @@ class BuscadorFacultades:
         esperar_turno_de_alta()
         self._crear = crear
         self._bloqueado = False
+        self._resueltas = {}  # clave → {texto: facultad}
         self._leer()
 
     def _leer(self):
         self._fichas = [_Ficha(f) for f in sorted(Facultad.objects.all(), key=_preferencia)]
-        self._resueltas = {}
 
     def buscar(self, nombre):
         """De lo más exacto a lo menos; None si no está. Entre varias parecidas no elige: la rechaza."""
@@ -74,13 +75,17 @@ class BuscadorFacultades:
         for ficha in self._fichas:
             if ficha.nombre == nombre:
                 return ficha.facultad
-        corta = _PREFIJO.sub('', clave)
-        # «Ciencia y Tecnología» vale por «Facultad de Ciencia y Tecnología», o al revés.
-        por_nombre = ([f for f in self._fichas if f.clave == clave]
-                      or [f for f in self._fichas if f.corta == corta and corta in (clave, f.clave)])
-        por_codigo = [f for f in self._fichas if f.facultad.codigo == nombre]
-        if not por_codigo and not any(f.clave == clave for f in por_nombre):
-            por_codigo = [f for f in self._fichas if f.clave_codigo == clave]
+        # «Ciencia y Tecnología» abrevia «Facultad de Ciencia y Tecnología». Al revés no: serían dos
+        # nombres completos distintos, y «Unidad de…» también acabaría en la misma ficha.
+        # Las creadas en esta carga no se reconocen por su abreviatura ni por su código recién puesto:
+        # dependería del orden de las filas. Solo cuentan para avisar de que hay ambigüedad.
+        completas = [f for f in self._fichas if f.clave == clave]
+        cortas = [f for f in self._fichas if f.corta == clave]
+        por_nombre = completas or (cortas if any(not f.nueva for f in cortas) else [])
+        anteriores = [f for f in self._fichas if not f.nueva]
+        por_codigo = [f for f in anteriores if f.facultad.codigo == nombre]
+        if not por_codigo and not completas:
+            por_codigo = [f for f in anteriores if f.clave_codigo == clave]
         # Si el texto es el código de una y el nombre de otra, tampoco se elige. El nombre completo sí
         # manda sobre el abreviado: «NORTE» es «Norte» aunque exista «Facultad de Norte».
         fichas = por_codigo + por_nombre
@@ -95,16 +100,27 @@ class BuscadorFacultades:
         nombre = str(nombre).strip()
         if not nombre:
             raise ValidationError('Indique el nombre de la facultad.')
-        if nombre not in self._resueltas:
+        clave = _clave(nombre)
+        if nombre not in self._resueltas.get(clave, {}):
             facultad = self.buscar(nombre)
             if facultad is None and not self._bloqueado:
                 # Nadie más escribe en el catálogo hasta el final de la transacción: se relee y se crea.
                 bloquear_catalogo(connection, Facultad)
                 self._bloqueado = True
                 self._leer()
+                self._comprobar_resueltas(list(self._resueltas))
                 facultad = self.buscar(nombre)
-            self._resueltas[nombre] = facultad or self._alta(nombre)
-        return self._resueltas[nombre]
+            facultad = facultad or self._alta(nombre)
+            self._resueltas.setdefault(clave, {})[nombre] = facultad
+        return self._resueltas[clave][nombre]
+
+    def _comprobar_resueltas(self, claves):
+        """Lo ya asignado en esta carga debe seguir valiendo: el resultado no depende del orden de las filas."""
+        for clave in claves:
+            for texto, facultad in self._resueltas.get(clave, {}).items():
+                if self.buscar(texto) != facultad:  # si ahora encaja con varias, buscar ya la rechaza
+                    raise ValidationError(f'La facultad «{texto}» es ambigua. '
+                                          'Escriba el nombre exactamente como está en el catálogo.')
 
     def _alta(self, nombre):
         nombre = texto_limpio(nombre)
@@ -112,8 +128,9 @@ class BuscadorFacultades:
         ocupados = {ficha.clave_codigo for ficha in self._fichas}
         codigo = next(c for c in (base if n == 1 else f'{base}-{n}' for n in count(1)) if _clave(c) not in ocupados)
         facultad, _ = self._crear(codigo=codigo, defaults={'nombre': nombre})
-        self._fichas.append(_Ficha(facultad))
-        self._resueltas = {}  # la nueva puede volver ambiguo un texto ya resuelto
+        nueva = _Ficha(facultad, nueva=True)
+        self._fichas.append(nueva)
+        self._comprobar_resueltas({nueva.clave, nueva.corta})
         return facultad
 
 

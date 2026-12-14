@@ -2,6 +2,7 @@
 import tempfile
 from io import BytesIO, StringIO
 from pathlib import Path
+from itertools import permutations
 from unittest.mock import patch
 
 from django.contrib.auth.models import Permission, User
@@ -168,6 +169,31 @@ class FacultadesPorNombreTests(TestCase):
         self.assertContains(response, 'es ambigua', status_code=400)
         self.assertFalse(Capacitacion.objects.exists())
         self.assertFalse(Facultad.objects.filter(nombre=nueva).exists())
+
+    def test_la_abreviatura_se_rechaza_aunque_vaya_antes_que_el_alta(self):
+        Facultad.objects.create(codigo='FEC', nombre='Facultad de Educación Continua')
+        corta, nueva = 'Educación Continua', 'Unidad de Educación Continua'
+        for previas in ((), ('Rectoría',)):  # con y sin un alta anterior en la misma carga
+            for orden in ((corta, nueva), (nueva, corta)):
+                with self.subTest(previas=previas, orden=orden):
+                    nombres = previas + orden
+                    response = self.importar(*(fila(f'Evento {n}', nombre) for n, nombre in enumerate(nombres)))
+                    self.assertContains(response, 'es ambigua', status_code=400)
+                    self.assertFalse(Capacitacion.objects.exists())
+                    self.assertEqual(Facultad.objects.count(), 1)
+
+    def test_dos_nombres_completos_distintos_nunca_comparten_ficha(self):
+        # En cualquier orden. «FEC» es también el código que recibiría la segunda.
+        nombres = 'Educación Continua', 'Facultad de Educación Continua', 'Unidad de Educación Continua', 'FEC'
+        for orden in permutations(nombres):
+            with self.subTest(orden=orden):
+                Capacitacion.objects.all().delete()
+                Facultad.objects.all().delete()
+                response = self.importar(*(fila(nombre, nombre) for nombre in orden))
+                self.assertEqual(response.status_code, 200, response.content)
+                for cap in Capacitacion.objects.all():
+                    self.assertEqual(cap.facultades.get().nombre, cap.nombre)
+                self.assertEqual(Facultad.objects.count(), 4)
 
     def test_un_espacio_interior_distingue_dos_heredadas(self):
         doble = Facultad.objects.create(codigo='C1', nombre='Costa  Azul', activo=False)
