@@ -195,6 +195,22 @@ class FacultadesPorNombreTests(TestCase):
                     self.assertEqual(cap.facultades.get().nombre, cap.nombre)
                 self.assertEqual(Facultad.objects.count(), 4)
 
+    def test_un_nombre_completo_no_va_a_otra_ficha_por_codigo_ni_abreviatura(self):
+        Facultad.objects.create(codigo='FACULTAD DE NORTE', nombre='Unidad de Sur')
+        Facultad.objects.create(codigo='FUE', nombre='Facultad de Unidad de Este')
+        for nombre in ('Facultad de Norte', 'Unidad de Este'):
+            with self.subTest(nombre=nombre):
+                self.assertEqual(self.importar(fila(nombre, nombre)).status_code, 200)
+                self.assertEqual(Capacitacion.objects.get(nombre=nombre).facultades.get().nombre, nombre)
+
+    def test_el_nombre_literal_manda_sobre_el_que_tiene_espacios_al_final(self):
+        literal = Facultad.objects.create(codigo='FACU', nombre='Facultad de Norte', activo=False)
+        con_espacio = Facultad.objects.create(codigo='VIEJA', nombre='Facultad de Norte ')
+        self.assertEqual(buscar_facultad('Facultad de Norte'), literal)
+        self.assertEqual(buscar_facultad('Facultad de Norte '), con_espacio)
+        literal.delete()
+        self.assertEqual(buscar_facultad('Facultad de Norte'), con_espacio)
+
     def test_un_espacio_interior_distingue_dos_heredadas(self):
         doble = Facultad.objects.create(codigo='C1', nombre='Costa  Azul', activo=False)
         simple = Facultad.objects.create(codigo='C2', nombre='Costa Azul')

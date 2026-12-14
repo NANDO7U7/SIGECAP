@@ -68,18 +68,20 @@ class BuscadorFacultades:
 
     def buscar(self, nombre):
         """De lo más exacto a lo menos; None si no está. Entre varias parecidas no elige: la rechaza."""
-        nombre = str(nombre).strip()
+        literal, nombre = str(nombre), str(nombre).strip()
         clave = _clave(nombre)
         if not clave:
             return None
-        for ficha in self._fichas:
-            if ficha.nombre == nombre:
-                return ficha.facultad
+        exactas = [f.facultad for f in self._fichas if f.nombre == nombre]
+        if exactas:  # los espacios de los extremos solo desempatan
+            return next((f for f in exactas if f.nombre == literal), exactas[0])
         # «Ciencia y Tecnología» abrevia «Facultad de Ciencia y Tecnología». Al revés no: serían dos
         # nombres completos distintos, y «Unidad de…» también acabaría en la misma ficha.
         # Las creadas en esta carga no se reconocen por su abreviatura ni por su código recién puesto:
         # dependería del orden de las filas. Solo cuentan para avisar de que hay ambigüedad.
         completas = [f for f in self._fichas if f.clave == clave]
+        if not completas and _PREFIJO.match(clave):
+            return None  # «Facultad de…» ya es un nombre completo, no una abreviatura ni un código
         cortas = [f for f in self._fichas if f.corta == clave]
         por_nombre = completas or (cortas if any(not f.nueva for f in cortas) else [])
         anteriores = [f for f in self._fichas if not f.nueva]
