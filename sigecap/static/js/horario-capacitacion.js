@@ -36,11 +36,13 @@
         var porSesion = parseInt(campo('horas_por_sesion').value, 10);
         var marcada = form.querySelector('input[name="frecuencia"]:checked');
         // Capacitación guardada sin horario: con el horario vacío se conserva su fecha de fin.
-        if (resumen.dataset.sinHorario && !hora && !campo('horas_por_sesion').value && !marcada) {
+        // También con «Sin horario» marcado, aunque quede algún campo escrito.
+        if (resumen.dataset.sinHorario && ((marcada && marcada.value === '')
+                || (!hora && !campo('horas_por_sesion').value && !marcada))) {
             resumen.textContent = resumen.dataset.sinHorario;
             return;
         }
-        if (!fecha || !/^\d{1,2}:\d{2}/.test(hora) || !(horas >= 1) || !(porSesion >= 1 && porSesion <= 12) || !marcada) {
+        if (!fecha || !/^\d{1,2}:\d{2}/.test(hora) || !(horas >= 1) || !(porSesion >= 1 && porSesion <= 12) || !marcada || !marcada.value) {
             resumen.textContent = 'Completa la fecha de inicio, la hora, las horas y la frecuencia para ver cuándo termina.';
             return;
         }

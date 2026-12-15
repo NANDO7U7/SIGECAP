@@ -100,7 +100,9 @@ class CapacitacionForm(forms.ModelForm):
 
         Una capacitación guardada sin horario (las históricas) lo tiene opcional: no se le pone uno
         de antemano y, si se deja vacío, conserva su fecha de fin. Así corregir otro dato no
-        recalcula sus fechas.
+        recalcula sus fechas. Si guardó un horario a medias (p. ej. solo la frecuencia), se muestra
+        vacío con la opción «Sin horario» marcada: elegirla deja el horario vacío aunque quede algún
+        campo escrito.
         """
         existente = instance is not None and not instance._state.adding
         self.horario_opcional = existente and not instance.tiene_horario
@@ -109,10 +111,15 @@ class CapacitacionForm(forms.ModelForm):
             return
         if self.is_bound:
             self.usa_horario = 'usa_horario' in self.data or 'frecuencia' in self.data
-            if self.horario_opcional and not any(self.data.get(campo) for campo in CAMPOS_HORARIO):
+            if self.horario_opcional and not self.data.get('frecuencia') and (
+                    'frecuencia' in self.data  # «Sin horario» elegido
+                    or not any(self.data.get(campo) for campo in CAMPOS_HORARIO)):
                 self.usa_horario = False
         else:
             self.usa_horario = not self.horario_opcional
+            if self.horario_opcional:
+                for campo in CAMPOS_HORARIO:  # lo que guardó a medias no se muestra
+                    self.initial[campo] = '' if campo == 'frecuencia' else None
         if not self.usa_horario:
             return
         self.fields['fecha_fin'].required = False
@@ -192,6 +199,9 @@ class CapacitacionForm(forms.ModelForm):
         if getattr(self, 'usa_horario', False):
             self._clean_horario(cleaned_data)
             return cleaned_data
+        if getattr(self, 'horario_opcional', False):
+            # Sin horario: se borra también lo que hubiera a medias, para que no quede incompleto.
+            cleaned_data.update(hora_inicio=None, frecuencia='', horas_por_sesion=None)
         if fecha_inicio and fecha_fin and fecha_fin < fecha_inicio:
             self.add_error(
                 'fecha_fin',
