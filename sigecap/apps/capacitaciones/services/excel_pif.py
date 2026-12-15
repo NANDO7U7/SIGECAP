@@ -144,6 +144,8 @@ class ResultadoImportacion:
     importadas: int
     notas_omitidas: int
     filas_sin_desglose: tuple = ()
+    # Años de inicio de lo importado: la Consola PIF filtra por año y debe abrir en ellos.
+    anios: tuple = ()
 
     @property
     def advertencia(self):
@@ -446,6 +448,7 @@ def _importar_hoja_registro(request, wb):
 
     importadas = 0
     notas_omitidas = 0
+    anios = set()
     filas_sin_desglose = set()
     filas_por_clave = {}
     eventos_sin_columna = _eventos_con_gastos_sin_columna(wb)
@@ -538,6 +541,8 @@ def _importar_hoja_registro(request, wb):
             if cap.aplicar_horario_pif(row[8]):
                 cap.observaciones = str(row[22] or '').strip()
         cap.save(force_insert=True)
+        if isinstance(cap.fecha_inicio, date):
+            anios.add(cap.fecha_inicio.year)
 
         for unidad in unidades:
             fac, _ = catalog_get_or_create(request, Facultad, codigo=unidad[:4].upper(), defaults={'nombre': unidad})
@@ -586,7 +591,8 @@ def _importar_hoja_registro(request, wb):
 
     filas_sin_desglose |= _filas_de_eventos(filas_por_clave, eventos_sin_columna)
     return ResultadoImportacion(importadas=importadas, notas_omitidas=notas_omitidas,
-                                filas_sin_desglose=tuple(sorted(filas_sin_desglose)))
+                                filas_sin_desglose=tuple(sorted(filas_sin_desglose)),
+                                anios=tuple(sorted(anios)))
 
 
 def sanitizar_celda(valor):

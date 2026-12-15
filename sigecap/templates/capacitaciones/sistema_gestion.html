@@ -921,7 +921,13 @@
         showAlert(resData.message, "success");
         // La recarga borraría el aviso: se espera a que el usuario lo cierre.
         if (resData.advertencia) window.alert(resData.advertencia);
-        setTimeout(() => window.location.reload(), 1500);
+        // La pantalla filtra por año: se abre en el año de lo importado (o en «Todos» si son varios),
+        // para que lo importado se vea aunque no sea del año actual.
+        const anios = resData.anios || [];
+        const destino = new URL(window.location.href);
+        if (anios.length === 1) destino.searchParams.set("anio", anios[0]);
+        else if (anios.length > 1) destino.searchParams.set("anio", "{{ anio_todos }}");
+        setTimeout(() => window.location.assign(destino.toString()), 1500);
       } else {
         showAlert("No se pudo importar. " + (resData.message || "Revisa el archivo."), "error");
       }

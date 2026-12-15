@@ -1352,10 +1352,21 @@ def importar_excel_pif_api(request):
             'message': 'No se pudo importar el archivo. El error quedó registrado; contacte al administrador.',
         }, status=500)
 
+    if resultado.importadas == 0:
+        # Sin esto el usuario solo ve «Se importaron 0» y la pantalla vacía, sin saber por qué.
+        transaction.set_rollback(True)
+        return JsonResponse({
+            'status': 'error',
+            'message': 'El archivo no tiene ninguna capacitación que se pueda importar. '
+                       'Revisa que la hoja se llame «Registro» y que cada fila tenga el tipo '
+                       '(columna A) y el nombre del evento (columna F).',
+        }, status=400)
+
     return JsonResponse({
         'status': 'success',
         'imported_count': resultado.importadas,
         'skipped_notes': resultado.notas_omitidas,
+        'anios': list(resultado.anios),
         'advertencia': resultado.advertencia,
         'message': f'Se importaron {resultado.importadas} capacitaciones '
                    f'({resultado.notas_omitidas} notas administrativas omitidas).'
