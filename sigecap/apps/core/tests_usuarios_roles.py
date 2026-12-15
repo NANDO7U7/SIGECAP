@@ -97,6 +97,24 @@ class UsuariosDesdeElPanelTests(TestCase):
         self.assertEqual(roles_usuario.rol_de(usuario), 'CONSULTA')
         self.assertFalse(usuario.is_staff)
 
+    def test_editar_sin_cambiar_el_rol_no_toca_los_privilegios(self):
+        """Auditoría PR #11: el formulario reenvía el rol preseleccionado al corregir otro dato."""
+        coordinador = User.objects.create_user('coord_sin_staff', email='viejo@ugb.edu.sv')
+        coordinador.groups.add(Group.objects.get(name='Coordinador de capacitación'),
+                               Group.objects.get(name='Consulta financiera'))
+        self.assertEqual(roles_usuario.rol_de(coordinador), 'COORDINADOR')
+        self.assertFalse(coordinador.is_staff)
+
+        self.client.post(reverse('core:usuario_crud', args=['editar']), {
+            'user_id': coordinador.pk, 'email': 'nuevo@ugb.edu.sv', 'is_active': 'on', 'rol': 'COORDINADOR'})
+
+        coordinador.refresh_from_db()
+        self.assertEqual(coordinador.email, 'nuevo@ugb.edu.sv')
+        self.assertFalse(coordinador.is_staff)
+        self.assertFalse(coordinador.is_superuser)
+        self.assertEqual(set(coordinador.groups.values_list('name', flat=True)),
+                         {'Coordinador de capacitación', 'Consulta financiera'})
+
     def test_no_puede_quitarse_su_propio_superusuario(self):
         self.client.post(reverse('core:usuario_crud', args=['editar']), {
             'user_id': self.superusuario.pk, 'is_active': 'on', 'rol': 'CONSULTA'})
