@@ -2,7 +2,8 @@ from django.core.management.base import BaseCommand
 from decimal import Decimal
 from datetime import date
 from django.utils import timezone
-from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
+from apps.catalogos.codigos_proyecto import crear_proyecto
+from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor
 from apps.personas.models import Persona
 from apps.capacitaciones.models import Capacitacion, Participacion
 from apps.costos.models import GastoCapacitacion, PresupuestoAnual
@@ -52,7 +53,7 @@ class Command(BaseCommand):
         ]
         proy_map = {}
         for cod, nom, presup in proyectos:
-            p, _ = Proyecto.objects.get_or_create(codigo=cod, defaults={'nombre': nom, 'presupuesto_asignado': presup, 'activo': True})
+            p = crear_proyecto(cod, nombre=nom, presupuesto_asignado=presup, activo=True)
             p.presupuesto_asignado = presup
             p.save()
             proy_map[cod] = p

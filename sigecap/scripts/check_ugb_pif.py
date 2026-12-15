@@ -21,8 +21,8 @@ req = rf.get('/capacitaciones/sistema-gestion/')
 resp = sistema_gestion_view(req)
 assert resp.status_code == 200, f"Error status: {resp.status_code}"
 content = resp.content.decode('utf-8')
-assert "UGB · PIF" in content, "Falta distintivo UGB · PIF"
-assert "Sistema de Gestión de Registro de Capacitaciones" in content, "Falta título"
+assert "PIF — SIGECAP" in content, "Falta distintivo UGB · PIF"
+assert "Plan Integral de Formación Docente" in content, "Falta título"
 print("[OK] Vista sistema_gestion_view renderiza exitosamente con codigo 200 y contenido institucional.")
 
 print("\n--- 2. Probando API guardar_capacitacion_pif_api en PostgreSQL ---")

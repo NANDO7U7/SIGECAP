@@ -2,14 +2,19 @@ from django.contrib.auth.decorators import permission_required
 import os
 import io
 import re
-from datetime import datetime
+from datetime import date, datetime
 from xml.sax.saxutils import escape
 from django.shortcuts import render, get_object_or_404, redirect
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum, Avg
+from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 from django.conf import settings
 from django.core import signing
 
@@ -19,9 +24,10 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable, KeepTogether
 from reportlab.lib.units import inch
 
+from .formacion import cambiar_formacion, comprobar_avance, fin_de_formacion
 from .registro import registrar_persona, siguiente_codigo
 from .forms import PersonaForm
-from .models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
+from .models import CambioFormacion, Persona, CompetenciaMatriz, MatriculaMatrizDocente
 from apps.catalogos.models import Facultad
 from apps.core.consultas import contar, sumar
 from apps.core.filtros import filtros_por_id
@@ -42,10 +48,15 @@ def lista_personas(request):
     # Subconsultas por fila en lugar de Count/Sum con JOIN + GROUP BY sobre todo el padrón:
     # PostgreSQL solo las calcula para las 25 personas de la página (apps/core/consultas.py).
     acreditadas = Participacion.acreditadas()
+    vigentes = ~Q(estado_asistencia='Cancelado')
     personas = Persona.objects.select_related('facultad').annotate(
         total_cursos=contar(Participacion, 'persona'),
         total_aprobados=contar(Participacion, 'persona', acreditadas),
         total_horas_acumuladas=sumar(Participacion, 'persona', 'horas_acreditadas', acreditadas),
+        # Horas hechas aunque todavía no se aprueben; una acreditación histórica no tiene
+        # horas completadas registradas y cuenta con sus horas acreditadas.
+        total_horas_hechas=sumar(Participacion, 'persona', Coalesce('horas_completadas', 'horas_acreditadas'), vigentes),
+        total_finalizadas=contar(Participacion, 'persona', vigentes, Q(capacitacion__estado='Finalizada')),
     ).order_by('apellidos', 'nombres', 'id')  # orden estable: el id desempata homónimos
 
     if query:
@@ -59,6 +70,8 @@ def lista_personas(request):
         personas = personas.filter(tipo_personal=tipo_filtro)
     if facultad_filtro:
         personas = personas.filter(facultad_id=facultad_filtro)
+    terminaron = request.GET.get('estado') == 'terminaron'
+    personas = personas.filter(activo=not terminaron)
 
     facultades = Facultad.objects.filter(activo=True)
 
@@ -70,9 +83,39 @@ def lista_personas(request):
         'facultades': facultades,
         'query': query,
         'tipo_filtro': tipo_filtro,
+        'terminaron': terminaron,
+        'tipos_personal': Persona.TIPO_PERSONAL,
         'facultad_filtro': facultad_filtro,
     }
     return render(request, 'personas/lista.html', context)
+
+
+def permisos_trayectoria(user):
+    """(ver participaciones, ver avance en la Matriz) de una persona, además de view_persona."""
+    return (user.has_perm('capacitaciones.view_participacion'),
+            user.has_perm('personas.view_matriculamatrizdocente'))
+
+
+TIPOS_DOCENTE = ('Docente', 'Ambos')
+MIN_LETRAS_BUSQUEDA = 2
+MAX_RESULTADOS_BUSQUEDA = 20
+
+
+def buscar_docentes_portal(texto):
+    """Docentes (también los que terminaron la formación) que coinciden con cada palabra.
+
+    Cada palabra debe aparecer en nombres, apellidos o código. Devuelve como mucho
+    MAX_RESULTADOS_BUSQUEDA y si hay más, para pedir que se escriba más.
+    """
+    palabras = texto.split()
+    if len(texto) < MIN_LETRAS_BUSQUEDA or not palabras:
+        return [], False
+    consulta = Persona.objects.filter(tipo_personal__in=TIPOS_DOCENTE).select_related('facultad')
+    for palabra in palabras[:6]:
+        consulta = consulta.filter(Q(nombres__icontains=palabra) | Q(apellidos__icontains=palabra)
+                                   | Q(codigo_empleado__icontains=palabra))
+    encontradas = list(consulta.order_by('apellidos', 'nombres')[:MAX_RESULTADOS_BUSQUEDA + 1])
+    return encontradas[:MAX_RESULTADOS_BUSQUEDA], len(encontradas) > MAX_RESULTADOS_BUSQUEDA
 
 
 @permission_required('personas.view_persona', raise_exception=True)
@@ -81,39 +124,57 @@ def portal_docente_view(request):
     Portal del Docente / 'Mi Trayectoria'.
     Línea de tiempo con horas acumuladas, metas anuales, diplomas y retroalimentación.
     """
+    # El padrón puede tener cientos de personas: en vez de una lista con todas, se busca por texto.
+    busqueda = request.GET.get('buscar', '').strip()[:100]
+    resultados, hay_mas = buscar_docentes_portal(busqueda)
+
     persona_id = request.GET.get('docente')
     if persona_id:
         docente = get_object_or_404(Persona.objects.select_related('facultad'), pk=persona_id)
+    elif busqueda:
+        # Se abre directo el código exacto, o la única coincidencia de un nombre. Con ninguna o
+        # varias no se abre a nadie: mostrar al primero del padrón haría creer que es el docente
+        # buscado (y su constancia). Un texto con números que no es un código exacto tampoco:
+        # «DOC-1000» no debe abrir «DOC-10000» solo porque es la única que lo contiene.
+        exacto = (Persona.objects.filter(tipo_personal__in=TIPOS_DOCENTE, codigo_empleado__iexact=busqueda)
+                  .select_related('facultad').first())
+        parece_codigo = any(caracter.isdigit() for caracter in busqueda)
+        docente = exacto or (resultados[0] if len(resultados) == 1 and not parece_codigo else None)
     else:
-        docente = Persona.objects.filter(tipo_personal__in=['Docente', 'Ambos']).select_related('facultad').first()
+        docente = (Persona.objects.filter(tipo_personal__in=TIPOS_DOCENTE).select_related('facultad').first()
+                   or Persona.objects.first())
 
-    if not docente:
-        docente = Persona.objects.first()
-
-    docentes_list = Persona.objects.filter(tipo_personal__in=['Docente', 'Ambos']).order_by('apellidos')
+    # Ver al docente (view_persona) no basta para ver sus capacitaciones, notas y horas ni su avance
+    # en la Matriz: cada módulo tiene su permiso y sin él esos datos ni se consultan.
+    ver_participaciones, ver_matriz = permisos_trayectoria(request.user)
 
     # Línea de tiempo cronológica de participaciones
     participaciones_timeline = []
-    if docente:
+    if docente and ver_participaciones:
         participaciones_timeline = Participacion.objects.select_related(
             'capacitacion', 'capacitacion__area_formacion', 'capacitacion__tipo_modalidad', 'capacitacion__proveedor'
         ).filter(persona=docente).order_by('-capacitacion__fecha_inicio')
 
     # Identificar capacitaciones que ya aprobó pero que no ha respondido encuesta de satisfacción
-    encuestas_respondidas_ids = EncuestaSatisfaccion.objects.filter(participante=docente).values_list('capacitacion_id', flat=True) if docente else []
-    
-    # Progreso de meta anual
-    horas_anio = docente.horas_anio_actual if docente else 0
+    encuestas_respondidas_ids = (EncuestaSatisfaccion.objects.filter(participante=docente).values_list('capacitacion_id', flat=True)
+                                 if docente and ver_participaciones else [])
+
+    # Progreso de meta anual (se calcula con sus participaciones)
+    horas_anio = docente.horas_anio_actual if docente and ver_participaciones else 0
     meta_anual = docente.meta_horas_anuales if docente else 40
-    pct_meta = docente.porcentaje_meta_anual if docente else 0
+    pct_meta = docente.porcentaje_meta_anual if docente and ver_participaciones else 0
     horas_faltantes = max(0, meta_anual - horas_anio)
 
     # Matrículas de la matriz docente
-    matriculas_matriz = MatriculaMatrizDocente.objects.select_related('competencia').filter(persona=docente).order_by('competencia__orden') if docente else []
+    matriculas_matriz = (MatriculaMatrizDocente.objects.select_related('competencia').filter(persona=docente).order_by('competencia__orden')
+                         if docente and ver_matriz else [])
 
     context = {
+        'ver_participaciones': ver_participaciones,
         'docente': docente,
-        'docentes_list': docentes_list,
+        'busqueda': busqueda,
+        'resultados': resultados,
+        'hay_mas': hay_mas,
         'timeline': participaciones_timeline,
         'encuestas_respondidas_ids': list(encuestas_respondidas_ids),
         'horas_anio': horas_anio,
@@ -135,7 +196,7 @@ def nombre_archivo_seguro(texto):
     return re.sub(r'[^\w.-]+', '_', str(texto)).strip('_') or 'docente'
 
 
-@permission_required('personas.view_persona', raise_exception=True)
+@permission_required(['personas.view_persona', 'capacitaciones.view_participacion'], raise_exception=True)
 def descargar_constancia_pdf(request, pk):
     """
     Genera y descarga en formato PDF oficial la Constancia de Trayectoria Formativa
@@ -393,7 +454,9 @@ def crear_persona(request):
     next_code = siguiente_codigo() if request.method != 'POST' else form['codigo_empleado'].value()
 
     form.initial['codigo_empleado'] = next_code
-    form.initial['grado_academico'] = 'Maestría'
+    if request.method != 'POST':
+        # Se eligen a propósito: un valor puesto de antemano se guardaba sin que nadie lo revisara.
+        form.initial['grado_academico'] = form.initial['sexo'] = ''
 
     context = {
         'form': form,
@@ -463,28 +526,60 @@ def ficha_persona(request, pk):
         pk=pk
     )
 
-    participaciones = Participacion.objects.select_related(
-        'capacitacion', 'capacitacion__area_formacion', 'capacitacion__tipo_modalidad'
-    ).filter(persona=persona).order_by('-capacitacion__fecha_inicio')
+    # Como en el portal: sin el permiso de cada módulo, sus datos ni se consultan.
+    ver_participaciones, ver_matriz = permisos_trayectoria(request.user)
+    participaciones = Participacion.objects.none()
+    total_horas = total_aprobados = total_en_curso = 0
+    if ver_participaciones:
+        participaciones = Participacion.objects.select_related(
+            'capacitacion', 'capacitacion__area_formacion', 'capacitacion__tipo_modalidad'
+        ).filter(persona=persona).order_by('-capacitacion__fecha_inicio')
 
-    acreditadas = participaciones.filter(Participacion.acreditadas())
-    total_horas = acreditadas.aggregate(
-        total=Sum('horas_acreditadas')
-    )['total'] or 0
+        acreditadas = participaciones.filter(Participacion.acreditadas())
+        total_horas = acreditadas.aggregate(
+            total=Sum('horas_acreditadas')
+        )['total'] or 0
 
-    total_aprobados = acreditadas.count()
-    total_en_curso = participaciones.filter(estado_asistencia='Inscrito').count()
-    matriculas_matriz = MatriculaMatrizDocente.objects.select_related('competencia').filter(persona=persona).order_by('competencia__orden')
+        total_aprobados = acreditadas.count()
+        total_en_curso = participaciones.filter(estado_asistencia='Inscrito').count()
+    matriculas_matriz = (MatriculaMatrizDocente.objects.select_related('competencia').filter(persona=persona).order_by('competencia__orden')
+                         if ver_matriz else [])
 
     context = {
         'persona': persona,
+        'ver_participaciones': ver_participaciones,
         'participaciones': participaciones,
         'matriculas_matriz': matriculas_matriz,
         'total_horas': total_horas,
         'total_aprobados': total_aprobados,
         'total_en_curso': total_en_curso,
+        'cambios_formacion': persona.cambios_formacion.select_related('usuario'),
+        'fin_formacion': fin_de_formacion(persona),
+        # Suspender es una baja: exige el permiso de eliminar, que tiene el Administrador y no el Coordinador.
+        'puede_cambiar_formacion': request.user.has_perm('personas.delete_persona'),
     }
     return render(request, 'personas/ficha.html', context)
+
+
+@require_POST
+@permission_required('personas.delete_persona', raise_exception=True)
+def cambiar_formacion_view(request, pk):
+    """Marca que la persona terminó la formación (queda suspendida) o que regresó."""
+    from apps.core.views import registrar_log
+
+    persona = get_object_or_404(Persona, pk=pk)
+    tipo = request.POST.get('tipo')
+    if tipo not in (CambioFormacion.FIN, CambioFormacion.REGRESO):
+        messages.error(request, 'No se pudo guardar el cambio. Inténtalo de nuevo.')
+        return redirect('personas:ficha', pk=pk)
+    termina = tipo == CambioFormacion.FIN
+    if cambiar_formacion(persona.pk, tipo, request.user):
+        registrar_log(request, 'UPDATE', 'personas', pk, {'nombre': persona.nombre_completo, 'formacion': tipo})
+        messages.success(request, f'{persona.nombre_completo} quedó suspendido. Su historial se conserva.' if termina
+                         else f'{persona.nombre_completo} vuelve a estar activo.')
+    else:
+        messages.error(request, f'{persona.nombre_completo} ya estaba {"suspendido" if termina else "activo"}.')
+    return redirect('personas:ficha', pk=pk)
 
 
 @permission_required('personas.view_matriculamatrizdocente', raise_exception=True)
@@ -496,12 +591,7 @@ def matriz_docente_view(request):
     contrato_filtro = request.GET.get('contrato', '')
     query = request.GET.get('q', '')
 
-    docentes = Persona.objects.filter(tipo_personal__in=['Docente', 'Ambos']).select_related('facultad').annotate(
-        horas_acreditadas_anio=Sum('participaciones__horas_acreditadas', filter=(
-            Participacion.acreditadas('participaciones__')
-            & Q(participaciones__capacitacion__fecha_inicio__year=timezone.now().year)
-        ), default=0),
-    )
+    docentes = Persona.objects.filter(activo=True, tipo_personal__in=['Docente', 'Ambos']).select_related('facultad')
 
     if query:
         docentes = docentes.filter(
@@ -513,9 +603,21 @@ def matriz_docente_view(request):
         docentes = docentes.filter(facultad_id=facultad_filtro)
     if contrato_filtro:
         docentes = docentes.filter(tipo_contrato=contrato_filtro)
+    # Los filtros no tocan participaciones: anotar después da el mismo resultado y deja una
+    # subconsulta de ids sin agregados para limitar las matrículas.
+    ids_docentes = docentes.order_by().values('pk')
+    docentes = docentes.annotate(
+        horas_acreditadas_anio=Sum('participaciones__horas_acreditadas', filter=(
+            Participacion.acreditadas('participaciones__')
+            & Q(participaciones__capacitacion__fecha_inicio__year=timezone.now().year)
+        ), default=0),
+    )
 
     competencias = CompetenciaMatriz.objects.filter(activo=True).order_by('orden')
-    matriculas = MatriculaMatrizDocente.objects.select_related('competencia').all()
+    # Solo las matrículas de los docentes listados y de competencias activas (antes: todas).
+    matriculas = MatriculaMatrizDocente.objects.select_related('competencia').filter(
+        persona__in=ids_docentes, competencia__activo=True,
+    )
     matriculas_map = {(m.persona_id, m.competencia_id): m for m in matriculas}
 
     matriz_filas = []
@@ -555,35 +657,109 @@ def matriz_docente_view(request):
         'query': query,
         'total_docentes': docentes.count(),
         'total_competencias': competencias.count(),
+        # Alta y modificación son permisos distintos (D8): cada celda exige el suyo.
+        'puede_matricular': request.user.has_perm('personas.add_matriculamatrizdocente'),
+        'puede_cambiar_matricula': request.user.has_perm('personas.change_matriculamatrizdocente'),
     }
     return render(request, 'personas/matriz_docente.html', context)
 
 
-@permission_required('personas.change_matriculamatrizdocente', raise_exception=True)
+def destino_interno(request, candidato, respaldo):
+    """URL de retorno solo si es del propio sitio; si no, el respaldo (evita open redirect)."""
+    if candidato and url_has_allowed_host_and_scheme(
+        candidato, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+    ):
+        return candidato
+    return reverse(respaldo)
+
+
+ESTADOS_MATRICULA = {clave for clave, _ in MatriculaMatrizDocente.ESTADOS}
+
+
+def _datos_matricula(post):
+    """Valida el POST de la matrícula. Devuelve (persona, competencia, cambios) o lanza ValidationError."""
+    persona_id = post.get('persona_id')
+    competencia_id = post.get('competencia_id')
+    if not persona_id or not competencia_id:
+        raise ValidationError('Seleccione el docente y la competencia.')
+    try:
+        persona = Persona.objects.filter(pk=persona_id).first()
+        competencia = CompetenciaMatriz.objects.filter(pk=competencia_id).first()
+    except ValidationError:  # identificador mal formado
+        persona = competencia = None
+    if persona is None or competencia is None:
+        raise ValidationError('El docente o la competencia no existen.')
+    comprobar_avance(persona)
+    # Un campo que el formulario no envía no se toca (en un alta queda el valor del modelo): la
+    # Matriz manda solo lo que el usuario cambió, y así no pisa lo que otra persona corrigió.
+    cambios = {}
+    if 'estado' in post:
+        cambios['estado'] = post['estado']
+        if cambios['estado'] not in ESTADOS_MATRICULA:
+            raise ValidationError('El estado de la matrícula no es válido.')
+    if 'fecha_completado' in post:
+        fecha = post['fecha_completado'].strip()
+        try:
+            cambios['fecha_completado'] = date.fromisoformat(fecha) if fecha else None
+        except ValueError:
+            raise ValidationError('La fecha de finalización no es válida (AAAA-MM-DD).') from None
+    if 'nombre_curso_especialidad' in post:
+        # El navegador envía los saltos de línea como \r\n: contarían doble para el máximo.
+        cambios['nombre_curso_especialidad'] = post['nombre_curso_especialidad'].replace('\r\n', '\n').strip()
+        largo = MatriculaMatrizDocente._meta.get_field('nombre_curso_especialidad').max_length
+        if len(cambios['nombre_curso_especialidad']) > largo:
+            raise ValidationError(f'El nombre del curso admite como máximo {largo} caracteres.')
+    if 'observaciones' in post:
+        cambios['observaciones'] = post['observaciones']
+    return persona, competencia, cambios
+
+
+def _guardar_matricula(user, persona, competencia, defaults):
+    """Alta con add_matriculamatrizdocente; actualización con change_ (D8).
+
+    La fila existente se bloquea. Si otro proceso crea la matrícula entre la consulta y el
+    alta, la restricción única lo detecta y la operación pasa a ser una actualización, que
+    exige el permiso de modificación: un usuario sin permiso de alta nunca crea una matrícula.
+    """
+    with transaction.atomic():
+        mat = MatriculaMatrizDocente.objects.select_for_update().filter(
+            persona=persona, competencia=competencia).first()
+        if mat is None:
+            if not user.has_perm('personas.add_matriculamatrizdocente'):
+                raise PermissionDenied
+            try:
+                with transaction.atomic():
+                    return MatriculaMatrizDocente.objects.create(
+                        persona=persona, competencia=competencia, **defaults)
+            except IntegrityError:
+                mat = MatriculaMatrizDocente.objects.select_for_update().get(
+                    persona=persona, competencia=competencia)
+        if not user.has_perm('personas.change_matriculamatrizdocente'):
+            raise PermissionDenied
+        for campo, valor in defaults.items():
+            setattr(mat, campo, valor)
+        mat.save()
+        return mat
+
+
 def matricular_docente_matriz(request):
     """
     Registra o actualiza el estado de un docente en una competencia específica de la Matriz.
     """
+    if not (request.user.has_perm('personas.add_matriculamatrizdocente')
+            or request.user.has_perm('personas.change_matriculamatrizdocente')):
+        raise PermissionDenied
+    destino = destino_interno(
+        request, request.POST.get('next') or request.META.get('HTTP_REFERER'), 'personas:matriz_docente',
+    )
 
     if request.method == 'POST':
-        persona_id = request.POST.get('persona_id')
-        competencia_id = request.POST.get('competencia_id')
-        estado = request.POST.get('estado', 'Pendiente')
-        fecha = request.POST.get('fecha_completado') or None
-        especialidad = request.POST.get('nombre_curso_especialidad', '')
-        observaciones = request.POST.get('observaciones', '')
+        try:
+            persona, competencia, defaults = _datos_matricula(request.POST)
+            mat = _guardar_matricula(request.user, persona, competencia, defaults)
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+        else:
+            messages.success(request, f"Matrícula actualizada para {persona.nombre_completo}: {competencia.nombre} [{mat.estado}].")
 
-        if persona_id and competencia_id:
-            mat, created = MatriculaMatrizDocente.objects.update_or_create(
-                persona_id=persona_id,
-                competencia_id=competencia_id,
-                defaults={
-                    'estado': estado,
-                    'fecha_completado': fecha if fecha else None,
-                    'nombre_curso_especialidad': especialidad,
-                    'observaciones': observaciones,
-                }
-            )
-            messages.success(request, f"Matrícula actualizada para {mat.persona.nombre_completo}: {mat.competencia.nombre} [{estado}].")
-
-    return redirect(request.META.get('HTTP_REFERER', 'personas:matriz_docente'))
+    return redirect(destino)

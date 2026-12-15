@@ -24,7 +24,7 @@ if errorlevel 1 (
     echo El Python de .venv no funciona o es anterior a 3.12. Pide a soporte que lo repare.
     goto fail
 )
-".venv\Scripts\python.exe" -m pip install -r "sigecap\requirements.txt" || goto fail
+".venv\Scripts\python.exe" -m pip install --require-hashes -r "sigecap\requirements.lock" || goto fail
 ".venv\Scripts\python.exe" -m pip check || goto fail
 ".venv\Scripts\python.exe" "sigecap\local_windows.py" instalar || goto fail
 echo Para abrir SIGECAP, haz doble clic en iniciar.bat.

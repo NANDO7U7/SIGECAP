@@ -132,6 +132,11 @@ class RevisionHorasTests(TestCase):
         self.assertEqual(event.detalles['nuevo']['horas_acreditadas'], 8)
         history = self.client.get(reverse('capacitaciones:historial_horas', args=[self.course.pk, self.part.pk]))
         self.assertContains(history, 'Se verificó el acta')
+        for fragmento in ('id="historial-decisiones" class="historial-cambios"', '<ol class="lista-filas">',
+                          'Motivo: Se verificó el acta', 'class="etiqueta c-naranja">Corrección',
+                          'class="etiqueta c-rosa">Rechazó', 'class="etiqueta c-azul">Horas'):
+            self.assertContains(history, fragmento)
+        self.assertNotContains(history, 'pp-timeline')
 
     def test_batch_requires_confirmation_and_rolls_back_on_invalid_selection(self):
         other = Persona.objects.create(codigo_empleado='REV-03', nombres='Segunda', apellidos='Prueba')
@@ -196,12 +201,7 @@ class RevisionHorasTests(TestCase):
         self.assertEqual(Participacion.objects.values().get(pk=self.part.pk), previous)
         self.assertEqual(self.client.post(reverse('capacitaciones:eliminar_pif', args=[self.course.pk])).status_code, 409)
 
-    def test_qr_excel_and_matrix_do_not_credit(self):
-        qr = self.client.post(reverse('capacitaciones:asistencia_qr', args=[self.course.pk]),
-                              {'identificador': self.person.codigo_empleado})
-        self.assertContains(qr, 'La acreditación requiere revisión administrativa')
-        self.part.refresh_from_db()
-        self.assertEqual((self.part.estado_asistencia, self.part.horas_acreditadas), ('Asistió', 0))
+    def test_excel_and_matrix_do_not_credit(self):
         workbook = Workbook()
         workbook.active.append(['Columna'] * 24)
         row = [''] * 24

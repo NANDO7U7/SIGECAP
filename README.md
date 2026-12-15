@@ -71,7 +71,7 @@ tras confirmar su respaldo privado; permanecen en el historial de Git.
 
 ## 👥 Roles del Sistema
 1. **Administrador del Sistema:** Gestión total de catálogos vía Django Admin, capacitaciones, usuarios, costos y consulta de bitácora inmutable de auditoría.
-2. **Gestor de Capacitación:** Coordinación de eventos de sus áreas formativas, registro de asistencias y subida de evidencias.
+2. **Gestor de Capacitación:** Coordinación de eventos de sus áreas formativas, registro de horas y subida de evidencias.
 3. **Directivo / Consulta:** Visualización de dashboards de inversión, cobertura docente y reportes ejecutivos consolidados.
 4. **Docente / Administrativo:** Consulta de historial formativo acumulado y descarga de constancias y diplomas propios.
 

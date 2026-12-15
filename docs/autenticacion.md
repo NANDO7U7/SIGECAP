@@ -10,7 +10,7 @@ el mismo mensaje para cuentas inexistentes, inactivas y contraseñas incorrectas
 No hay registro público de cuentas.
 
 `LoginRequiredMiddleware`, después de `AuthenticationMiddleware`, exige sesión
-en las vistas de todos los módulos, APIs, portales, exportaciones, QR y archivos
+en las vistas de todos los módulos, APIs, portales, exportaciones y archivos
 media servidos por Django en desarrollo. Los recursos estáticos siguen disponibles
 para presentar el login. El login de Django Admin conduce al formulario común;
 Admin conserva su control de acceso para personal autorizado. Las vistas privadas

@@ -1,0 +1,21 @@
+{# Resultados del buscador de docentes del panel de participantes. Cada «Agregar» envía su persona_id. #}
+{% if busqueda_docente|length >= 2 %}
+    {% if resultados_docentes %}
+    <ul class="pp-docentes">
+        {% for p in resultados_docentes %}
+        <li>
+            <span class="pp-docente">
+                <strong>{{ p.nombre_completo }}</strong>
+                <small>{{ p.codigo_empleado }} · {{ p.facultad.nombre|default:"Sin facultad" }} · {{ p.get_tipo_personal_display }}</small>
+            </span>
+            <button type="submit" class="btn btn-primary btn-sm" name="persona_id" value="{{ p.pk }}" aria-label="Agregar a {{ p.nombre_completo }}">Agregar</button>
+        </li>
+        {% endfor %}
+    </ul>
+    {% if hay_mas_docentes %}<p class="pp-docentes-nota">Hay más personas con «{{ busqueda_docente }}». Escribe más letras del nombre o el código.</p>{% endif %}
+    {% else %}
+    <p class="pp-docentes-nota">No hay nadie activo con «{{ busqueda_docente }}» que no esté ya inscrito.</p>
+    {% endif %}
+{% else %}
+    <p class="pp-docentes-nota">Escribe al menos 2 letras del nombre, apellido o código.</p>
+{% endif %}

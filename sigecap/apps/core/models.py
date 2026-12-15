@@ -62,3 +62,29 @@ class ContadorCodigo(models.Model):
     def __str__(self):
         sufijo_anio = f'-{self.anio}' if self.anio else ''
         return f'{self.prefijo}{sufijo_anio}: {self.ultimo_valor}'
+
+
+class PermisoAgregadoMigracion(models.Model):
+    """Permiso que una migración añadió a un grupo, para que revertirla retire solo ese.
+
+    Guarda identificadores y no claves foráneas: borrar un grupo no debe depender de esta tabla.
+    """
+
+    migracion = models.CharField(max_length=100, verbose_name='Migración')
+    grupo_id = models.BigIntegerField(verbose_name='ID del grupo')
+    permiso_id = models.BigIntegerField(verbose_name='ID del permiso')
+
+    class Meta:
+        db_table = 'permisos_agregados_migracion'
+        verbose_name = 'Permiso agregado por migración'
+        verbose_name_plural = 'Permisos agregados por migraciones'
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(
+                fields=['migracion', 'grupo_id', 'permiso_id'],
+                name='permiso_agregado_migracion_uniq',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.migracion}: permiso {self.permiso_id} en grupo {self.grupo_id}'

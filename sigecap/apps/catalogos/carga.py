@@ -1,10 +1,15 @@
-from unicodedata import normalize
+from unicodedata import combining, normalize
 
 from django.core.management.base import CommandError
 
 
 def nombre_normalizado(nombre):
     return normalize('NFC', ' '.join(nombre.split()).casefold())
+
+
+def nombre_sin_tildes(nombre):
+    """Como nombre_normalizado, pero «Pedagogia» vale por «Pedagogía»."""
+    return ''.join(letra for letra in normalize('NFKD', nombre_normalizado(nombre)) if not combining(letra))
 
 
 def bloquear_catalogo(connection, model):

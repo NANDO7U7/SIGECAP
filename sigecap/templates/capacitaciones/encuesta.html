@@ -105,7 +105,7 @@
         </div>
 
         <div class="form-actions-bar">
-            <a href="{% if docente %}/personas/portal/?docente={{ docente.id }}{% else %}{% url 'capacitaciones:detalle' capacitacion.id %}{% endif %}" class="btn btn-outline">Cancelar</a>
+            <a href="{% if docente and perms.personas.view_persona %}/personas/portal/?docente={{ docente.id }}{% else %}{% url 'capacitaciones:detalle' capacitacion.id %}{% endif %}" class="btn btn-outline">Cancelar</a>
             <button type="submit" class="btn btn-primary">
                 <span class="material-symbols-outlined">send</span>
                 <span>Enviar Evaluación</span>

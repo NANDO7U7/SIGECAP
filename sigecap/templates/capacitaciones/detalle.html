@@ -2,152 +2,116 @@
 {% load static %}
 {% block body_class %}courses-page course-detail-page{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{% static 'css/participantes.css' %}">
-<script src="{% static 'js/participantes.js' %}" defer></script>
+<link rel="stylesheet" href="{% static 'css/participantes.css' %}?v=20261215-4">
+<script src="{% static 'js/participantes.js' %}?v=20261215-3" defer></script>
 <link rel="stylesheet" href="{% static 'css/course-list.css' %}?v=20261118-1">
 {% endblock %}
 
-{% block title %}{{ capacitacion.codigo }} — {{ capacitacion.nombre }}{% endblock %}
-{% block page_title %}{{ capacitacion.codigo }}{% endblock %}
-{% block page_subtitle %}{{ capacitacion.nombre }}{% endblock %}
+{% block title %}{{ capacitacion.nombre }} — SIGECAP{% endblock %}
+{% block page_title %}{{ capacitacion.nombre }}{% endblock %}
+{% block page_subtitle %}{% if capacitacion.fecha_fin != capacitacion.fecha_inicio %}Del {{ capacitacion.fecha_inicio|date:"j \d\e F" }} al {{ capacitacion.fecha_fin|date:"j \d\e F \d\e Y" }}{% else %}{{ capacitacion.fecha_inicio|date:"j \d\e F \d\e Y" }}{% endif %} · {{ capacitacion.horas_duracion }} horas · {{ capacitacion.tipo_modalidad.tipo }} · {{ capacitacion.tipo_modalidad.modalidad }}{% endblock %}
+
+{% block header_buttons %}
+{% if perms.capacitaciones.change_capacitacion %}
+<a href="{% url 'capacitaciones:editar' capacitacion.id %}" class="btn btn-secondary">Editar datos</a>
+{% endif %}
+<a href="{% url 'capacitaciones:lista' %}" class="btn btn-outline">Volver</a>
+{% endblock %}
 
 {% block content %}
-<!-- Cabecera de la Capacitación -->
-<div class="card" style="margin-bottom: 24px;">
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 16px;">
-        <div style="flex: 1; min-width: min(300px, 100%);">
-            <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 8px;">
-                <span class="badge 
-                    {% if capacitacion.estado == 'En Curso' %}badge-en-curso
-                    {% elif capacitacion.estado == 'Finalizada' %}badge-finalizada
-                    {% elif capacitacion.estado == 'Planificada' %}badge-planificada
-                    {% else %}badge-cancelada{% endif %}">
-                    {{ capacitacion.estado }}
-                </span>
-                <span style="font-size: 13px; color: var(--text-muted);">
-                    {{ capacitacion.area_formacion.nombre }} • {{ capacitacion.tipo_modalidad.tipo }} ({{ capacitacion.tipo_modalidad.modalidad }})
-                </span>
-            </div>
-            <h2 style="font-size: 22px; color: var(--color-primary); font-weight: 800; margin-bottom: 12px;">
-                {{ capacitacion.nombre }}
-            </h2>
-            <p style="color: var(--text-secondary); line-height: 1.6;">
-                {{ capacitacion.descripcion|default:"Sin descripción adicional." }}
-            </p>
-        </div>
-
-        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-            <a href="{% url 'capacitaciones:editar' capacitacion.id %}" class="btn btn-secondary" title="Editar información de la capacitación">
-                <span class="material-symbols-outlined" style="font-size: 16px;">edit</span>
-                <span>Editar</span>
-            </a>
-            <a href="{% url 'capacitaciones:duplicar' capacitacion.id %}" class="btn btn-secondary" title="Crear una nueva edición basada en esta">
-                <span class="material-symbols-outlined" style="font-size: 16px;">content_copy</span>
-                <span>Duplicar</span>
-            </a>
-            <a href="{% url 'capacitaciones:qr_asistencia' capacitacion.id %}" target="_blank" class="btn btn-primary" title="Proyectar o imprimir código QR para el aula">
-                <span class="material-symbols-outlined" style="font-size: 16px;">qr_code_2</span>
-                <span>Póster QR</span>
-            </a>
-            <button type="button" onclick="document.getElementById('modalEliminarCapacitacionDetalle').style.display='flex';" class="btn btn-outline-danger" title="Eliminar capacitación permanentemente sin ir a Django Admin">
-                <span class="material-symbols-outlined" style="font-size: 16px;">delete</span>
-                <span>Eliminar</span>
-            </button>
-            <a href="{% url 'capacitaciones:lista' %}" class="btn btn-outline">
-                <span class="material-symbols-outlined" style="font-size: 16px;">arrow_back</span>
-                <span>Listado</span>
-            </a>
-        </div>
+<div class="pila ficha-capacitacion">
+    <div class="renglon ficha-cabecera">
+        <p>{% if capacitacion.tiene_horario %}{{ capacitacion.horario_texto }}.{% endif %} {{ capacitacion.area_formacion.nombre }}.</p>
+        <span class="etiqueta {% if capacitacion.estado == 'Finalizada' %}c-verde{% elif capacitacion.estado == 'En Curso' %}c-azul{% elif capacitacion.estado == 'Cancelada' %}c-rosa{% else %}c-naranja{% endif %}">{{ capacitacion.estado }}</span>
     </div>
 
-    <!-- Metadatos Clave en Barra -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border-subtle);">
+    {% if perms.capacitaciones.view_evidencia and capacitacion.tiene_evidencias_pendientes %}
+    <section class="card aviso c-naranja ficha-aviso">
         <div>
-            <small style="color: var(--text-muted); text-transform: uppercase; font-size: 11px; font-weight: 600;">Duración</small>
-            <div style="font-size: 15px; font-weight: 700; color: var(--text-primary);">{{ capacitacion.horas_duracion }} Horas</div>
+            <strong>Esta capacitación ya terminó y no tiene evidencias</strong>
+            <p>Falta subir la lista de asistencia o las fotos.</p>
         </div>
-        <div>
-            <small style="color: var(--text-muted); text-transform: uppercase; font-size: 11px; font-weight: 600;">Período</small>
-            <div style="font-size: 13px; font-weight: 600; color: var(--text-primary);">
-                {{ capacitacion.fecha_inicio|date:"d/M/Y" }} - {{ capacitacion.fecha_fin|date:"d/M/Y" }}
-            </div>
+        {% if perms.capacitaciones.add_evidencia %}
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('modalEvidencia').style.display='flex';">Subir evidencias</button>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    <div class="lista-filas">
+        <div class="fila">
+            <span><strong>Participantes ({{ inscritos }} de {{ capacitacion.cupo_maximo }})</strong>
+                <small>{% for part in participaciones|slice:":5" %}{{ part.persona.nombre_completo }}{% if not forloop.last %}, {% endif %}{% empty %}Todavía no hay nadie inscrito{% endfor %}{% if participaciones|length > 5 %} y {{ participaciones|length|add:"-5" }} más{% endif %}</small></span>
+            {% if puede_inscribir %}<a class="btn btn-primary btn-sm" href="#buscar-docente" onclick="setTimeout(() => document.getElementById('buscar-docente').focus(), 0)">Agregar docentes</a>{% endif %}
         </div>
-        <div>
-            <small style="color: var(--text-muted); text-transform: uppercase; font-size: 11px; font-weight: 600;">Proveedor / Docente</small>
-            <div style="font-size: 13px; font-weight: 600; color: var(--text-primary);">
-                {{ capacitacion.proveedor.nombre|default:"Personal Interno" }}
-            </div>
+        <div class="fila">
+            <span><strong>Estado</strong><small>{{ capacitacion.estado }}</small></span>
+            {% if perms.capacitaciones.change_capacitacion %}<a class="btn btn-outline btn-sm" href="{% url 'capacitaciones:editar' capacitacion.id %}">Cambiar</a>{% endif %}
         </div>
-        <div>
-            <small style="color: var(--text-muted); text-transform: uppercase; font-size: 11px; font-weight: 600;">Inscripciones</small>
-            <div style="font-size: 15px; font-weight: 700; color: var(--color-secondary);">
-                {{ inscritos }} / {{ capacitacion.cupo_maximo }}
-            </div>
+        <div class="fila">
+            <span><strong>Encuesta de satisfacción</strong>
+                <small>{% if total_encuestas %}{{ promedio_global }} de 5 · {{ total_encuestas }} respuesta{{ total_encuestas|pluralize }}{% elif ya_empezo %}Todavía no hay respuestas{% else %}Se responde después del evento{% endif %}</small></span>
+            <span class="opciones-fila">
+                {% if total_encuestas %}<a class="btn btn-outline btn-sm" href="#encuestas">Ver</a>{% endif %}
+                {% if perms.capacitaciones.add_encuestasatisfaccion and ya_empezo and capacitacion.estado != 'Cancelada' %}<a class="btn btn-secondary btn-sm" href="{% url 'capacitaciones:encuesta' capacitacion.id %}">Responder</a>{% endif %}
+            </span>
         </div>
-        <div>
-            <small style="color: var(--text-muted); text-transform: uppercase; font-size: 11px; font-weight: 600;">Asistencias QR</small>
-            <div style="font-size: 15px; font-weight: 700; color: var(--color-success);">
-                {{ capacitacion.total_asistencias }} Confirmadas
-            </div>
+        {% if capacitacion.total_asistencias %}
+        <div class="fila">
+            <span><strong>Asistencia</strong><small>{{ capacitacion.total_asistencias }} asistencia{{ capacitacion.total_asistencias|pluralize }} registrada{{ capacitacion.total_asistencias|pluralize }}</small></span>
         </div>
-        <div>
-            <small style="color: var(--text-muted); text-transform: uppercase; font-size: 11px; font-weight: 600;">Estado Evidencias</small>
-            <div style="margin-top: 2px;">
-                {% if capacitacion.tiene_evidencias_pendientes %}
-                <span class="badge badge-cancelada" style="font-size: 10px;">Pendientes (Crítico)</span>
-                {% elif capacitacion.evidencias.count > 0 %}
-                <span class="badge badge-finalizada" style="font-size: 10px;">Completas ({{ capacitacion.evidencias.count }})</span>
-                {% else %}
-                <span class="badge badge-planificada" style="font-size: 10px;">En Plazo</span>
-                {% endif %}
-            </div>
+        {% endif %}
+        <div class="fila">
+            <span><strong>Facultades</strong><small>{% for f in capacitacion.facultades.all %}{{ f.nombre }}{% if not forloop.last %}, {% endif %}{% empty %}Sin indicar{% endfor %}</small></span>
         </div>
+        <div class="fila">
+            <span><strong>Quién la imparte</strong><small>{{ capacitacion.proveedor.nombre|default:"Personal de la universidad" }}</small></span>
+        </div>
+        {% if capacitacion.lugar_o_enlace %}
+        <div class="fila">
+            <span><strong>Lugar o enlace</strong><small>{{ capacitacion.lugar_o_enlace }}</small></span>
+        </div>
+        {% endif %}
+        {% if capacitacion.descripcion %}
+        <div class="fila">
+            <span><strong>Objetivo</strong><small>{{ capacitacion.descripcion }}</small></span>
+        </div>
+        {% endif %}
     </div>
+
+    {% if perms.capacitaciones.add_capacitacion or capacitacion.eliminable %}
+    <details class="ficha-mas">
+        <summary>Más acciones</summary>
+        <div class="opciones-fila">
+            {% if perms.capacitaciones.add_capacitacion %}<a href="{% url 'capacitaciones:duplicar' capacitacion.id %}" class="btn btn-outline">Duplicar para otra fecha</a>{% endif %}
+            {% if capacitacion.eliminable %}<button type="button" onclick="document.getElementById('modalEliminarCapacitacionDetalle').style.display='flex';" class="btn btn-outline-danger">Eliminar capacitación</button>{% endif %}
+        </div>
+    </details>
+    {% endif %}
 </div>
 
 {% include 'capacitaciones/panel_participantes.html' %}
 
 <!-- Sección de Evidencias Digitales y Diplomas de Respaldo -->
+{% if perms.capacitaciones.view_evidencia or perms.capacitaciones.add_evidencia %}
 <div class="card" id="evidencias">
     <div class="card-header">
         <div class="card-title">
             <span class="material-symbols-outlined" style="color: var(--color-primary);">folder_shared</span>
-            <span>Evidencias y Documentos de Respaldo ({{ evidencias.count }})</span>
+            <span>Evidencias{% if perms.capacitaciones.view_evidencia %} ({{ evidencias|length }}){% endif %}</span>
         </div>
         <div style="display: flex; gap: 8px; align-items: center;">
+            {% if perms.capacitaciones.add_evidencia %}
             <button type="button" onclick="document.getElementById('modalEvidencia').style.display='flex';" class="btn btn-primary btn-sm">
                 <span class="material-symbols-outlined" style="font-size: 16px;">cloud_upload</span>
-                <span>+ Cargar Evidencia / Acta</span>
+                <span>Subir evidencia</span>
             </button>
+            {% endif %}
         </div>
     </div>
 
-    <!-- Indicador de Estado de Evidencias -->
-    <div style="margin-bottom: 16px;">
-        {% if capacitacion.tiene_evidencias_pendientes %}
-        <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: var(--radius-sm); padding: 12px 16px; display: flex; align-items: center; justify-content: space-between;">
-            <div style="display: flex; align-items: center; gap: 10px;">
-                <span class="material-symbols-outlined" style="color: #dc2626;">warning</span>
-                <span style="font-size: 13px; color: #991b1b; font-weight: 600;">
-                    Atención: Este curso está en estado <strong>Finalizada</strong> pero aún no cuenta con listas firmadas ni constancias subidas al repositorio.
-                </span>
-            </div>
-            <button type="button" onclick="document.getElementById('modalEvidencia').style.display='flex';" class="btn btn-secondary" style="font-size: 11px; padding: 4px 12px;">
-                Cargar Ahora
-            </button>
-        </div>
-        {% elif evidencias.count > 0 %}
-        <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: var(--radius-sm); padding: 10px 16px; display: flex; align-items: center; gap: 10px;">
-            <span class="material-symbols-outlined" style="color: #16a34a;">check_circle</span>
-            <span style="font-size: 13px; color: #166534; font-weight: 600;">
-                Expediente digital respaldado con {{ evidencias.count }} documento(s) oficial(es).
-            </span>
-        </div>
-        {% endif %}
-    </div>
-
+    {% if perms.capacitaciones.view_evidencia %}
     <!-- Tabla de Evidencias -->
-    <div class="table-responsive">
+    <div class="table-responsive" data-resumen-evidencias>
         <table class="data-table">
             <thead>
                 <tr>
@@ -169,7 +133,7 @@
                         </span>
                     </td>
                     <td>
-                        <strong style="color: #0f172a; font-size: 13px;">{{ ev.nombre_original }}</strong>
+                        <a href="{% url 'capacitaciones:descargar_evidencia' capacitacion.id ev.id %}"><strong style="color: #0f172a; font-size: 13px;">{{ ev.nombre_original }}</strong></a>
                     </td>
                     <td>
                         <span style="font-size: 12px; color: var(--text-secondary);">
@@ -189,12 +153,14 @@
                             <span class="badge badge-finalizada" style="font-size: 11px;">
                                 <span class="material-symbols-outlined" style="font-size: 13px;">verified</span> Verificado
                             </span>
+                            {% if perms.capacitaciones.change_capacitacion and perms.capacitaciones.delete_evidencia %}
                             <form method="POST" action="{% url 'capacitaciones:eliminar_evidencia' capacitacion.id ev.id %}" style="margin: 0; display: inline;" onsubmit="return confirm('¿Eliminar la evidencia {{ ev.nombre_original|escapejs }}?');">
                                 {% csrf_token %}
                                 <button type="submit" title="Eliminar evidencia" style="border: 1px solid rgba(220, 38, 38, 0.3); background: #fff5f5; color: #dc2626; border-radius: 4px; padding: 2px 6px; cursor: pointer; display: inline-flex; align-items: center;">
                                     <span class="material-symbols-outlined" style="font-size: 14px;">delete</span>
                                 </button>
                             </form>
+                            {% endif %}
                         </div>
                     </td>
                 </tr>
@@ -202,16 +168,19 @@
                 <tr>
                     <td colspan="6" style="text-align: center; padding: 24px; color: var(--text-muted);">
                         <span class="material-symbols-outlined" style="font-size: 32px; color: #cbd5e1;">folder_open</span>
-                        <p style="margin-top: 6px; font-size: 13px;">No hay evidencias ni actas cargadas todavía. Haz clic en <strong>+ Cargar Evidencia / Acta</strong> para respaldar este evento.</p>
+                        <p style="margin-top: 6px; font-size: 13px;">No hay evidencias ni actas cargadas todavía.{% if perms.capacitaciones.add_evidencia %} Toca <strong>Subir evidencia</strong> para agregar la lista de asistencia o las fotos.{% endif %}</p>
                     </td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
+    {% endif %}
 </div>
+{% endif %}
 
 <!-- Modal de Carga de Evidencia Digital -->
+{% if perms.capacitaciones.add_evidencia %}
 <div id="modalEvidencia" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); z-index: 100; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: var(--radius-lg); width: 90%; max-width: 520px; padding: 28px; box-shadow: var(--shadow-lg);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
@@ -230,7 +199,7 @@
                     Tipo de Evidencia Documental: *
                 </label>
                 <select name="tipo_evidencia" required class="form-control">
-                    <option value="Lista de Asistencia">Lista de Asistencia Firmada / Escaneo QR</option>
+                    <option value="Lista de Asistencia">Lista de Asistencia Firmada</option>
                     <option value="Certificados Emitidos">Copia de Diplomas / Certificados</option>
                     <option value="Fotografías">Fotografías del Evento / Capturas Aula Virtual</option>
                     <option value="Informe Final">Informe Final de Resultados del Facilitador</option>
@@ -272,18 +241,21 @@
         </form>
     </div>
 </div>
+{% endif %}
 
 <!-- Sección de Calidad y Encuesta de Satisfacción -->
-<div class="card">
+<div class="card" id="encuestas">
     <div class="card-header">
         <div class="card-title">
             <span class="material-symbols-outlined" style="color: var(--color-warning);">stars</span>
-            <span>Evaluación de Calidad y Satisfacción ({{ total_encuestas }} Respuestas)</span>
+            <span>Encuesta de satisfacción ({{ total_encuestas }} respuesta{{ total_encuestas|pluralize }})</span>
         </div>
+        {% if perms.capacitaciones.add_encuestasatisfaccion %}
         <a href="{% url 'capacitaciones:encuesta' capacitacion.id %}" class="btn btn-secondary" style="font-size: 12px; padding: 6px 14px;">
             <span class="material-symbols-outlined" style="font-size: 16px;">rate_review</span>
             <span>+ Responder Encuesta</span>
         </a>
+        {% endif %}
     </div>
 
     {% if total_encuestas > 0 %}
@@ -341,6 +313,7 @@
     </div>
 
     <!-- Comentarios de Retroalimentación -->
+    {% if perms.capacitaciones.view_encuestasatisfaccion %}
     <div style="margin-top: 14px;">
         <h4 style="font-size: 13px; font-weight: 700; color: var(--text-primary); margin-bottom: 10px;">Comentarios de los Participantes:</h4>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
@@ -365,18 +338,22 @@
             {% endfor %}
         </div>
     </div>
+    {% endif %}
     {% else %}
     <div style="text-align: center; padding: 24px; color: var(--text-muted);">
         <p>Aún no se han registrado encuestas de satisfacción para esta capacitación.</p>
+        {% if perms.capacitaciones.add_encuestasatisfaccion %}
         <a href="{% url 'capacitaciones:encuesta' capacitacion.id %}" class="btn btn-primary" style="margin-top: 10px;">
             <span class="material-symbols-outlined">rate_review</span>
             <span>Completar Primera Evaluación</span>
         </a>
+        {% endif %}
     </div>
     {% endif %}
 </div>
 
 <!-- Modal de Confirmación de Eliminación de Capacitación -->
+{% if capacitacion.eliminable %}
 <div id="modalEliminarCapacitacionDetalle" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: var(--radius-lg); width: 90%; max-width: 460px; padding: 24px; box-shadow: var(--shadow-lg);">
         <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px;">
@@ -407,4 +384,5 @@
         </form>
     </div>
 </div>
+{% endif %}
 {% endblock %}

@@ -55,18 +55,18 @@ class AuthenticationTests(TestCase):
                         self.assertEqual(urlsplit(self.client.get(response.url).url).path, '/login/')
 
     def test_login_success_and_dashboard(self):
-        self.assertRedirects(self.sign_in(), '/')
+        self.assertRedirects(self.sign_in(), '/inicio/')
         self.assertContains(self.client.get('/'), 'Dashboard Principal')
 
     def test_private_destination_including_query(self):
         target = reverse('capacitaciones:lista_clasica') + '?q=docente'
         self.assertRedirects(self.sign_in(next=target), target)
 
-    def test_unsafe_destinations_fall_back_to_dashboard(self):
+    def test_unsafe_destinations_fall_back_to_home(self):
         for target in ('https://evil.example/', '//evil.example/', 'http://testserver.evil.example/'):
             with self.subTest(target=target):
                 self.client.logout()
-                self.assertRedirects(self.sign_in(next=target), '/')
+                self.assertRedirects(self.sign_in(next=target), '/inicio/')
 
     def test_bad_and_inactive_credentials_use_same_generic_error(self):
         for username in (self.user.username, 'no_existe'):

@@ -11,14 +11,20 @@ from django.db.models.functions import ExtractMonth
 from django.utils import timezone
 from django.http import JsonResponse
 from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSatisfaccion
+from apps.capacitaciones.reglas import anotar_eliminable
 from apps.personas.models import Persona
+from apps.catalogos.codigos_proyecto import esperar_turno_de_alta, validar_codigo_nuevo
+from apps.catalogos.facultades import validar_nombre_nuevo
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
-from apps.costos.models import GastoCapacitacion
+from apps.costos.totales import total_invertido_institucional
 from apps.core.models import AuditLog
 from django.core.exceptions import PermissionDenied, ValidationError
+from .montos import validar_monto
+from . import roles_usuario
 from .permissions import (
-    CATALOG_MODELS, CATALOG_ACTIONS, admin_panel_tabs, puede_ver_montos, visible_catalog,
-    require_administrative_permission, administrative_permission_required,
+    CATALOG_MODELS, CATALOG_ACTIONS, admin_panel_tabs, proyectos_sin_montos, puede_editar_montos,
+    puede_ver_montos, visible_catalog, require_administrative_permission,
+    administrative_permission_required,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,7 +67,25 @@ def dashboard_view(request):
         .filter(num_capacitaciones__gt=0).order_by('nombre', 'pk')
         .values('nombre', 'num_capacitaciones')
     )
+    # Barras del diseño sencillo: el alto o ancho de cada una es su parte del valor mayor.
+    nombres_meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+                     'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
+    tope_f, tope_p = max(trend_formaciones + [1]), max(trend_participaciones + [1])
+    meses = [
+        {'nombre': nombre, 'corto': nombre[:3], 'formaciones': f, 'participaciones': p,
+         'alto_f': round(f * 100 / tope_f), 'alto_p': round(p * 100 / tope_p)}
+        for nombre, f, p in zip(nombres_meses, trend_formaciones, trend_participaciones)
+    ]
+    tope_area = max([area['num_capacitaciones'] for area in areas] + [1])
+    areas_barras = sorted(
+        ({'nombre': area['nombre'], 'total': area['num_capacitaciones'],
+          'ancho': round(area['num_capacitaciones'] * 100 / tope_area)} for area in areas),
+        key=lambda area: (-area['total'], area['nombre']),
+    )
     context = {
+        'meses': meses,
+        'areas_barras': areas_barras,
+        'total_personal': Persona.objects.filter(tipo_personal__in=['Docente', 'Ambos']).count(),
         'total_capacitaciones': Capacitacion.objects.count(),
         'total_participantes': Participacion.objects.count(),
         'total_aprobados': aprobaciones.count(),
@@ -74,10 +98,8 @@ def dashboard_view(request):
         'total_horas_acreditadas': aprobaciones.aggregate(total=Sum('horas_acreditadas'))['total'] or 0,
         # Sin permiso de montos la cifra no se calcula ni llega a la plantilla.
         'puede_ver_montos': ver_montos,
-        'presupuesto_ejecutado': (
-            GastoCapacitacion.objects.filter(estado='Ejecutado')
-            .aggregate(total=Sum('monto_ejecutado'))['total'] or 0
-        ) if ver_montos else None,
+        # Misma regla que la Consola PIF (apps/costos/totales.py).
+        'presupuesto_ejecutado': total_invertido_institucional() if ver_montos else None,
         'satisfaccion_promedio': round(promedio, 1) if promedio is not None else None,
         'pct_satisfaccion': round(promedio / 5 * 100, 1) if promedio is not None else None,
         'total_encuestas': encuestas['total'],
@@ -138,11 +160,17 @@ def panel_administracion_view(request):
     areas = visible_catalog(request.user, AreaFormacion).order_by('codigo')
     tipos_modalidad = visible_catalog(request.user, TipoModalidad).order_by('tipo', 'modalidad')
     proveedores = visible_catalog(request.user, Proveedor).order_by('nombre')
-    proyectos = visible_catalog(request.user, Proyecto).order_by('codigo')
-    usuarios = (User.objects.all() if allowed_tabs['usuarios'] else User.objects.none()).order_by('-is_superuser', 'username')
+    # Sin permiso de montos el presupuesto del proyecto no se consulta ni llega a la plantilla.
+    proyectos = proyectos_sin_montos(visible_catalog(request.user, Proyecto), request.user).order_by('codigo')
+    usuarios = list((User.objects.all() if allowed_tabs['usuarios'] else User.objects.none())
+                    .prefetch_related('groups').order_by('-is_superuser', 'username'))
+    for usuario in usuarios:
+        usuario.rol_web = roles_usuario.rol_de(usuario)
+        usuario.rol_texto, usuario.rol_color = roles_usuario.ETIQUETAS[usuario.rol_web]
     capacitaciones = Capacitacion.objects.select_related(
         'area_formacion', 'tipo_modalidad', 'proveedor'
     ).annotate(num_inscritos=Count('participaciones')).order_by('-fecha_inicio')
+    capacitaciones = anotar_eliminable(capacitaciones, request.user)
     if not allowed_tabs['capacitaciones']:
         capacitaciones = capacitaciones.none()
     auditorias = (AuditLog.objects.all() if allowed_tabs['auditoria'] else AuditLog.objects.none()).select_related('usuario').order_by('-fecha_hora')[:100]
@@ -157,17 +185,47 @@ def panel_administracion_view(request):
         'proveedores': proveedores,
         'proyectos': proyectos,
         'usuarios': usuarios,
+        'opciones_rol': roles_usuario.opciones(),
         'capacitaciones': capacitaciones,
         'auditorias': auditorias,
+        'puede_ver_montos': puede_ver_montos(request.user),
+        'puede_editar_montos': puede_editar_montos(request.user),
         'total_facultades': facultades.count(),
         'total_areas': areas.count(),
         'total_modalidades': tipos_modalidad.count(),
         'total_proveedores': proveedores.count(),
         'total_proyectos': proyectos.count(),
-        'total_usuarios': usuarios.count(),
+        'total_usuarios': len(usuarios),
         'total_capacitaciones': capacitaciones.count(),
     }
     return render(request, 'administracion/panel.html', context)
+
+
+def eliminar_con_bitacora(request, obj, tabla, detalles):
+    """Borra y registra la bitácora en la misma transacción, solo si el borrado tuvo éxito.
+
+    Un ProtectedError u otro fallo revierte la transacción: no queda un DELETE falso.
+    """
+    registro_id = obj.pk
+    with transaction.atomic():
+        obj.delete()
+        registrar_log(request, 'DELETE', tabla, registro_id, detalles)
+
+
+def presupuesto_proyecto(request, proyecto=None):
+    """Presupuesto enviado al crear o editar (`proyecto`) un proyecto; None si no viene o está
+    vacío, que significa «no registrado» (NULL) y no cero (D13-B).
+
+    Es un monto: modificarlo exige permiso de escritura de costos (puede_editar_montos),
+    además del permiso del catálogo. Un valor no válido lanza ValidationError.
+    """
+    valor = request.POST.get('presupuesto_asignado', '').strip()
+    if not valor:
+        return None
+    if not puede_editar_montos(request.user):
+        raise PermissionDenied
+    return validar_monto(valor, etiqueta='El presupuesto asignado',
+                         actual=proyecto.presupuesto_asignado if proyecto else None)
 
 
 def catalogo_crud_view(request, modelo, accion):
@@ -192,25 +250,31 @@ def catalogo_crud_view(request, modelo, accion):
                 nombre = request.POST.get('nombre', '').strip()
                 descripcion = request.POST.get('descripcion', '').strip()
                 if codigo and nombre:
-                    obj = Facultad.objects.create(codigo=codigo, nombre=nombre, descripcion=descripcion)
+                    with transaction.atomic():
+                        validar_nombre_nuevo(nombre)
+                        obj = Facultad.objects.create(codigo=codigo, nombre=nombre, descripcion=descripcion)
                     registrar_log(request, 'INSERT', 'facultades', obj.id, {'codigo': codigo, 'nombre': nombre})
                     messages.success(request, f"Facultad '{nombre}' creada exitosamente.")
             elif accion == 'editar':
                 obj_id = request.POST.get('id')
-                obj = get_object_or_404(Facultad, pk=obj_id)
-                obj.codigo = request.POST.get('codigo', obj.codigo).strip()
-                obj.nombre = request.POST.get('nombre', obj.nombre).strip()
-                obj.descripcion = request.POST.get('descripcion', '').strip()
-                obj.activo = request.POST.get('activo') == 'on'
-                obj.save()
+                with transaction.atomic():
+                    esperar_turno_de_alta()  # se compara con el nombre vigente, no con uno leído antes
+                    obj = get_object_or_404(Facultad, pk=obj_id)
+                    nombre = request.POST.get('nombre', obj.nombre).strip()
+                    if nombre != obj.nombre:  # una repetida anterior se puede seguir editando
+                        validar_nombre_nuevo(nombre, obj.pk)
+                    obj.codigo = request.POST.get('codigo', obj.codigo).strip()
+                    obj.nombre = nombre
+                    obj.descripcion = request.POST.get('descripcion', '').strip()
+                    obj.activo = request.POST.get('activo') == 'on'
+                    obj.save()
                 registrar_log(request, 'UPDATE', 'facultades', obj.id, {'codigo': obj.codigo, 'nombre': obj.nombre})
                 messages.success(request, f"Facultad '{obj.nombre}' actualizada correctamente.")
             elif accion == 'eliminar':
                 obj_id = request.POST.get('id')
                 obj = get_object_or_404(Facultad, pk=obj_id)
                 nom = obj.nombre
-                registrar_log(request, 'DELETE', 'facultades', obj.id, {'codigo': obj.codigo, 'nombre': nom})
-                obj.delete()
+                eliminar_con_bitacora(request, obj, 'facultades', {'codigo': obj.codigo, 'nombre': nom})
                 messages.success(request, f"Facultad '{nom}' eliminada exitosamente.")
 
         # 2. ÁREAS FORMATIVAS
@@ -238,8 +302,7 @@ def catalogo_crud_view(request, modelo, accion):
                 obj_id = request.POST.get('id')
                 obj = get_object_or_404(AreaFormacion, pk=obj_id)
                 nom = obj.nombre
-                registrar_log(request, 'DELETE', 'areas_formacion', obj.id, {'codigo': obj.codigo, 'nombre': nom})
-                obj.delete()
+                eliminar_con_bitacora(request, obj, 'areas_formacion', {'codigo': obj.codigo, 'nombre': nom})
                 messages.success(request, f"Área '{nom}' eliminada exitosamente.")
 
         # 3. TIPOS Y MODALIDADES
@@ -267,8 +330,7 @@ def catalogo_crud_view(request, modelo, accion):
                 obj_id = request.POST.get('id')
                 obj = get_object_or_404(TipoModalidad, pk=obj_id)
                 nom = f"{obj.tipo} ({obj.modalidad})"
-                registrar_log(request, 'DELETE', 'tipos_modalidad', obj.id, {'nombre': nom})
-                obj.delete()
+                eliminar_con_bitacora(request, obj, 'tipos_modalidad', {'nombre': nom})
                 messages.success(request, f"Tipo/Modalidad '{nom}' eliminado exitosamente.")
 
         # 4. PROVEEDORES
@@ -307,8 +369,7 @@ def catalogo_crud_view(request, modelo, accion):
                 obj_id = request.POST.get('id')
                 obj = get_object_or_404(Proveedor, pk=obj_id)
                 nom = obj.nombre
-                registrar_log(request, 'DELETE', 'proveedores', obj.id, {'nombre': nom})
-                obj.delete()
+                eliminar_con_bitacora(request, obj, 'proveedores', {'nombre': nom})
                 messages.success(request, f"Proveedor '{nom}' eliminado exitosamente.")
 
         # 5. PROYECTOS / FONDOS
@@ -318,31 +379,43 @@ def catalogo_crud_view(request, modelo, accion):
                 codigo = request.POST.get('codigo', '').strip()
                 nombre = request.POST.get('nombre', '').strip()
                 fuente = request.POST.get('fuente_financiamiento', '').strip()
-                presupuesto = request.POST.get('presupuesto_asignado') or 0
+                presupuesto = presupuesto_proyecto(request)
                 if codigo and nombre:
-                    obj = Proyecto.objects.create(
-                        codigo=codigo, nombre=nombre, fuente_financiamiento=fuente,
-                        presupuesto_asignado=presupuesto
-                    )
+                    with transaction.atomic():
+                        validar_codigo_nuevo(codigo)
+                        obj = Proyecto.objects.create(
+                            codigo=codigo, nombre=nombre, fuente_financiamiento=fuente,
+                            presupuesto_asignado=presupuesto
+                        )
                     registrar_log(request, 'INSERT', 'proyectos', obj.id, {'codigo': codigo, 'nombre': nombre})
                     messages.success(request, f"Proyecto/Fondo '{nombre}' creado exitosamente.")
             elif accion == 'editar':
                 obj_id = request.POST.get('id')
-                obj = get_object_or_404(Proyecto, pk=obj_id)
-                obj.codigo = request.POST.get('codigo', obj.codigo).strip()
-                obj.nombre = request.POST.get('nombre', obj.nombre).strip()
-                obj.fuente_financiamiento = request.POST.get('fuente_financiamiento', '').strip()
-                obj.presupuesto_asignado = request.POST.get('presupuesto_asignado') or obj.presupuesto_asignado
-                obj.activo = request.POST.get('activo') == 'on'
-                obj.save()
-                registrar_log(request, 'UPDATE', 'proyectos', obj.id, {'codigo': obj.codigo, 'nombre': obj.nombre})
-                messages.success(request, f"Proyecto '{obj.nombre}' actualizado.")
+                # Bloqueado hasta guardar: el presupuesto histórico no cambia entre comparar y escribir.
+                with transaction.atomic():
+                    esperar_turno_de_alta()  # antes que la fila del proyecto
+                    # Sin permiso de montos el presupuesto queda diferido: ni se lee ni se reescribe.
+                    obj = get_object_or_404(proyectos_sin_montos(Proyecto.objects.select_for_update(), request.user), pk=obj_id)
+                    codigo = request.POST.get('codigo', obj.codigo).strip()
+                    if codigo != obj.codigo:
+                        validar_codigo_nuevo(codigo, obj.pk)
+                    obj.codigo = codigo
+                    obj.nombre = request.POST.get('nombre', obj.nombre).strip()
+                    obj.fuente_financiamiento = request.POST.get('fuente_financiamiento', '').strip()
+                    presupuesto = presupuesto_proyecto(request, obj)
+                    # Vaciar el campo es «no registrado», solo para quien puede editar montos; si el
+                    # campo no viene, el presupuesto guardado se conserva.
+                    if 'presupuesto_asignado' in request.POST and puede_editar_montos(request.user):
+                        obj.presupuesto_asignado = presupuesto
+                    obj.activo = request.POST.get('activo') == 'on'
+                    obj.save()
+                    registrar_log(request, 'UPDATE', 'proyectos', obj.id, {'codigo': obj.codigo, 'nombre': obj.nombre})
+                    messages.success(request, f"Proyecto '{obj.nombre}' actualizado.")
             elif accion == 'eliminar':
                 obj_id = request.POST.get('id')
-                obj = get_object_or_404(Proyecto, pk=obj_id)
+                obj = get_object_or_404(proyectos_sin_montos(Proyecto.objects.all(), request.user), pk=obj_id)
                 nom = obj.nombre
-                registrar_log(request, 'DELETE', 'proyectos', obj.id, {'nombre': nom})
-                obj.delete()
+                eliminar_con_bitacora(request, obj, 'proyectos', {'nombre': nom})
                 messages.success(request, f"Proyecto '{nom}' eliminado exitosamente.")
 
     except ProtectedError:
@@ -372,7 +445,7 @@ def usuario_crud_view(request, accion):
             first_name = request.POST.get('first_name', '').strip()
             last_name = request.POST.get('last_name', '').strip()
             email = request.POST.get('email', '').strip()
-            rol = request.POST.get('rol', 'COORDINADOR')
+            rol = request.POST.get('rol', '')
 
             if not username or not password:
                 messages.error(request, "El nombre de usuario y la contraseña son obligatorios.")
@@ -382,19 +455,22 @@ def usuario_crud_view(request, accion):
                 messages.error(request, f"El usuario '{username}' ya existe.")
                 return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
 
-            is_super = (rol == 'ADMIN')
-            is_stf = (rol in ['ADMIN', 'UGB_PIF', 'COORDINADOR'])
+            if rol not in roles_usuario.ROLES:
+                messages.error(request, "Elige un rol para el usuario.")
+                return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
+
             validate_password(password, User(username=username, first_name=first_name, last_name=last_name, email=email))
 
-            user = User.objects.create_user(
-                username=username,
-                password=password,
-                first_name=first_name,
-                last_name=last_name,
-                email=email,
-                is_superuser=is_super,
-                is_staff=is_stf
-            )
+            with transaction.atomic():
+                user = User.objects.create_user(
+                    username=username,
+                    password=password,
+                    first_name=first_name,
+                    last_name=last_name,
+                    email=email,
+                )
+                # Sin los grupos el usuario entra pero no ve nada.
+                roles_usuario.aplicar_rol(user, rol)
             registrar_log(request, 'INSERT', 'auth_user', user.id, {'username': username, 'rol': rol})
             messages.success(request, f"Usuario '{username}' creado exitosamente con rol {rol}.")
 
@@ -406,12 +482,33 @@ def usuario_crud_view(request, accion):
             user.email = request.POST.get('email', user.email).strip()
             user.is_active = (request.POST.get('is_active') == 'on')
 
-            rol = request.POST.get('rol')
-            if rol:
-                user.is_superuser = (rol == 'ADMIN')
-                user.is_staff = (rol in ['ADMIN', 'UGB_PIF', 'COORDINADOR'])
+            rol = request.POST.get('rol', '')
+            if rol and rol not in roles_usuario.ROLES:
+                messages.error(request, "Ese rol no existe.")
+                return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
+            if rol and user.pk == request.user.pk and rol != 'ADMIN':
+                messages.error(request, "No puedes quitarte tu propio rol de superusuario.")
+                return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
 
-            user.save()
+            # El formulario llega con el rol actual ya elegido. Volver a aplicarlo recalcularía is_staff
+            # y quitaría grupos de rol que se combinan (p. ej. Consulta financiera de un Coordinador),
+            # así que solo se aplica cuando cambia. Vacío también conserva el rol actual.
+            # `rol_original` es el rol que tenía al abrir el formulario: si no se tocó el selector, no
+            # se cambia aunque otro lo haya cambiado mientras tanto (si no, se restauraría el viejo).
+            # Si se tocó y el rol ya no es el de entonces, no se guarda nada: hay que volver a abrirlo.
+            rol_actual = roles_usuario.rol_de(user)
+            rol_original = request.POST.get('rol_original')
+            if rol_original is not None and rol and rol != rol_original and rol_original != rol_actual:
+                messages.error(request, f"El rol de '{user.username}' cambió mientras lo editabas. "
+                                        "Vuelve a abrirlo para ver el actual.")
+                return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
+            if rol == rol_actual or (rol_original is not None and rol == rol_original):
+                rol = ''
+
+            with transaction.atomic():
+                user.save()
+                if rol:
+                    roles_usuario.aplicar_rol(user, rol)
             registrar_log(request, 'UPDATE', 'auth_user', user.id, {'username': user.username, 'rol': rol})
             messages.success(request, f"Usuario '{user.username}' actualizado correctamente.")
 
@@ -438,13 +535,14 @@ def usuario_crud_view(request, accion):
                 return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
 
             uname = user.username
-            registrar_log(request, 'DELETE', 'auth_user', user.id, {'username': uname})
-            user.delete()
+            eliminar_con_bitacora(request, user, 'auth_user', {'username': uname})
             messages.success(request, f"Usuario '{uname}' eliminado exitosamente.")
 
     except ValidationError as error:
         # validate_password: sus mensajes están pensados para el usuario.
         messages.error(request, ' '.join(error.messages))
+    except roles_usuario.RolInvalido as error:
+        messages.error(request, str(error))
     except IntegrityError:
         logger.warning('Operación de usuario %s rechazada por la base de datos.', accion, exc_info=True)
         messages.error(request, "No se pudo guardar el usuario: el nombre de usuario ya existe.")

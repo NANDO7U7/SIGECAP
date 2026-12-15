@@ -24,7 +24,6 @@ class SensitiveRouteAccessControlTests(TestCase):
             tipo_modalidad=cls.modalidad,
             fecha_inicio=date(2026, 6, 1),
             fecha_fin=date(2026, 6, 2),
-            asistencia_qr_habilitada=True,
         )
         cls.persona = Persona.objects.create(
             codigo_empleado='DOC-9001',
@@ -60,18 +59,15 @@ class SensitiveRouteAccessControlTests(TestCase):
                 'capacitaciones.view_capacitacion',
             ),
             (
-                reverse('capacitaciones:asistencia_qr', args=[self.capacitacion.pk]),
-                'capacitaciones.add_participacion',
-            ),
-            (
                 reverse('capacitaciones:encuesta', args=[self.capacitacion.pk]),
                 'capacitaciones.add_encuestasatisfaccion',
             ),
             (reverse('personas:lista'), 'personas.view_persona'),
             (reverse('personas:portal_docente'), 'personas.view_persona'),
             (
+                # La constancia lista sus capacitaciones: pide también ver participaciones.
                 reverse('personas:descargar_constancia_pdf', args=[self.persona.pk]),
-                'personas.view_persona',
+                ('personas.view_persona', 'capacitaciones.view_participacion'),
             ),
             (reverse('personas:ficha', args=[self.persona.pk]), 'personas.view_persona'),
             (
@@ -89,73 +85,34 @@ class SensitiveRouteAccessControlTests(TestCase):
             with self.subTest(method='GET', url=url):
                 self.assertEqual(self.client.get(url).status_code, 403)
 
-        for name in ('capacitaciones:asistencia_qr', 'capacitaciones:encuesta'):
-            url = reverse(name, args=[self.capacitacion.pk])
-            with self.subTest(method='POST', url=url):
-                response = self.client.post(url, {'identificador': self.persona.codigo_empleado})
-                self.assertEqual(response.status_code, 403)
+        url = reverse('capacitaciones:encuesta', args=[self.capacitacion.pk])
+        with self.subTest(method='POST', url=url):
+            self.assertEqual(self.client.post(url, {}).status_code, 403)
 
     def test_rutas_sensibles_permiten_acceso_con_permiso_especifico(self):
         for idx, (url, permiso) in enumerate(self._rutas_protegidas()):
             with self.subTest(url=url, permiso=permiso):
-                usuario = self._crear_usuario(f'autorizado_{idx}', permiso)
+                permisos = (permiso,) if isinstance(permiso, str) else permiso
+                usuario = self._crear_usuario(f'autorizado_{idx}', *permisos)
                 self.client.force_login(usuario)
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)
-
-    def test_asistencia_qr_oculta_select_sin_permiso_de_personas(self):
-        usuario_qr = self._crear_usuario('solo_qr', 'capacitaciones.add_participacion')
-        url = reverse('capacitaciones:asistencia_qr', args=[self.capacitacion.pk])
-        self.client.force_login(usuario_qr)
-
-        get_resp = self.client.get(url)
-        self.assertEqual(get_resp.status_code, 200)
-        self.assertNotContains(get_resp, '<select')
-        self.assertNotContains(get_resp, self.otro_docente.codigo_empleado)
-
-        post_resp = self.client.post(url, {'identificador': self.persona.codigo_empleado})
-        self.assertEqual(post_resp.status_code, 200)
-        self.assertTrue(
-            Participacion.objects.filter(
-                capacitacion=self.capacitacion,
-                persona=self.persona,
-                estado_asistencia='Asistió',
-            ).exists()
-        )
-
-    def test_asistencia_qr_muestra_select_con_permiso_de_personas(self):
-        usuario_completo = self._crear_usuario(
-            'qr_con_padron',
-            'capacitaciones.add_participacion',
-            'personas.view_persona',
-        )
-        url = reverse('capacitaciones:asistencia_qr', args=[self.capacitacion.pk])
-        self.client.force_login(usuario_completo)
-
-        response = self.client.get(url)
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, '<select')
-        self.assertContains(response, self.otro_docente.codigo_empleado)
-
-    def test_asistencia_qr_deshabilitada_rechaza_registro(self):
-        self.capacitacion.asistencia_qr_habilitada = False
-        self.capacitacion.save(update_fields=['asistencia_qr_habilitada'])
-
-        usuario_qr = self._crear_usuario('qr_deshabilitado', 'capacitaciones.add_participacion')
-        url = reverse('capacitaciones:asistencia_qr', args=[self.capacitacion.pk])
-        self.client.force_login(usuario_qr)
-
-        get_resp = self.client.get(url)
-        self.assertEqual(get_resp.status_code, 200)
-        self.assertContains(get_resp, 'deshabilitado')
-        self.assertNotContains(get_resp, '<form method="POST"')
-
-        post_resp = self.client.post(url, {'identificador': self.persona.codigo_empleado})
-        self.assertEqual(post_resp.status_code, 403)
-        self.assertContains(post_resp, 'deshabilitado', status_code=403)
         self.assertFalse(
             Participacion.objects.filter(
                 capacitacion=self.capacitacion,
                 persona=self.persona,
             ).exists()
         )
+
+
+class AsistenciaQrEliminadaTests(TestCase):
+    def test_ya_no_existen_las_paginas_de_asistencia_por_qr(self):
+        from django.urls import NoReverseMatch
+        for nombre in ('capacitaciones:qr_asistencia', 'capacitaciones:asistencia_qr'):
+            with self.subTest(nombre=nombre), self.assertRaises(NoReverseMatch):
+                reverse(nombre, args=['00000000-0000-0000-0000-000000000000'])
+        self.client.force_login(get_user_model().objects.create_superuser('sin_qr'))
+        for ruta in ('qr-asistencia', 'asistencia-qr'):
+            with self.subTest(ruta=ruta):
+                url = f'/capacitaciones/00000000-0000-0000-0000-000000000000/{ruta}/'
+                self.assertEqual(self.client.get(url).status_code, 404)

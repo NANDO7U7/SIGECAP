@@ -17,5 +17,5 @@ class SigecapLogoutView(LogoutView):
 def admin_login(request):
     from django.contrib.auth.views import redirect_to_login
     if request.user.is_authenticated:
-        return redirect('admin:index') if request.user.is_staff else redirect('core:dashboard')
+        return redirect('admin:index') if request.user.is_staff else redirect('core:inicio')
     return redirect_to_login(request.GET.get('next') or '/admin/')

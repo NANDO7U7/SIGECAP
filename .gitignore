@@ -37,7 +37,7 @@ Thumbs.db
 # IDEs y configuración local
 .vscode/
 .idea/
-.agents/
+/.claude/skills/
 
 sigecap/media/
 

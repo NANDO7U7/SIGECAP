@@ -1,6 +1,7 @@
 import os
 from datetime import datetime
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from apps.capacitaciones.services.excel_pif import (
@@ -12,7 +13,7 @@ from apps.capacitaciones.services.excel_pif import (
     validar_archivo_excel,
     validar_dimensiones_hoja,
 )
-from apps.catalogos.models import Facultad
+from apps.catalogos.facultades import BuscadorFacultades
 from apps.personas.models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
 
 HOJA_MATRIZ = 'Formación x persona D-SM'
@@ -54,10 +55,13 @@ class Command(BaseCommand):
                     wb.close()
             except ArchivoExcelNoValido as error:
                 raise CommandError(error.mensaje) from error
+            except ValidationError as error:
+                raise CommandError(' '.join(error.messages)) from error
             except ERRORES_DE_FORMATO as error:
                 raise CommandError(MENSAJE_PLANTILLA_NO_VALIDA) from error
 
     def _importar(self, sheet):
+        facultades = BuscadorFacultades()
         self.stdout.write(self.style.NOTICE("1. Creando catálogo de competencias del Plan Integral Docente..."))
 
         # Definición de las 18 competencias de la Matriz Excel
@@ -153,16 +157,13 @@ class Command(BaseCommand):
                 continue
 
             nombre_str = str(nombre_raw).strip()
-            fac_nombre = celda(2) or 'General'
+            fac_nombre = str(celda(2) or '').strip() or 'General'
             tipo_contrato = celda(3) or 'Tiempo Completo'
             grado_acad = celda(5) or 'Licenciatura / Ingeniería'
             sexo = celda(6) or 'M'
 
             # Facultad
-            fac_obj, _ = Facultad.objects.get_or_create(
-                codigo=str(fac_nombre)[:10].upper().replace(" ", "_"),
-                defaults={'nombre': str(fac_nombre)}
-            )
+            fac_obj = facultades.obtener(fac_nombre)
 
             # Split name
             parts = nombre_str.split(' ')

@@ -24,6 +24,12 @@ def usuario_con_permisos(username, *permisos):
     return usuario
 
 
+def permitir_editar_capacitaciones(usuario):
+    """Desde la Tarea 8d el Coordinador no edita capacitaciones guardadas: para probar a alguien que
+    edita sin permiso de montos se añade a su usuario este permiso."""
+    usuario.user_permissions.add(Permission.objects.get(codename='change_capacitacion'))
+
+
 def crear_catalogos():
     n = next(_secuencia)
     return {

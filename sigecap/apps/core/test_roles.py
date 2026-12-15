@@ -1,6 +1,8 @@
 """Grupos de roles (migración core/0005) y acceso por rol a las vistas de consulta."""
+import re
 import importlib
 from datetime import date
+from html import unescape
 
 from django.apps import apps as global_apps
 from django.contrib.auth import get_user_model
@@ -10,14 +12,24 @@ from django.urls import reverse
 
 from apps.capacitaciones.models import Capacitacion
 from apps.catalogos.models import AreaFormacion, TipoModalidad
+from apps.core.models import PermisoAgregadoMigracion
 
 roles = importlib.import_module('apps.core.migrations.0005_grupos_roles')
+# Tarea 8b (D6 y D8): 0006 añade dos permisos al Coordinador sobre la lista de 0005.
+roles_8b = importlib.import_module('apps.core.migrations.0006_coordinador_eliminar_evidencia_alta_matricula')
+# Tarea 8d: 0008 retira tres permisos al Coordinador.
+roles_8d = importlib.import_module('apps.core.migrations.0008_coordinador_sin_editar_capacitaciones')
+RETIRADOS_8D = {f'capacitaciones.{codename}' for codename in roles_8d.PERMISOS_RETIRADOS}
+# 0009 elimina el rol Registro de asistencia.
+roles_0009 = importlib.import_module('apps.core.migrations.0009_eliminar_rol_registro_asistencia')
 
 ADMIN = 'Administrador'
 COORDINADOR = 'Coordinador de capacitación'
 REGISTRO = 'Registro de asistencia'
 CONSULTA = 'Consulta'
 FINANCIERA = 'Consulta financiera'
+# Roles que quedan después de 0009.
+ROLES_ACTUALES = {nombre: permisos for nombre, permisos in roles.ROLES.items() if nombre != REGISTRO}
 
 
 def permisos_de(nombre_grupo):
@@ -30,12 +42,15 @@ def permisos_de(nombre_grupo):
 class MigracionGruposTests(TestCase):
     """La migración ya se aplicó al crear la base de pruebas; aquí se verifica su resultado."""
 
-    def test_crea_los_cinco_grupos(self):
-        self.assertEqual(set(Group.objects.values_list('name', flat=True)) & set(roles.ROLES), set(roles.ROLES))
+    def test_quedan_cuatro_grupos_sin_registro_de_asistencia(self):
+        self.assertEqual(set(Group.objects.values_list('name', flat=True)) & set(roles.ROLES), set(ROLES_ACTUALES))
+        self.assertFalse(Group.objects.filter(name=REGISTRO).exists())
 
     def test_permisos_de_cada_rol(self):
-        for nombre, esperados in roles.ROLES.items():
+        for nombre, esperados in ROLES_ACTUALES.items():
             if esperados is not None:
+                if nombre == COORDINADOR:
+                    esperados = {*esperados, *roles_8b.PERMISOS_AGREGADOS} - RETIRADOS_8D
                 with self.subTest(rol=nombre):
                     self.assertEqual(permisos_de(nombre), set(esperados))
 
@@ -44,7 +59,7 @@ class MigracionGruposTests(TestCase):
         self.assertIn('capacitaciones.aprobar_horas', coordinador)
         self.assertNotIn('capacitaciones.delete_capacitacion', coordinador)
         # Solo Administrador y Consulta financiera ven montos.
-        for nombre in (COORDINADOR, REGISTRO, CONSULTA):
+        for nombre in (COORDINADOR, CONSULTA):
             with self.subTest(rol=nombre):
                 self.assertFalse({p for p in permisos_de(nombre) if p.startswith('costos.')})
         self.assertEqual(permisos_de(FINANCIERA), {'costos.view_gastocapacitacion', 'costos.view_presupuestoanual'})
@@ -80,14 +95,13 @@ class AccesoPorRolTests(TestCase):
 
     # vista -> roles que pueden abrirla
     MATRIZ = {
-        'core:dashboard': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
-        'capacitaciones:lista': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
-        'capacitaciones:lista_clasica': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
-        'capacitaciones:calendario': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
-        'capacitaciones:detalle': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
-        'capacitaciones:qr_asistencia': {ADMIN, COORDINADOR, REGISTRO},
+        'core:dashboard': {ADMIN, COORDINADOR, CONSULTA},
+        'capacitaciones:lista': {ADMIN, COORDINADOR, CONSULTA},
+        'capacitaciones:lista_clasica': {ADMIN, COORDINADOR, CONSULTA},
+        'capacitaciones:calendario': {ADMIN, COORDINADOR, CONSULTA},
+        'capacitaciones:detalle': {ADMIN, COORDINADOR, CONSULTA},
     }
-    CON_PK = {'capacitaciones:detalle', 'capacitaciones:qr_asistencia'}
+    CON_PK = {'capacitaciones:detalle'}
 
     @classmethod
     def setUpTestData(cls):
@@ -99,7 +113,7 @@ class AccesoPorRolTests(TestCase):
         )
         User = get_user_model()
         cls.usuarios = {}
-        for indice, nombre in enumerate(roles.ROLES):
+        for indice, nombre in enumerate(ROLES_ACTUALES):
             usuario = User.objects.create_user(f'rol_{indice}')
             usuario.groups.add(Group.objects.get(name=nombre))
             cls.usuarios[nombre] = usuario
@@ -142,25 +156,125 @@ class MenuPorPermisosTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         User = get_user_model()
+        # Los permisos del rol Registro de asistencia, ya eliminado: ve capacitaciones y nada más.
         cls.registro = User.objects.create_user('menu_registro')
-        cls.registro.groups.add(Group.objects.get(name=REGISTRO))
+        cls.registro.user_permissions.set(roles._permisos(Permission, roles.REGISTRO_ASISTENCIA))
         cls.admin = User.objects.create_user('menu_admin', is_staff=True)
         cls.admin.groups.add(Group.objects.get(name=ADMIN))
 
+    PAGINAS = ('core:inicio', 'core:mas', 'core:dashboard')
+
+    def enlaces(self, usuario):
+        """Enlaces del menú, del inicio por tareas y de «Más»."""
+        self.client.force_login(usuario)
+        html = ''.join(self.client.get(reverse(pagina)).content.decode() for pagina in self.PAGINAS)
+        return {unescape(enlace) for enlace in re.findall(r'href="(/[^"#]*)"', html)}
+
     def test_registro_ve_solo_lo_suyo(self):
-        self.client.force_login(self.registro)
-        response = self.client.get(reverse('core:dashboard'))
-        self.assertContains(response, reverse('capacitaciones:calendario'))
+        enlaces = self.enlaces(self.registro)
+        self.assertIn(reverse('capacitaciones:calendario'), enlaces)
         for oculto in ('personas:lista', 'personas:portal_docente', 'personas:matriz_docente',
                        'costos:dashboard', 'catalogos:administracion', 'core:panel_administracion',
                        'capacitaciones:crear'):
             with self.subTest(enlace=oculto):
-                self.assertNotContains(response, f'href="{reverse(oculto)}"')
+                self.assertNotIn(reverse(oculto), enlaces)
 
     def test_administrador_con_staff_ve_todo(self):
-        self.client.force_login(self.admin)
-        response = self.client.get(reverse('core:dashboard'))
+        enlaces = self.enlaces(self.admin)
         for visible in ('personas:lista', 'personas:matriz_docente', 'costos:dashboard',
                         'catalogos:administracion', 'core:panel_administracion', 'capacitaciones:crear'):
             with self.subTest(enlace=visible):
-                self.assertContains(response, f'href="{reverse(visible)}"')
+                self.assertIn(reverse(visible), enlaces)
+
+    def test_ningun_enlace_lleva_a_una_pagina_prohibida(self):
+        User = get_user_model()
+        usuarios = [User.objects.create_user('menu_sin_grupo'), User.objects.create_superuser('menu_super'), self.admin]
+        for indice, rol in enumerate(ROLES_ACTUALES):
+            usuario = User.objects.create_user(f'menu_{indice}')
+            usuario.groups.add(Group.objects.get(name=rol))
+            usuarios.append(usuario)
+        for usuario in usuarios:
+            for enlace in self.enlaces(usuario) if usuario.has_perm('capacitaciones.view_capacitacion') else ():
+                if not enlace.startswith('/static/'):
+                    with self.subTest(usuario=usuario.username, enlace=enlace):
+                        self.assertEqual(self.client.get(enlace).status_code, 200)
+
+
+class MigracionPermisosCoordinador8bTests(TestCase):
+    """core/0006: añade delete_evidencia y add_matriculamatrizdocente al Coordinador (D6, D8)."""
+
+    def test_reversion_y_reaplicacion_solo_tocan_los_dos_permisos(self):
+        roles_8d.devolver_permisos(global_apps, None)  # estado de 0007
+        ajeno = Group.objects.create(name='Grupo ajeno 8b')
+        ajeno.permissions.add(Permission.objects.get(codename='delete_evidencia'))
+        antes = {nombre: permisos_de(nombre) for nombre in ROLES_ACTUALES}
+        roles_8b.quitar_permisos(global_apps, None)
+        self.assertEqual(permisos_de(COORDINADOR), set(roles.COORDINADOR))
+        for nombre in set(ROLES_ACTUALES) - {COORDINADOR}:
+            self.assertEqual(permisos_de(nombre), antes[nombre])
+        self.assertEqual(permisos_de('Grupo ajeno 8b'), {'capacitaciones.delete_evidencia'})
+        roles_8b.agregar_permisos(global_apps, None)
+        roles_8b.agregar_permisos(global_apps, None)  # idempotente, sin duplicados
+        self.assertEqual({nombre: permisos_de(nombre) for nombre in ROLES_ACTUALES}, antes)
+        self.assertEqual(Group.objects.get(name=COORDINADOR).permissions.filter(codename='delete_evidencia').count(), 1)
+
+    def test_sin_grupo_no_lo_crea(self):
+        Group.objects.filter(name=COORDINADOR).delete()
+        roles_8b.agregar_permisos(global_apps, None)
+        roles_8b.quitar_permisos(global_apps, None)
+        self.assertFalse(Group.objects.filter(name=COORDINADOR).exists())
+
+
+class MigracionEliminarRegistroAsistenciaTests(TestCase):
+    """core/0009: borra el rol Registro de asistencia; la vuelta atrás lo recrea con sus usuarios."""
+
+    def test_eliminar_y_revertir_conserva_a_quien_lo_tenia(self):
+        User = get_user_model()
+        roles_0009.recrear_rol(global_apps, None)  # estado de 0008
+        grupo = Group.objects.get(name=REGISTRO)
+        con_rol = User.objects.create_user('tenia_registro')
+        con_rol.groups.add(grupo, Group.objects.get(name=CONSULTA))
+        sin_rol = User.objects.create_user('sin_registro')
+        sin_rol.groups.add(Group.objects.get(name=CONSULTA))
+
+        roles_0009.eliminar_rol(global_apps, None)
+        self.assertFalse(Group.objects.filter(name=REGISTRO).exists())
+        self.assertEqual(set(con_rol.groups.values_list('name', flat=True)), {CONSULTA})
+        self.assertEqual(set(ROLES_ACTUALES) - set(Group.objects.values_list('name', flat=True)), set())
+        roles_0009.eliminar_rol(global_apps, None)  # sin el grupo no hace nada
+
+        roles_0009.recrear_rol(global_apps, None)
+        self.assertEqual(permisos_de(REGISTRO), set(roles.REGISTRO_ASISTENCIA))
+        self.assertEqual(list(Group.objects.get(name=REGISTRO).user_set.all()), [con_rol])
+        self.assertFalse(sin_rol.groups.filter(name=REGISTRO).exists())
+
+    def test_revertir_conserva_los_permisos_ajustados_a_mano(self):
+        """Auditoría PR #9–#14, hallazgo 7: la vuelta atrás devolvía la lista de fábrica de 0005."""
+        roles_0009.recrear_rol(global_apps, None)  # estado de 0008
+        grupo = Group.objects.get(name=REGISTRO)
+        quitado = grupo.permissions.first()
+        agregado = Permission.objects.get(codename='view_persona')
+        grupo.permissions.remove(quitado)
+        grupo.permissions.add(agregado)
+        ajustados = permisos_de(REGISTRO)
+        self.assertNotEqual(ajustados, set(roles.REGISTRO_ASISTENCIA))
+
+        roles_0009.eliminar_rol(global_apps, None)
+        roles_0009.recrear_rol(global_apps, None)
+        self.assertEqual(permisos_de(REGISTRO), ajustados)
+        self.assertFalse(PermisoAgregadoMigracion.objects.filter(migracion=roles_0009.PERMISOS).exists())
+
+    def test_un_grupo_sin_permisos_vuelve_sin_permisos(self):
+        roles_0009.recrear_rol(global_apps, None)
+        Group.objects.get(name=REGISTRO).permissions.clear()
+        roles_0009.eliminar_rol(global_apps, None)
+        roles_0009.recrear_rol(global_apps, None)
+        self.assertEqual(permisos_de(REGISTRO), set())
+
+    def test_sin_permisos_guardados_usa_la_lista_de_0005(self):
+        """Bases que aplicaron 0009 antes de que guardara los permisos."""
+        roles_0009.recrear_rol(global_apps, None)
+        roles_0009.eliminar_rol(global_apps, None)
+        PermisoAgregadoMigracion.objects.filter(migracion=roles_0009.PERMISOS).delete()
+        roles_0009.recrear_rol(global_apps, None)
+        self.assertEqual(permisos_de(REGISTRO), set(roles.REGISTRO_ASISTENCIA))

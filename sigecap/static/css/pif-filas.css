@@ -1,0 +1,30 @@
+/* PIF en filas, como la lista de capacitaciones. Se carga después de pif.css. */
+.pif-filas { padding: 6px 20px; }
+.pif-fila { align-items: flex-start; gap: 16px 20px; }
+.pif-fila-datos { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.pif-fila-datos > strong, .pif-nombre { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.pif-nombre { color: var(--color-primary); text-decoration: none; }
+.pif-nombre:hover { text-decoration: underline; }
+.pif-fila-datos small { overflow-wrap: anywhere; }
+.pif-desplegable details { margin: 4px 0 0 !important; }
+.pif-desplegable summary { min-height: 32px; font-weight: 600; color: var(--color-primary); cursor: pointer; }
+.pif-desplegable ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.pif-desplegable li { padding: 4px 0; }
+.pif-desplegable li small { display: block; }
+.pif-fila-lado { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; text-align: right; }
+.pif-fila-lado .etiqueta { white-space: nowrap; }
+.pif-monto strong { display: block; }
+.pif-monto small { display: block; }
+.pif-vacio { justify-content: center; color: var(--text-muted); }
+
+/* Presupuesto: que nada se salga por la derecha. */
+.presupuesto .renglon { flex-wrap: wrap; align-items: center; }
+.presupuesto .renglon > * { min-width: 0; overflow-wrap: anywhere; }
+.presupuesto .barra-avance { margin-top: 10px; }
+.presupuesto .barra-avance.c-rosa { background: #ffe1ec; }
+
+@media (max-width: 640px) {
+  .pif-filas { padding: 4px 16px; }
+  .pif-fila { flex-direction: column; }
+  .pif-fila-lado { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; text-align: left; }
+}

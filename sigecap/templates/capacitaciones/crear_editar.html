@@ -1,87 +1,133 @@
 {% extends 'base.html' %}
+{% load static %}
 
-{% block title %}{% if accion == 'Editar' %}Editar Capacitación: {{ capacitacion.codigo }}{% else %}Nueva Capacitación{% endif %} — SIGECAP{% endblock %}
-{% block page_title %}{% if accion == 'Editar' %}Editar Capacitación: {{ capacitacion.codigo }}{% else %}Registrar Nueva Capacitación{% endif %}{% endblock %}
-{% block page_subtitle %}{% if accion == 'Editar' %}Modificación y actualización de información académica y organizativa{% else %}Ingreso de información académica, organizativa y presupuestal del evento formativo{% endif %}{% endblock %}
+{% block title %}{% if accion == 'Editar' %}Editar {{ capacitacion.codigo }}{% else %}Registrar capacitación{% endif %} — SIGECAP{% endblock %}
+{% block page_title %}{% if accion == 'Editar' %}Editar {{ capacitacion.nombre }}{% else %}Registrar capacitación{% endif %}{% endblock %}
+{% block page_subtitle %}{% if accion == 'Editar' %}Código {{ capacitacion.codigo }}{% else %}Al guardar se le asigna el código {{ next_code }}.{% endif %}{% endblock %}
 
 {% block content %}
-<div class="card" style="max-width: 960px; margin: 0 auto;">
-    <form method="POST" action="{% if accion == 'Editar' %}{% url 'capacitaciones:editar' capacitacion.id %}{% else %}{% url 'capacitaciones:crear' %}{% endif %}">
-        {% csrf_token %}
+<form method="post" class="card formulario" action="{% if accion == 'Editar' %}{% url 'capacitaciones:editar' capacitacion.id %}{% else %}{% url 'capacitaciones:crear' %}{% endif %}">
+    {% csrf_token %}
+    <input type="hidden" name="usa_horario" value="1">
 
-        <div class="card-header">
-            <div class="card-title">
-                <span class="material-symbols-outlined" style="color: var(--color-secondary);">{% if accion == 'Editar' %}edit_note{% else %}edit_calendar{% endif %}</span>
-                <span>{% if accion == 'Editar' %}Formulario de Edición de Formación{% else %}Datos Generales de la Formación{% endif %}</span>
-            </div>
-            <div style="display: flex; gap: 8px;">
-                {% if accion == 'Editar' %}
-                <a href="{% url 'capacitaciones:detalle' capacitacion.id %}" class="btn btn-outline btn-sm">
-                    <span class="material-symbols-outlined" style="font-size: 16px;">visibility</span>
-                    <span>Ver Ficha</span>
-                </a>
-                {% endif %}
-                <a href="{% url 'capacitaciones:lista' %}" class="btn btn-outline btn-sm">
-                    <span class="material-symbols-outlined" style="font-size: 16px;">arrow_back</span>
-                    <span>Volver al Listado</span>
-                </a>
-            </div>
+    {% if form.errors %}
+    <div role="alert" class="mensaje mensaje-error">
+        No se pudo guardar. Revisa los datos marcados.
+        {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="form-grid">
+        <div class="form-group" style="grid-column: 1 / -1;">
+            <label for="nombre">Nombre de la capacitación</label>
+            <input type="text" id="nombre" name="nombre" required class="form-control" value="{{ form.nombre.value|default:'' }}"{% if form.nombre.errors %} aria-invalid="true"{% endif %}>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.nombre.errors %}
         </div>
 
-        {% if form.non_field_errors %}
-        <div role="alert" style="background-color: var(--color-danger-bg); color: var(--color-danger); border: 1px solid var(--color-danger-border); border-radius: var(--radius-md); padding: 12px 16px; margin-bottom: 20px; font-size: 13px; font-weight: 500;">
-            {% for error in form.non_field_errors %}
-            <div>{{ error }}</div>
-            {% endfor %}
+        <div class="form-group">
+            <label for="tipo_modalidad">Tipo y modalidad</label>
+            <select id="tipo_modalidad" name="tipo_modalidad" required class="form-control"{% if form.tipo_modalidad.errors %} aria-invalid="true"{% endif %}>
+                <option value="">Elige una opción</option>
+                {% for tm in tipos_modalidad %}
+                <option value="{{ tm.id }}" {% if form.tipo_modalidad.value|stringformat:"s" == tm.id|stringformat:"s" %}selected{% endif %}>{{ tm.tipo }}, {{ tm.modalidad|lower }}</option>
+                {% endfor %}
+            </select>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.tipo_modalidad.errors %}
+        </div>
+
+        <div class="form-group">
+            <label for="area_formacion">Área de formación</label>
+            <select id="area_formacion" name="area_formacion" required class="form-control"{% if form.area_formacion.errors %} aria-invalid="true"{% endif %}>
+                <option value="">Elige una opción</option>
+                {% for area in areas %}
+                <option value="{{ area.id }}" {% if form.area_formacion.value|stringformat:"s" == area.id|stringformat:"s" %}selected{% endif %}>{{ area.nombre }}</option>
+                {% endfor %}
+            </select>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.area_formacion.errors %}
+        </div>
+    </div>
+
+    <fieldset class="form-grid" style="border: 0; margin: 0; padding: 0; min-width: 0;">
+        <legend style="font-size: 18px; font-weight: 700; color: var(--color-primary); margin-bottom: 12px; padding: 0;">Fechas y horario</legend>
+
+        <div class="form-group">
+            <label for="fecha_inicio">Fecha de inicio</label>
+            <input type="date" id="fecha_inicio" name="fecha_inicio" required value="{% if form.fecha_inicio.value %}{% if form.is_bound %}{{ form.fecha_inicio.value }}{% else %}{{ form.fecha_inicio.value|date:'Y-m-d' }}{% endif %}{% endif %}" class="form-control"{% if form.fecha_inicio.errors %} aria-invalid="true"{% endif %}>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.fecha_inicio.errors %}
+        </div>
+
+        <div class="form-group">
+            <label for="hora_inicio">Hora de inicio</label>
+            <input type="time" id="hora_inicio" name="hora_inicio"{% if not form.horario_opcional %} required{% endif %} step="300" value="{% if form.hora_inicio.value %}{% if form.is_bound %}{{ form.hora_inicio.value }}{% else %}{{ form.hora_inicio.value|time:'H:i' }}{% endif %}{% endif %}" class="form-control"{% if form.hora_inicio.errors %} aria-invalid="true"{% endif %}>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.hora_inicio.errors %}
+        </div>
+
+        <div class="form-group">
+            <label for="horas_duracion">Horas en total</label>
+            <input type="number" id="horas_duracion" name="horas_duracion" required min="1" value="{{ form.horas_duracion.value|default_if_none:'' }}" class="form-control"{% if form.horas_duracion.errors %} aria-invalid="true"{% endif %}>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.horas_duracion.errors %}
+        </div>
+
+        <div class="form-group">
+            <label for="horas_por_sesion">Horas por sesión</label>
+            <input type="number" id="horas_por_sesion" name="horas_por_sesion"{% if not form.horario_opcional %} required{% endif %} min="1" max="12" value="{{ form.horas_por_sesion.value|default_if_none:'' }}" class="form-control" list="horas-sesion-sugeridas"{% if form.horas_por_sesion.errors %} aria-invalid="true"{% endif %}>
+            <datalist id="horas-sesion-sugeridas"><option value="8"><option value="4"><option value="2"></datalist>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.horas_por_sesion.errors %}
+        </div>
+
+        <fieldset class="form-group" style="border: 0; padding: 0; margin: 0; min-width: 0;">
+            <legend style="font-weight: 600; margin-bottom: 6px; padding: 0;">¿Cada cuánto hay sesión?</legend>
+            <div style="display: flex; gap: 20px; align-items: center; min-height: 44px;">
+                {% for valor, etiqueta in form.fields.frecuencia.choices %}{% if valor %}
+                <label style="display: flex; gap: 8px; align-items: center; font-weight: 500;">
+                    <input type="radio" name="frecuencia" value="{{ valor }}" {% if form.frecuencia.value == valor %}checked{% endif %}{% if not form.horario_opcional %} required{% endif %}>
+                    <span>{{ etiqueta }}</span>
+                </label>
+                {% endif %}{% endfor %}
+                {% if form.horario_opcional %}
+                <label style="display: flex; gap: 8px; align-items: center; font-weight: 500;">
+                    <input type="radio" name="frecuencia" value="" {% if not form.frecuencia.value %}checked{% endif %}>
+                    <span>Sin horario</span>
+                </label>
+                {% endif %}
+            </div>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.frecuencia.errors %}
+        </fieldset>
+
+        {% if form.horario_opcional %}
+        <div class="form-group">
+            <label for="fecha_fin">Fecha de fin</label>
+            <input type="date" id="fecha_fin" name="fecha_fin" value="{% if form.fecha_fin.value %}{% if form.is_bound %}{{ form.fecha_fin.value }}{% else %}{{ form.fecha_fin.value|date:'Y-m-d' }}{% endif %}{% endif %}" class="form-control"{% if form.fecha_fin.errors %} aria-invalid="true"{% endif %}>
+            <small>Esta capacitación se guardó sin horario. Déjalo vacío para conservar esta fecha, o complétalo para calcularla.</small>
         </div>
         {% endif %}
 
-        <div class="form-grid" style="margin-bottom: 24px;">
-            <div class="form-group">
-                <label for="codigo">Código Institucional *</label>
-                <input type="text" id="codigo" name="codigo" readonly class="form-control" style="background-color: #f8fafc;" placeholder="Ej. CAP-2026-005" value="{% if accion == 'Editar' %}{{ capacitacion.codigo }}{% else %}{{ next_code }}{% endif %}">
-                <small style="color: var(--text-muted); font-size: 11px;">{% if accion == 'Editar' %}Código institucional asignado{% else %}Asignado automáticamente al guardar{% endif %}</small>
-            </div>
+        <div class="form-group" style="grid-column: 1 / -1;">
+            <p id="resumen-horario" aria-live="polite"{% if form.horario_opcional %} data-sin-horario="Sin horario: se conserva la fecha de fin indicada."{% endif %} style="margin: 0; padding: 12px 14px; border-radius: var(--radius-md); background-color: #f1f5f9;">{% if form.horario_opcional and not form.is_bound %}Sin horario: se conserva la fecha de fin indicada.{% elif capacitacion.tiene_horario and not form.is_bound %}Termina el {{ capacitacion.fecha_fin|date:'l j \d\e F \d\e Y' }}. {{ capacitacion.horario_texto }}.{% else %}La fecha en que termina se calcula con la fecha de inicio, las horas y cada cuánto hay sesión.{% endif %}</p>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.fecha_fin.errors %}
+        </div>
+    </fieldset>
 
-            <div class="form-group" style="grid-column: span 2;">
-                <label for="nombre">Nombre de la Capacitación / Curso *</label>
-                <input type="text" id="nombre" name="nombre" required class="form-control" placeholder="Ej. Estrategias de Evaluación del Aprendizaje Basado en Competencias" value="{{ form.nombre.value|default:'' }}">
-                {% include 'capacitaciones/_field_errors.html' with errors=form.nombre.errors %}
-            </div>
-
-            <div class="form-group" style="grid-column: span 3;">
-                <label for="descripcion">Objetivo de Aprendizaje / Descripción</label>
-                <textarea id="descripcion" name="descripcion" class="form-control" placeholder="Describa brevemente las competencias a desarrollar...">{{ form.descripcion.value|default:'' }}</textarea>
-                {% include 'capacitaciones/_field_errors.html' with errors=form.descripcion.errors %}
+    <details{% if accion == 'Editar' or form.errors %} open{% endif %}>
+        <summary>Más datos: lugar, cupo, proveedor y facultades</summary>
+        <div class="form-grid">
+            <div class="form-group" style="grid-column: 1 / -1;">
+                <label for="lugar_o_enlace">Lugar o enlace <small>(opcional)</small></label>
+                <input type="text" id="lugar_o_enlace" name="lugar_o_enlace" class="form-control" value="{{ form.lugar_o_enlace.value|default:'' }}">
+                {% include 'capacitaciones/_field_errors.html' with errors=form.lugar_o_enlace.errors %}
             </div>
 
             <div class="form-group">
-                <label for="area_formacion">Área de Formación / Eje *</label>
-                <select id="area_formacion" name="area_formacion" required class="form-control">
-                    <option value="">Seleccione un Área</option>
-                    {% for area in areas %}
-                    <option value="{{ area.id }}" {% if form.area_formacion.value|stringformat:"s" == area.id|stringformat:"s" %}selected{% endif %}>{{ area.nombre }}</option>
-                    {% endfor %}
-                </select>
-                {% include 'capacitaciones/_field_errors.html' with errors=form.area_formacion.errors %}
+                <label for="cupo_maximo">Cupo máximo</label>
+                <input type="number" id="cupo_maximo" name="cupo_maximo" min="1" value="{{ form.cupo_maximo.value|default_if_none:'' }}" class="form-control">
+                {% include 'capacitaciones/_field_errors.html' with errors=form.cupo_maximo.errors %}
             </div>
 
             <div class="form-group">
-                <label for="tipo_modalidad">Tipo y Modalidad *</label>
-                <select id="tipo_modalidad" name="tipo_modalidad" required class="form-control">
-                    <option value="">Seleccione Modalidad</option>
-                    {% for tm in tipos_modalidad %}
-                    <option value="{{ tm.id }}" {% if form.tipo_modalidad.value|stringformat:"s" == tm.id|stringformat:"s" %}selected{% endif %}>{{ tm.tipo }} — {{ tm.modalidad }}</option>
-                    {% endfor %}
-                </select>
-                {% include 'capacitaciones/_field_errors.html' with errors=form.tipo_modalidad.errors %}
-            </div>
-
-            <div class="form-group">
-                <label for="estado">Estado de la Capacitación</label>
+                <label for="estado">Estado</label>
                 <select id="estado" name="estado" class="form-control">
                     <option value="Planificada" {% if form.estado.value == 'Planificada' %}selected{% endif %}>Planificada</option>
-                    <option value="En Curso" {% if form.estado.value == 'En Curso' %}selected{% endif %}>En Curso</option>
+                    <option value="En Curso" {% if form.estado.value == 'En Curso' %}selected{% endif %}>En curso</option>
                     <option value="Finalizada" {% if form.estado.value == 'Finalizada' %}selected{% endif %}>Finalizada</option>
                     <option value="Cancelada" {% if form.estado.value == 'Cancelada' %}selected{% endif %}>Cancelada</option>
                 </select>
@@ -89,33 +135,9 @@
             </div>
 
             <div class="form-group">
-                <label for="horas_duracion">Horas Académicas / Duración *</label>
-                <input type="number" id="horas_duracion" name="horas_duracion" required min="1" value="{{ form.horas_duracion.value|default_if_none:'' }}" class="form-control">
-                {% include 'capacitaciones/_field_errors.html' with errors=form.horas_duracion.errors %}
-            </div>
-
-            <div class="form-group">
-                <label for="fecha_inicio">Fecha de Inicio *</label>
-                <input type="date" id="fecha_inicio" name="fecha_inicio" required value="{% if form.fecha_inicio.value %}{% if form.is_bound %}{{ form.fecha_inicio.value }}{% else %}{{ form.fecha_inicio.value|date:'Y-m-d' }}{% endif %}{% endif %}" class="form-control">
-                {% include 'capacitaciones/_field_errors.html' with errors=form.fecha_inicio.errors %}
-            </div>
-
-            <div class="form-group">
-                <label for="fecha_fin">Fecha de Finalización *</label>
-                <input type="date" id="fecha_fin" name="fecha_fin" required value="{% if form.fecha_fin.value %}{% if form.is_bound %}{{ form.fecha_fin.value }}{% else %}{{ form.fecha_fin.value|date:'Y-m-d' }}{% endif %}{% endif %}" class="form-control">
-                {% include 'capacitaciones/_field_errors.html' with errors=form.fecha_fin.errors %}
-            </div>
-
-            <div class="form-group">
-                <label for="cupo_maximo">Cupo Máximo de Participantes</label>
-                <input type="number" id="cupo_maximo" name="cupo_maximo" value="{{ form.cupo_maximo.value|default_if_none:'' }}" class="form-control">
-                {% include 'capacitaciones/_field_errors.html' with errors=form.cupo_maximo.errors %}
-            </div>
-
-            <div class="form-group">
-                <label for="proveedor">Entidad / Proveedor Capacitador</label>
+                <label for="proveedor">Quién la imparte</label>
                 <select id="proveedor" name="proveedor" class="form-control">
-                    <option value="">Facilitador Interno / Sin Proveedor Externo</option>
+                    <option value="">Personal de la universidad</option>
                     {% for prov in proveedores %}
                     <option value="{{ prov.id }}" {% if form.proveedor.value|stringformat:"s" == prov.id|stringformat:"s" %}selected{% endif %}>{{ prov.nombre }} ({{ prov.tipo }})</option>
                     {% endfor %}
@@ -124,40 +146,46 @@
             </div>
 
             <div class="form-group">
-                <label for="proyecto">Fondo / Proyecto de Financiamiento</label>
+                <label for="proyecto">Con qué fondos se paga</label>
                 <select id="proyecto" name="proyecto" class="form-control">
-                    <option value="">Fondos Operativos Propios</option>
+                    <option value="">Fondos propios</option>
                     {% for proy in proyectos %}
-                    <option value="{{ proy.id }}" {% if form.proyecto.value|stringformat:"s" == proy.id|stringformat:"s" %}selected{% endif %}>{{ proy.codigo }} — {{ proy.nombre }}</option>
+                    <option value="{{ proy.id }}" {% if form.proyecto.value|stringformat:"s" == proy.id|stringformat:"s" %}selected{% endif %}>{{ proy.codigo }}, {{ proy.nombre }}</option>
                     {% endfor %}
                 </select>
                 {% include 'capacitaciones/_field_errors.html' with errors=form.proyecto.errors %}
             </div>
 
-            <div class="form-group" style="grid-column: span 3;">
-                <label for="lugar_o_enlace">Lugar Físico o Enlace de la Sesión Virtual</label>
-                <input type="text" id="lugar_o_enlace" name="lugar_o_enlace" class="form-control" placeholder="Ej. Aula Magna / Enlace de Microsoft Teams / Zoom" value="{{ form.lugar_o_enlace.value|default:'' }}">
-                {% include 'capacitaciones/_field_errors.html' with errors=form.lugar_o_enlace.errors %}
+            <div class="form-group" style="grid-column: 1 / -1;">
+                <label for="descripcion">Objetivo <small>(opcional)</small></label>
+                <textarea id="descripcion" name="descripcion" class="form-control" rows="3">{{ form.descripcion.value|default:'' }}</textarea>
+                {% include 'capacitaciones/_field_errors.html' with errors=form.descripcion.errors %}
             </div>
 
-            <div class="form-group" style="grid-column: span 3;">
-                <label>Facultades Destinatarias (Mantén presionada tecla Ctrl para seleccionar varias):</label>
-                <select name="facultades" multiple class="form-control" style="height: 120px;">
+            <fieldset class="form-group" style="grid-column: 1 / -1; border: 0; padding: 0; margin: 0; min-width: 0;">
+                <legend style="font-weight: 600; margin-bottom: 6px; padding: 0;">Para qué facultades es <small style="font-weight: 400; color: var(--text-muted);">(opcional)</small></legend>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px 16px;">
                     {% for fac in facultades %}
-                    <option value="{{ fac.id }}" {% if fac.id in facultades_seleccionadas or fac.id|stringformat:"s" in facultades_seleccionadas %}selected{% endif %}>{{ fac.codigo }} — {{ fac.nombre }}</option>
+                    <label style="display: flex; gap: 8px; align-items: center; font-weight: 400; min-height: 36px;">
+                        <input type="checkbox" name="facultades" value="{{ fac.id }}"{% if fac.id in facultades_seleccionadas or fac.id|stringformat:"s" in facultades_seleccionadas %} checked{% endif %}>
+                        <span>{{ fac.nombre }}</span>
+                    </label>
+                    {% empty %}
+                    <p style="margin: 0; color: var(--text-muted);">Todavía no hay facultades registradas.</p>
                     {% endfor %}
-                </select>
+                </div>
                 {% include 'capacitaciones/_field_errors.html' with errors=form.facultades.errors %}
-            </div>
+            </fieldset>
         </div>
+    </details>
 
-        <div class="form-actions-bar">
-            <a href="{% if accion == 'Editar' %}{% url 'capacitaciones:detalle' capacitacion.id %}{% else %}{% url 'capacitaciones:lista' %}{% endif %}" class="btn btn-outline">Cancelar</a>
-            <button type="submit" class="btn btn-primary">
-                <span class="material-symbols-outlined">save</span>
-                <span>{% if accion == 'Editar' %}Guardar Cambios{% else %}Guardar Capacitación{% endif %}</span>
-            </button>
-        </div>
-    </form>
-</div>
+    <div class="formulario-pie">
+        <a href="{% if accion == 'Editar' %}{% url 'capacitaciones:detalle' capacitacion.id %}{% else %}{% url 'capacitaciones:lista' %}{% endif %}" class="btn btn-outline">Cancelar</a>
+        <button type="submit" class="btn btn-primary">{% if accion == 'Editar' %}Guardar cambios{% else %}Registrar capacitación{% endif %}</button>
+    </div>
+</form>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/horario-capacitacion.js' %}"></script>
 {% endblock %}

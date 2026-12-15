@@ -10,7 +10,8 @@
    pide a soporte una copia del archivo SQLite, de `sigecap/.env` y de
    `sigecap/media`.
 3. Abre la carpeta y haz doble clic en **instalar.bat**. El instalador prepara
-   `.venv`, instala las dependencias y crea `sigecap/.env` si hace falta.
+   `.venv`, instala las dependencias con hashes desde `sigecap/requirements.lock`
+   y crea `sigecap/.env` si hace falta. [Mantenimiento del lock](dependencias-python.md).
 4. Si el instalador indica que va a crear una base nueva, revisa la ruta que
    muestra y escribe `s` para autorizar las migraciones iniciales. La ruta
    predeterminada es `sigecap/db.sqlite3`. Si esperabas reutilizar una base,
@@ -27,23 +28,41 @@ inicial, la base registra el alta y el asistente queda cerrado incluso si más
 adelante se desactiva la cuenta. Si pierdes el acceso, contacta a soporte para
 recuperar la cuenta.
 
-## Cargar los catálogos en una instalación nueva
+## Catálogos que ya vienen cargados
 
-`instalar.bat` prepara el esquema y la cuenta inicial. Las facultades y
-las áreas formativas se cargan por separado.
+`instalar.bat` prepara el esquema y la cuenta inicial. Al aplicar las
+migraciones (`catalogos/0003_catalogos_predeterminados_ugb` y
+`catalogos/0004_facultades_ugb_con_la_regla_del_importador`) quedan cargados:
 
-1. Completa la instalación y mantén SIGECAP detenido durante la carga.
-   Trabaja sobre la base nueva creada en esa computadora.
-2. Sigue la [guía de áreas PIF](carga-areas-pif.md) para previsualizar y
-   registrar las seis áreas. Si la institución también usa
-   `PIF-VIR — Virtualidad y Herramientas Tecnológicas`, el administrador
-   puede darla de alta desde el catálogo Áreas de Formación si falta.
-3. Sigue la [guía de facultades UGB](carga-facultades-ugb.md) para
-   previsualizar la carga. Usa los códigos aprobados para esa instalación.
-   Consulta a soporte si aún falta confirmar alguno.
-4. Repite ambas vistas previas y revisa los catálogos antes de habilitar
-   el uso. La distribución de SIGECAP debe contener el código y la
-   documentación de carga. Cada sede prepara su propia base.
+- Las siete facultades de la UGB, según la Guía para Estudiantes
+  Internacionales 2024: Ciencias Empresariales (`UGB-EMP`), Ciencias y
+  Humanidades (`UGB-HUM`), Ciencias de la Salud (`UGB-SAL`), Ciencia y
+  Tecnología (`UGB-TEC`), Derecho y Relaciones Internacionales (`UGB-DER`),
+  Ingeniería y Arquitectura (`UGB-ING`) y Postgrado (`UGB-POS`).
+- Las siete áreas de formación del Excel del PIF: Especialidad (`PIF-ESP`),
+  Pedagogía (`PIF-PED`), Básica institucional (`PIF-BAS`), Investigación
+  (`PIF-INV`), Integral (`PIF-INT`), Virtualidad y Herramientas Tecnológicas
+  (`PIF-TEC`) e Internacional (`PIF-EXT`).
+
+En una base que ya tenía datos solo se agregan las que faltan: una facultad
+o un área con el mismo nombre (sin distinguir mayúsculas, tildes, espacios ni
+«Facultad de») se deja como está. Si el código ya lo usa otro registro, se
+usa el siguiente libre, por ejemplo `PIF-INT-2`. Revertir la migración no
+borra nada.
+
+Una facultad cuenta como cargada si el catálogo tiene su nombre completo o
+el nombre sin «Facultad de» («Ciencias de la Salud»), igual que al importar el
+Excel. Un nombre con «Unidad de…» no la sustituye: `0003` sí lo confundía y no
+creaba la facultad, y `0004` da de alta las que faltaron por eso, también en
+las bases que ya aplicaron `0003`. Si sobra alguna, se desactiva desde el
+catálogo.
+
+El administrador puede agregar, editar o desactivar facultades y áreas desde
+el catálogo. Los comandos de la [guía de facultades UGB](carga-facultades-ugb.md)
+y de la [guía de áreas PIF](carga-areas-pif.md) siguen disponibles para revisar
+el catálogo. La carga de las seis áreas propuestas de esa guía se detiene si
+`PIF-PED` o `PIF-INV` ya tienen los nombres del Excel. Cada sede prepara su
+propia base.
 
 ## Iniciar y detener el sistema
 

@@ -1,37 +1,42 @@
 {% extends 'base.html' %}
 {% load static %}
-{% block body_class %}courses-page{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{% static 'css/course-list.css' %}?v=20261118-1">
-<link rel="stylesheet" href="{% static 'css/participantes.css' %}">
+<link rel="stylesheet" href="{% static 'css/participantes.css' %}?v=20261215-4">
 {% endblock %}
-{% block title %}Historial de aprobación — SIGECAP{% endblock %}
-{% block page_title %}Historial de aprobación{% endblock %}
+{% block title %}Historial de cambios — SIGECAP{% endblock %}
+{% block page_title %}Historial de cambios{% endblock %}
+{% block page_subtitle %}{{ part.persona.nombre_completo }} · {{ part.capacitacion.nombre }}{% endblock %}
+{% block header_buttons %}
+<a href="{% url 'capacitaciones:detalle' part.capacitacion_id %}" class="btn btn-outline">Volver a la ficha</a>
+{% endblock %}
 {% block content %}
-<div class="card">
-    <div class="card-header">
-        <h2>{{ part.persona.nombre_completo }} · {{ part.capacitacion.nombre }}</h2>
-        <a href="{% url 'capacitaciones:detalle' part.capacitacion_id %}" class="btn btn-outline">Volver a la ficha</a>
-    </div>
-    <div id="historial-decisiones">
-    {% if part.acreditacion_historica %}
-    <p>Acreditación histórica de {{ part.horas_reconocidas }} h. El registro original carece de fecha y responsable de aprobación.</p>
-    {% endif %}
-    <ol class="pp-timeline">
-                {% for event in historial %}
-                <li>
-                    <strong>{% if event.detalles.operacion == 'registrar' %}Registro de horas{% elif event.detalles.operacion == 'aprobar_lote' %}Aprobación por lote{% elif event.detalles.operacion == 'aprobar' %}Aprobación{% elif event.detalles.operacion == 'rechazar' %}Rechazo{% else %}Corrección{% endif %}</strong>
-                    <p>{{ event.detalles.administrador }} · <time datetime="{{ event.fecha_hora|date:'c' }}">{{ event.fecha_hora|date:"d/m/Y H:i" }}</time></p>
-                    {% with anterior=event.detalles.anterior nuevo=event.detalles.nuevo %}
-                    <p><b>Antes</b> {{ anterior.estado }} · {{ anterior.horas_completadas|default_if_none:"Sin registrar" }} completadas · {{ anterior.horas_acreditadas }} acreditadas</p>
-                    <p><b>Después</b> {{ nuevo.estado }} · {{ nuevo.horas_completadas|default_if_none:"Sin registrar" }} completadas · {{ nuevo.horas_acreditadas }} acreditadas</p>
-                    {% endwith %}
-                    {% if event.detalles.motivo %}<p><b>Motivo</b> {{ event.detalles.motivo }}</p>{% endif %}
-                </li>
-                {% empty %}
-                <li>Sin decisiones administrativas registradas.</li>
-                {% endfor %}
-    </ol>
+<div class="pila">
+    <div id="historial-decisiones" class="historial-cambios">
+        {% if part.acreditacion_historica %}
+        <p class="nota-lista">Se acreditaron {{ part.horas_reconocidas }} h antes de usar SIGECAP. Ese registro no dice quién lo aprobó ni cuándo.</p>
+        {% endif %}
+        <ol class="lista-filas">
+            {% for event in historial %}
+            {% with op=event.detalles.operacion anterior=event.detalles.anterior nuevo=event.detalles.nuevo %}
+            <li class="fila">
+                <span>
+                    <strong>{% if op == 'resultado' %}{% if nuevo.estado == 'Aprobado' %}Marcó que aprobó{% elif nuevo.estado == 'Pendiente de aprobación' %}Lo dejó pendiente{% else %}Marcó que no aprobó{% endif %}{% elif op == 'registrar' %}Registró las horas{% elif op == 'aprobar_lote' %}Aprobó junto con otros{% elif op == 'aprobar' %}Aprobó las horas{% elif op == 'rechazar' %}Rechazó las horas{% else %}Corrigió los datos{% endif %}</strong>
+                    <small>{{ event.detalles.administrador }} · <time datetime="{{ event.fecha_hora|date:'c' }}">{{ event.fecha_hora|date:"d/m/Y H:i" }}</time></small>
+                    <small>Antes: {{ anterior.estado }} · {{ anterior.horas_completadas|default_if_none:"sin registrar" }} completadas · {{ anterior.horas_acreditadas }} acreditadas{% if anterior.calificacion %} · nota {{ anterior.calificacion }}{% endif %}</small>
+                    <small>Ahora: {{ nuevo.estado }} · {{ nuevo.horas_completadas|default_if_none:"sin registrar" }} completadas · {{ nuevo.horas_acreditadas }} acreditadas{% if nuevo.calificacion %} · nota {{ nuevo.calificacion }}{% endif %}</small>
+                    {% if event.detalles.motivo %}<small>Motivo: {{ event.detalles.motivo }}</small>{% endif %}
+                </span>
+                {% if op == 'resultado' %}<span class="etiqueta {% if nuevo.estado == 'Aprobado' %}c-verde{% elif nuevo.estado == 'Pendiente de aprobación' %}c-naranja{% else %}c-rosa{% endif %}">{% if nuevo.estado == 'Aprobado' %}Aprobó{% elif nuevo.estado == 'Pendiente de aprobación' %}Pendiente{% else %}No aprobó{% endif %}</span>
+                {% elif op == 'registrar' %}<span class="etiqueta c-azul">Horas</span>
+                {% elif op == 'aprobar' or op == 'aprobar_lote' %}<span class="etiqueta c-verde">Aprobó</span>
+                {% elif op == 'rechazar' %}<span class="etiqueta c-rosa">Rechazó</span>
+                {% else %}<span class="etiqueta c-naranja">Corrección</span>{% endif %}
+            </li>
+            {% endwith %}
+            {% empty %}
+            <li class="fila">Todavía no hay cambios guardados.</li>
+            {% endfor %}
+        </ol>
     </div>
 </div>
 {% endblock %}

@@ -90,3 +90,45 @@
   .pp-selection { grid-column: 2; grid-row: 1; justify-self: end; z-index: 1; }
   .pp-selection:has(input) + .pp-person { padding-right: 25px; }
 }
+
+/* Buscador para agregar docentes: no se carga todo el padrón, se buscan por texto. */
+.pp-agregar { display: grid; gap: 10px; align-items: stretch; }
+.pp-agregar-busqueda { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.pp-agregar-busqueda > label { flex: 1 1 260px; }
+.pp-docentes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 360px; overflow-y: auto; }
+.pp-docentes li { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #fff; border: 1px solid var(--pp-line); border-radius: 10px; padding: 8px 12px; }
+.pp-docente { display: grid; min-width: 0; }
+.pp-docente small { color: var(--text-muted); }
+.pp-docentes-nota { margin: 0; color: var(--text-muted); font-size: .9rem; }
+.pp-agregar-nota summary { min-height: 32px; font-size: .9rem; }
+.pp-agregar-nota label { display: block; max-width: 180px; }
+
+/* Ficha de una capacitación: como la maqueta, una fila por cada cosa que se revisa o se hace. */
+.ficha-cabecera { align-items: center; }
+.ficha-cabecera p { margin: 0; color: var(--text-muted); }
+.ficha-aviso { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.ficha-aviso p { margin: 4px 0 0; }
+.opciones-fila { display: flex; flex-wrap: wrap; gap: 8px; flex: none; }
+.ficha-mas summary { margin-bottom: 10px; }
+.course-detail-page .pila + .card, .course-detail-page .pila + section { margin-top: 24px; }
+
+/* Revisión en un solo lugar: aprobó o no, nota y horas. */
+.pp-resultado { gap: 12px; padding: 14px; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; }
+.pp-resultado-opciones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; padding: 0; border: 0; }
+.pp-resultado-opciones legend { grid-column: 1 / -1; font-weight: 600; margin-bottom: 6px; padding: 0; }
+.pp-opcion { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; border: 1.5px solid var(--border, #d1d5db); border-radius: 10px; cursor: pointer; font-weight: 600; }
+.pp-opcion input { accent-color: currentColor; }
+.pp-opcion-si:has(input:checked) { border-color: #15803d; background: #f0fdf4; color: #15803d; }
+.pp-opcion-no:has(input:checked) { border-color: #b91c1c; background: #fef2f2; color: #b91c1c; }
+.pp-opcion-pendiente:has(input:checked) { border-color: #b45309; background: #fffbeb; color: #b45309; }
+.pp-resultado-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.pp-resultado-campos label { display: grid; gap: 4px; font-size: .9rem; }
+.pp-resultado-ayuda { margin: 0; font-size: .85rem; color: var(--text-muted, #6b7280); }
+.pp-mas { margin-top: 12px; }
+.pp-mas > summary { cursor: pointer; color: var(--text-muted, #6b7280); margin-bottom: 8px; }
+
+/* Historial de cambios en filas (página propia y dentro de la ficha) */
+.historial-cambios ol.lista-filas { list-style: none; margin: 0; }
+.historial-cambios .fila { align-items: flex-start; }
+.historial-cambios .fila > span:first-child { min-width: 0; }
+[data-history-content] .historial-cambios .lista-filas { padding: 0 14px; background: #f4f7fb; }

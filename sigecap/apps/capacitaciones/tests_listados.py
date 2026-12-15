@@ -22,8 +22,8 @@ from .models import Evidencia, Participacion
 # Consultas por petición, constantes (sesión + usuario + permisos + datos de la página).
 # La consola incluye la consulta de años disponibles para el selector ?anio=.
 CONSULTAS_LISTA = 9
-CONSULTAS_CONSOLA_CON_MONTOS = 11
-CONSULTAS_CONSOLA_SIN_MONTOS = 9
+CONSULTAS_CONSOLA_CON_MONTOS = 13  # con facultades y proyectos para el formulario
+CONSULTAS_CONSOLA_SIN_MONTOS = 11
 
 
 class ConsultasConstantesMixin:
@@ -46,7 +46,7 @@ class ListaCapacitacionesConsultasTests(ConsultasConstantesMixin, TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.catalogos = crear_catalogos()
-        cls.usuario = usuario_con_permisos('lector_lista', 'capacitaciones.view_capacitacion')
+        cls.usuario = usuario_con_permisos('lector_lista', 'capacitaciones.view_capacitacion', 'capacitaciones.view_evidencia')
 
     def setUp(self):
         self.client.force_login(self.usuario)
@@ -102,7 +102,7 @@ class ConsolaPifConsultasTests(ConsultasConstantesMixin, TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.catalogos = crear_catalogos()
-        cls.lector = usuario_con_permisos('lector_consola', 'capacitaciones.view_capacitacion')
+        cls.lector = usuario_con_permisos('lector_consola', 'capacitaciones.view_capacitacion', 'capacitaciones.view_evidencia')
         cls.financiero = usuario_con_permisos(
             'financiero_consola', 'capacitaciones.view_capacitacion', 'costos.view_gastocapacitacion')
 
@@ -136,7 +136,7 @@ class ListaCapacitacionesPaginacionTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.catalogos = crear_catalogos()
-        cls.usuario = usuario_con_permisos('lector_paginas', 'capacitaciones.view_capacitacion')
+        cls.usuario = usuario_con_permisos('lector_paginas', 'capacitaciones.view_capacitacion', 'capacitaciones.view_evidencia')
         cls.finalizadas = crear_capacitaciones(30, cls.catalogos, con_relaciones=False, nombre='Taller')
         crear_capacitaciones(30, cls.catalogos, estado='Planificada', con_relaciones=False, nombre='Taller')
 
@@ -198,7 +198,7 @@ class ConsolaPifFiltroAnioTests(ConsultasConstantesMixin, TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.catalogos = crear_catalogos()
-        cls.lector = usuario_con_permisos('lector_anio', 'capacitaciones.view_capacitacion')
+        cls.lector = usuario_con_permisos('lector_anio', 'capacitaciones.view_capacitacion', 'capacitaciones.view_evidencia')
         cls.financiero = usuario_con_permisos(
             'financiero_anio', 'capacitaciones.view_capacitacion', 'costos.view_gastocapacitacion')
         cls.actual = timezone.localdate().year

@@ -2,11 +2,12 @@
 import json
 import secrets
 from datetime import timedelta
+from ipaddress import ip_address
 
 from axes.models import AccessAttempt
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -19,9 +20,9 @@ class LimiteIntentosLoginTests(TestCase):
         cls.password = secrets.token_urlsafe(24)
         cls.user = get_user_model().objects.create_user('victima', password=cls.password)
 
-    def login(self, password, ip=IP_A):
+    def login(self, password, ip=IP_A, **headers):
         return self.client.post(reverse('login'), {'username': self.user.username, 'password': password},
-                                REMOTE_ADDR=ip)
+                                REMOTE_ADDR=ip, **headers)
 
     def fallar(self, veces, ip=IP_A):
         """Los fallos 1-4 devuelven el formulario con error; el 5.º ya responde 429 (bloqueo)."""
@@ -44,7 +45,11 @@ class LimiteIntentosLoginTests(TestCase):
     def test_el_bloqueo_es_por_usuario_e_ip(self):
         self.assertEqual(self.fallar(5, IP_A).status_code, 429)
         self.assertEqual(self.login(self.password, IP_A).status_code, 429)
-        # La misma cuenta desde otra IP sigue pudiendo entrar: no hay bloqueo de cuentas ajenas.
+        otro = get_user_model().objects.create_user('otra-cuenta', password=self.password)
+        response = self.client.post(reverse('login'), {'username': otro.username, 'password': self.password},
+                                    REMOTE_ADDR=IP_A)
+        self.assertEqual(response.status_code, 302)
+        self.client.post(reverse('logout'))
         self.assertEqual(self.login(self.password, IP_B).status_code, 302)
 
     def test_un_acceso_correcto_reinicia_el_contador(self):
@@ -61,9 +66,30 @@ class LimiteIntentosLoginTests(TestCase):
         self.assertEqual(self.login(self.password).status_code, 302)
 
     def test_no_guarda_la_contrasena_en_el_registro_de_intentos(self):
-        self.fallar(1)
+        password = secrets.token_urlsafe(24)
+        with self.assertLogs('axes', level='WARNING') as captured:
+            self.assertEqual(self.login(password).status_code, 200)
         intento = AccessAttempt.objects.get()
-        self.assertNotIn('incorrecta', intento.post_data)
+        self.assertNotIn(password, intento.post_data)
+        self.assertNotIn(password, '\n'.join(captured.output))
+
+    @override_settings(TRUSTED_PROXY_IPS=frozenset({ip_address('192.0.2.10')}))
+    def test_axes_uses_verified_client_for_trusted_proxy(self):
+        proxy = '192.0.2.10'
+        forwarded = {'HTTP_X_FORWARDED_PROTO': 'https', 'HTTP_X_FORWARDED_FOR': IP_A}
+        for expected in (200, 200, 200, 200, 429):
+            self.assertEqual(self.login('incorrecta', proxy, **forwarded).status_code, expected)
+        self.assertEqual(AccessAttempt.objects.get().ip_address, IP_A)
+        self.assertEqual(self.login(self.password, proxy, **forwarded).status_code, 429)
+        forwarded['HTTP_X_FORWARDED_FOR'] = IP_B
+        self.assertEqual(self.login(self.password, proxy, **forwarded).status_code, 302)
+
+    @override_settings(TRUSTED_PROXY_IPS=frozenset({ip_address('192.0.2.10')}))
+    def test_changing_forwarded_ip_from_untrusted_peer_does_not_reset_axes(self):
+        for attempt, expected in enumerate((200, 200, 200, 200, 429)):
+            response = self.login('incorrecta', IP_A, HTTP_X_FORWARDED_FOR=f'198.51.100.{attempt + 1}')
+            self.assertEqual(response.status_code, expected)
+        self.assertEqual(AccessAttempt.objects.get().ip_address, IP_A)
 
 
 class LimiteIntentosApiLoginTests(TestCase):
