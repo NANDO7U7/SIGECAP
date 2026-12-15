@@ -124,3 +124,56 @@ class PanelSencilloTests(Base):
         for tab in ('usuarios', 'capacitaciones', 'auditoria'):
             with self.subTest(tab=tab):
                 self.assertNotIn('data-table', self.client.get(reverse('core:panel_administracion'), {'tab': tab}).content.decode())
+
+
+class PifEnFilasTests(Base):
+    """Las pestañas Capacitaciones y Por docente del PIF se dibujan en filas, con los datos escapados."""
+
+    def ejecutar(self, html, codigo):
+        import json, shutil, subprocess
+        from pathlib import Path
+        from django.conf import settings
+        from apps.capacitaciones.tests_8b_presupuesto import extraer_funcion
+        if shutil.which('node') is None:
+            self.skipTest('Node.js no está disponible.')
+        dinero = (Path(settings.BASE_DIR) / 'static' / 'js' / 'money.js').read_text(encoding='utf-8')
+        funciones = '\n'.join(extraer_funcion(html, n) for n in (
+            'escapeHtml', 'fechaCorta', 'getFilteredCapacitaciones', 'renderCapacitaciones', 'renderParticipantes'))
+        capacitaciones = [{
+            'id': 'abc', 'nombre_evento': 'Curso <b>uno</b>', 'estado': 'Finalizada', 'fecha_inicio': '2024-12-16',
+            'horario': '8:00 AM a 12:00 PM', 'horas_totales': 24, 'tipo': 'Taller', 'modalidad': 'Virtual',
+            'unidades': ['Facultad de Ciencia'], 'codigo_proyecto': 'IGA004', 'area_pif': 'Especialidad',
+            'codigo': 'CAP-1', 'total_invertido': 10, 'costo_publicado': 5, 'eliminable': False,
+            'asistentes': [{'persona_id': 'p1', 'nombre': 'Ana', 'puesto': 'Docente', 'horas_acreditadas': 24}],
+        }]
+        programa = f"""
+            const nodos = {{}};
+            const elemento = id => (nodos[id] ||= {{ innerHTML: "", value: "", textContent: "", hijos: [],
+                appendChild(h) {{ this.hijos.push(h.innerHTML); }} }});
+            const document = {{ getElementById: elemento, createElement: () => ({{ setAttribute() {{}}, innerHTML: "" }}) }};
+            const capacitaciones = {json.dumps(capacitaciones)};
+            function canEdit() {{ return true; }} function canDelete() {{ return true; }}
+            {dinero}
+            {funciones}
+            {codigo}
+            process.stdout.write(JSON.stringify(nodos));
+        """
+        resultado = subprocess.run(['node', '-'], input=programa, capture_output=True, text=True,
+                                   encoding='utf-8', timeout=60)
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        return json.loads(resultado.stdout)
+
+    def test_capacitaciones_y_docentes_en_filas(self):
+        from django.contrib.auth import get_user_model
+        self.client.force_login(get_user_model().objects.create_superuser('pif_filas'))
+        html = self.client.get(reverse('capacitaciones:sistema_gestion')).content.decode()
+        self.assertIn('id="capacitacionesTableBody" class="lista-filas pif-filas"', html)
+        self.assertNotIn('pif-tabla', html)
+        nodos = self.ejecutar(html, 'renderCapacitaciones(); renderParticipantes();')
+        fila = nodos['capacitacionesTableBody']['hijos'][0]
+        self.assertIn('Curso &lt;b&gt;uno&lt;/b&gt;', fila)
+        for fragmento in ('pif-fila-datos', '24 h', 'IGA004', 'etiqueta c-verde', '1 participante', 'Editar'):
+            self.assertIn(fragmento, fila)
+        docente = nodos['participantesTableBody']['hijos'][0]
+        self.assertIn('24 h acreditadas', docente)
+        self.assertIn('de 24 h programadas', docente)

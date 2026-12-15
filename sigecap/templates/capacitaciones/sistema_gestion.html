@@ -7,6 +7,7 @@
 
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'css/pif.css' %}">
+<link rel="stylesheet" href="{% static 'css/pif-filas.css' %}?v=20261215-1">
 {% if not current_user_profile.can_view_costos %}<style>[data-montos] { display: none !important; }</style>{% endif %}
 {% endblock %}
 
@@ -97,43 +98,13 @@
             </details>
         </div>
 
-        <div class="card pif-hoja" tabindex="0" role="region" aria-label="Capacitaciones del PIF">
-            <table class="pif-tabla">
-                <thead>
-                    <tr>
-                        <th scope="col">Capacitación</th>
-                        <th scope="col">Estado</th>
-                        <th scope="col">Fecha</th>
-                        <th scope="col">Horas</th>
-                        <th scope="col">Participantes</th>
-                        <th scope="col">Facultades</th>
-                        <th scope="col">Proyecto y área</th>
-                        <th scope="col" data-montos class="numero">Total</th>
-                        <th scope="col"><span class="oculto-visual">Acciones</span></th>
-                    </tr>
-                </thead>
-                <tbody id="capacitacionesTableBody"></tbody>
-            </table>
-        </div>
+        <div id="capacitacionesTableBody" class="lista-filas pif-filas" role="list" aria-label="Capacitaciones del PIF"></div>
     </section>
 
     <!-- POR DOCENTE -->
     <section id="view-participantes" class="hidden">
         <h2>Docentes y horas de formación</h2>
-        <div class="card pif-hoja" tabindex="0" role="region" aria-label="Docentes y horas de formación">
-            <table class="pif-tabla">
-                <thead>
-                    <tr>
-                        <th scope="col">Docente</th>
-                        <th scope="col">Facultades de sus cursos</th>
-                        <th scope="col" class="numero">Horas programadas</th>
-                        <th scope="col" class="numero">Horas acreditadas</th>
-                        <th scope="col">Capacitaciones</th>
-                    </tr>
-                </thead>
-                <tbody id="participantesTableBody"></tbody>
-            </table>
-        </div>
+        <div id="participantesTableBody" class="lista-filas pif-filas" role="list" aria-label="Docentes y horas de formación"></div>
     </section>
 
     <!-- PRESUPUESTO -->
@@ -437,7 +408,7 @@
     document.getElementById("kpiCostoPublicado").textContent = `Costo publicado: ${formatUsd(totalCostoPub)}`;
 
     if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="9" class="pif-vacio">No hay capacitaciones con esos filtros.</td></tr>`;
+      tbody.innerHTML = `<p class="fila pif-vacio">No hay capacitaciones con esos filtros.</p>`;
       return;
     }
 
@@ -450,23 +421,32 @@
       const detalle = [c.tipo, c.modalidad, c.lugar].filter(Boolean).map(escapeHtml).join(" · ");
       const proveedor = [c.proveedor, c.contacto].filter(Boolean).map(escapeHtml).join(" · ");
 
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td class="nombre"><a href="/capacitaciones/${c.id}/">${escapeHtml(c.nombre_evento)}</a>
-          <small>${detalle}</small><small>${proveedor}</small><small>${escapeHtml(c.codigo)}</small></td>
-        <td><span class="etiqueta ${color}">${escapeHtml(c.estado)}</span></td>
-        <td data-titulo="Fecha"><span>${fechaCorta(c.fecha_inicio)}</span>${c.horario ? `<small>${escapeHtml(c.horario)}</small>` : ""}</td>
-        <td data-titulo="Horas"><span>${c.horas_totales} h</span></td>
-        <td>${participantes}</td>
-        <td data-titulo="Facultades"><span>${(c.unidades || []).map(escapeHtml).join(", ") || "Sin indicar"}</span></td>
-        <td data-titulo="Proyecto"><span>${escapeHtml(c.codigo_proyecto || "Sin proyecto")}</span><small>${escapeHtml(c.area_pif)}</small></td>
-        <td data-montos data-titulo="Total" class="numero"><strong>${formatUsd(c.total_invertido)}</strong><small>Publicado: ${formatUsd(c.costo_publicado)}</small></td>
-        <td><div class="pif-acciones">
-          ${canEdit() ? `<button type="button" onclick="openCapacitacionModal('${c.id}')" class="btn btn-secondary btn-sm">Editar</button>` : ""}
-          ${canDelete() && c.eliminable ? `<button type="button" onclick="deleteCapacitacion('${c.id}')" class="btn btn-sm btn-eliminar">Eliminar</button>` : ""}
-        </div></td>
+      const cuando = [fechaCorta(c.fecha_inicio), c.horario, `${c.horas_totales} h`].filter(Boolean).map(v => escapeHtml(String(v))).join(" · ");
+      const donde = [(c.unidades || []).join(", ") || "Sin facultad indicada", c.codigo_proyecto || "Sin proyecto", c.area_pif].filter(Boolean).map(escapeHtml).join(" · ");
+
+      const fila = document.createElement("div");
+      fila.className = "fila pif-fila";
+      fila.setAttribute("role", "listitem");
+      fila.innerHTML = `
+        <div class="pif-fila-datos">
+          <a class="pif-nombre" href="/capacitaciones/${c.id}/">${escapeHtml(c.nombre_evento)}</a>
+          <small>${cuando}</small>
+          <small>${detalle}</small>
+          <small>${donde}</small>
+          ${proveedor ? `<small>${proveedor}</small>` : ""}
+          <small>${escapeHtml(c.codigo)}</small>
+          <div class="pif-desplegable">${participantes}</div>
+        </div>
+        <div class="pif-fila-lado">
+          <span class="etiqueta ${color}">${escapeHtml(c.estado)}</span>
+          <span data-montos class="pif-monto"><strong>${formatUsd(c.total_invertido)}</strong><small>Publicado: ${formatUsd(c.costo_publicado)}</small></span>
+          <div class="pif-acciones">
+            ${canEdit() ? `<button type="button" onclick="openCapacitacionModal('${c.id}')" class="btn btn-secondary btn-sm">Editar</button>` : ""}
+            ${canDelete() && c.eliminable ? `<button type="button" onclick="deleteCapacitacion('${c.id}')" class="btn btn-sm btn-eliminar">Eliminar</button>` : ""}
+          </div>
+        </div>
       `;
-      tbody.appendChild(tr);
+      tbody.appendChild(fila);
     });
   }
 
@@ -502,20 +482,27 @@
     const tbody = document.getElementById("participantesTableBody");
     tbody.innerHTML = "";
     if (map.size === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" class="pif-vacio">No hay docentes con capacitaciones en este año.</td></tr>`;
+      tbody.innerHTML = `<p class="fila pif-vacio">No hay docentes con capacitaciones en este año.</p>`;
       return;
     }
 
     Array.from(map.values()).sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).forEach(p => {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td class="nombre"><strong>${escapeHtml(p.nombre)}</strong><small>${Array.from(p.puestos).map(escapeHtml).join(", ")}</small></td>
-        <td data-titulo="Facultades"><span>${Array.from(p.unidades).map(escapeHtml).join(", ") || "Sin indicar"}</span></td>
-        <td data-titulo="Horas programadas" class="numero"><span>${p.horas} h</span></td>
-        <td data-titulo="Horas acreditadas" class="numero"><strong>${p.acreditadas} h</strong></td>
-        <td><details><summary>${p.eventos.length} ${p.eventos.length === 1 ? "capacitación" : "capacitaciones"}</summary><ul>${p.eventos.map(e => `<li>${escapeHtml(e.nombre)}<small>${escapeHtml(e.detalle)}</small></li>`).join("")}</ul></details></td>
+      const puestos = Array.from(p.puestos).map(escapeHtml).join(", ");
+      const fila = document.createElement("div");
+      fila.className = "fila pif-fila";
+      fila.setAttribute("role", "listitem");
+      fila.innerHTML = `
+        <div class="pif-fila-datos">
+          <strong>${escapeHtml(p.nombre)}</strong>
+          ${puestos ? `<small>${puestos}</small>` : ""}
+          <small>${Array.from(p.unidades).map(escapeHtml).join(", ") || "Sin facultad indicada"}</small>
+          <div class="pif-desplegable"><details><summary>${p.eventos.length} ${p.eventos.length === 1 ? "capacitación" : "capacitaciones"}</summary><ul>${p.eventos.map(e => `<li>${escapeHtml(e.nombre)}<small>${escapeHtml(e.detalle)}</small></li>`).join("")}</ul></details></div>
+        </div>
+        <div class="pif-fila-lado">
+          <span class="pif-monto"><strong>${p.acreditadas} h acreditadas</strong><small>de ${p.horas} h programadas</small></span>
+        </div>
       `;
-      tbody.appendChild(tr);
+      tbody.appendChild(fila);
     });
   }
 
@@ -537,13 +524,13 @@
         <div class="presupuesto">
           <div class="renglon">
             <strong>${titulo}</strong>
-            ${disponible === null ? "" : `<strong class="${disponible >= 0 ? "" : "excedido"}">${disponible >= 0 ? "Disponible" : "Excedido"}: ${formatUsd(Math.abs(disponible))}</strong>`}
+            ${disponible === null ? "" : `<span class="etiqueta ${disponible >= 0 ? "c-verde" : "c-rosa"}">${disponible >= 0 ? "Disponible" : "Excedido"}: ${formatUsd(Math.abs(disponible))}</span>`}
           </div>
           <div class="renglon detalle">
             <span>Monto aprobado: ${registrado ? formatUsd(aprobado) : "no registrado"}</span>
             <span>Invertido: ${formatUsd(ejecutado)}${pct === null ? "" : ` (${pct}%)`}</span>
           </div>
-          ${pct === null ? "" : `<div class="barra-avance c-azul"><i style="width: ${pct}%"></i></div>`}
+          ${pct === null ? "" : `<div class="barra-avance ${disponible >= 0 ? "c-azul" : "c-rosa"}"><i style="width: ${pct}%"></i></div>`}
         </div>
       `;
   }
