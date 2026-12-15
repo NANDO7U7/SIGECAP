@@ -508,9 +508,12 @@ def duplicar_capacitacion(request, pk):
     Duplica/Clona una capacitación existente para crear rápidamente una nueva edición en segundos.
     """
     original = get_object_or_404(Capacitacion, pk=pk)
-    form = DuplicarCapacitacionForm(
-        initial={'nombre': f'{original.nombre} (Edición {timezone.now().year})'}
-    )
+    inicial = {'nombre': f'{original.nombre} (Edición {timezone.now().year})', 'horas_duracion': original.horas_duracion}
+    if original.tiene_horario:
+        # El horario de la original llega ya puesto; solo falta elegir la nueva fecha de inicio.
+        inicial.update(hora_inicio=original.hora_inicio, frecuencia=original.frecuencia,
+                       horas_por_sesion=original.horas_por_sesion)
+    form = DuplicarCapacitacionForm(initial=inicial)
 
     if request.method == 'POST':
         replica = Capacitacion(
@@ -523,6 +526,9 @@ def duplicar_capacitacion(request, pk):
             estado='Planificada',
             lugar_o_enlace=original.lugar_o_enlace,
             cupo_maximo=original.cupo_maximo,
+            hora_inicio=original.hora_inicio,
+            frecuencia=original.frecuencia,
+            horas_por_sesion=original.horas_por_sesion,
         )
         form = DuplicarCapacitacionForm(request.POST, instance=replica)
         respuesta = _procesar_formulario_capacitacion(
@@ -541,6 +547,7 @@ def duplicar_capacitacion(request, pk):
         'form': form,
         'original': original,
         'nuevo_codigo': nuevo_codigo,
+        'facultades_original': original.facultades.order_by('nombre'),
     }
     return render(request, 'capacitaciones/duplicar.html', context)
 

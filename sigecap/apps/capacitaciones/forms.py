@@ -261,10 +261,18 @@ class CapacitacionForm(forms.ModelForm):
 
 
 class DuplicarCapacitacionForm(CapacitacionForm):
-    """Formulario para clonar una capacitación conservando el resto de parámetros de la original."""
+    """Formulario para clonar una capacitación conservando el resto de parámetros de la original.
+
+    También pide el horario (hora, horas por sesión y frecuencia), que llega lleno con el de la
+    original; con horario, la fecha de fin se calcula. Las horas en total se copian de la original.
+    """
 
     class Meta(CapacitacionForm.Meta):
-        fields = ('nombre', 'fecha_inicio', 'fecha_fin')
+        fields = ('nombre', 'fecha_inicio', 'fecha_fin', 'hora_inicio', 'frecuencia', 'horas_por_sesion')
+
+    def _clean_horario(self, cleaned_data):
+        cleaned_data.setdefault('horas_duracion', self.instance.horas_duracion)
+        super()._clean_horario(cleaned_data)
 
 
 class EvidenciaForm(forms.ModelForm):

@@ -146,13 +146,38 @@ class FormularioHorarioTests(HorarioBase):
         editar = CapacitacionForm(instance=self.capacitacion())
         self.assertEqual(editar.initial['frecuencia'], 'Diaria')
 
-    def test_duplicar_no_usa_horario(self):
+    def test_duplicar_pide_el_horario(self):
         form = DuplicarCapacitacionForm(instance=self.capacitacion())
-        self.assertNotIn('frecuencia', form.fields)
-        self.assertTrue(form.fields['fecha_fin'].required)
+        self.assertIn('frecuencia', form.fields)
+        self.assertIn('hora_inicio', form.fields)
+        self.assertFalse(form.fields['fecha_fin'].required)
 
 
 class VistasHorarioTests(HorarioBase):
+    def test_duplicar_copia_el_horario(self):
+        original = self.capacitacion()
+        self.client.force_login(self.usuario)
+        url = reverse('capacitaciones:duplicar', args=[original.pk])
+        pagina = self.client.get(url)
+        self.assertContains(pagina, 'id="resumen-horario"')
+        self.assertContains(pagina, 'value="08:00"')
+        self.assertContains(pagina, 'value="Diaria" checked')
+        self.assertContains(pagina, 'js/horario-capacitacion.js')
+        self.assertNotContains(pagina, 'name="fecha_fin"')
+        respuesta = self.client.post(url, {
+            'usa_horario': '1', 'nombre': 'Curso con horario (copia)',
+            'fecha_inicio': '2026-04-06', 'hora_inicio': '09:00',
+            'frecuencia': horario.SEMANAL, 'horas_por_sesion': '4',
+        })
+        self.assertEqual(respuesta.status_code, 302)
+        copia = Capacitacion.objects.get(nombre='Curso con horario (copia)')
+        self.assertEqual(copia.hora_inicio, time(9, 0))
+        self.assertEqual(copia.frecuencia, horario.SEMANAL)
+        self.assertEqual(copia.horas_por_sesion, 4)
+        self.assertEqual(copia.horas_duracion, 20)
+        # 20 horas de 4 en 4, una vez por semana desde el lunes 6 de abril: 5 sesiones.
+        self.assertEqual(copia.fecha_fin, date(2026, 5, 4))
+
     def test_crear_desde_la_pantalla(self):
         self.client.force_login(self.usuario)
         pagina = self.client.get(reverse('capacitaciones:crear'))

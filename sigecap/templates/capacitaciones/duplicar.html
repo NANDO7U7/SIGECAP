@@ -1,90 +1,98 @@
 {% extends 'base.html' %}
+{% load static %}
 
 {% block title %}Duplicar Capacitación — SIGECAP{% endblock %}
-{% block page_title %}Duplicar / Clonar Capacitación{% endblock %}
-{% block page_subtitle %}Crear rápidamente una nueva edición basada en: {{ original.codigo }} - {{ original.nombre }}{% endblock %}
+{% block page_title %}Duplicar {{ original.nombre }}{% endblock %}
+{% block page_subtitle %}La copia queda planificada con el código {{ nuevo_codigo }}. Solo elige el nombre y cuándo empieza.{% endblock %}
+
+{% block header_buttons %}
+<a href="{% url 'capacitaciones:detalle' original.id %}" class="btn btn-outline">Volver</a>
+{% endblock %}
 
 {% block content %}
-<div class="card" style="max-width: 920px; margin: 0 auto;">
-    <form method="POST">
-        {% csrf_token %}
+<form method="POST" class="card formulario">
+    {% csrf_token %}
+    <input type="hidden" name="codigo" value="{{ nuevo_codigo }}">
 
-        <div class="card-header">
-            <div class="card-title">
-                <span class="material-symbols-outlined" style="color: var(--color-secondary);">content_copy</span>
-                <span>Parámetros de la Nueva Edición</span>
-            </div>
-            <a href="{% url 'capacitaciones:detalle' original.id %}" class="btn btn-outline">
-                <span class="material-symbols-outlined">arrow_back</span>
-                <span>Volver</span>
-            </a>
+    {% if form.errors %}
+    <div role="alert" class="mensaje mensaje-error">
+        No se pudo crear la copia. Revisa los datos marcados.
+        {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="form-group">
+        <label for="nombre">Nombre de la copia</label>
+        <input type="text" id="nombre" name="nombre" required class="form-control" value="{{ form.nombre.value|default:'' }}"{% if form.nombre.errors %} aria-invalid="true"{% endif %}>
+        {% include 'capacitaciones/_field_errors.html' with errors=form.nombre.errors %}
+    </div>
+
+    <fieldset class="form-grid" style="border: 0; margin: 0; padding: 0; min-width: 0;">
+        <legend style="font-size: 18px; font-weight: 700; color: var(--color-primary); margin-bottom: 12px; padding: 0;">Fechas y horario</legend>
+
+        <div class="form-group">
+            <label for="fecha_inicio">Fecha de inicio</label>
+            <input type="date" id="fecha_inicio" name="fecha_inicio" required class="form-control" value="{% if form.fecha_inicio.value %}{% if form.is_bound %}{{ form.fecha_inicio.value }}{% else %}{{ form.fecha_inicio.value|date:'Y-m-d' }}{% endif %}{% endif %}"{% if form.fecha_inicio.errors %} aria-invalid="true"{% endif %}>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.fecha_inicio.errors %}
         </div>
 
-        <div style="background: #f0f9ff; border: 1px solid #bae6fd; border-radius: var(--radius-md); padding: 14px 18px; margin-bottom: 20px; font-size: 13px; color: #0369a1;">
-            💡 <strong>Modo Clonación Rápida:</strong> Se copiarán automáticamente el área formativa, modalidad, proveedor, objetivos, carga horaria y facultades destinatarias. Solo ajusta las fechas y el código.
+        <div class="form-group">
+            <label for="hora_inicio">Hora de inicio</label>
+            <input type="time" id="hora_inicio" name="hora_inicio" required step="300" class="form-control" value="{% if form.hora_inicio.value %}{% if form.is_bound %}{{ form.hora_inicio.value }}{% else %}{{ form.hora_inicio.value|time:'H:i' }}{% endif %}{% endif %}"{% if form.hora_inicio.errors %} aria-invalid="true"{% endif %}>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.hora_inicio.errors %}
         </div>
 
-        {% if form.non_field_errors %}
-        <div role="alert" style="background-color: var(--color-danger-bg); color: var(--color-danger); border: 1px solid var(--color-danger-border); border-radius: var(--radius-md); padding: 12px 16px; margin-bottom: 20px; font-size: 13px; font-weight: 500;">
-            {% for error in form.non_field_errors %}
-            <div>{{ error }}</div>
-            {% endfor %}
-        </div>
-        {% endif %}
-
-        <div class="form-grid" style="margin-bottom: 24px;">
-            <div class="form-group">
-                <label for="codigo">Nuevo Código *</label>
-                <input type="text" id="codigo" name="codigo" readonly class="form-control" style="background-color: #f8fafc;" value="{{ nuevo_codigo }}">
-                <small style="color: var(--text-muted); font-size: 11px;">Asignado automáticamente al confirmar</small>
-            </div>
-
-            <div class="form-group" style="grid-column: span 2;">
-                <label for="nombre">Título de la Nueva Edición *</label>
-                <input type="text" id="nombre" name="nombre" required class="form-control" value="{{ form.nombre.value|default:'' }}">
-                {% include 'capacitaciones/_field_errors.html' with errors=form.nombre.errors %}
-            </div>
-
-            <div class="form-group">
-                <label for="fecha_inicio">Nueva Fecha de Inicio *</label>
-                <input type="date" id="fecha_inicio" name="fecha_inicio" required class="form-control" value="{% if form.fecha_inicio.value %}{% if form.is_bound %}{{ form.fecha_inicio.value }}{% else %}{{ form.fecha_inicio.value|date:'Y-m-d' }}{% endif %}{% endif %}">
-                {% include 'capacitaciones/_field_errors.html' with errors=form.fecha_inicio.errors %}
-            </div>
-
-            <div class="form-group">
-                <label for="fecha_fin">Nueva Fecha de Finalización *</label>
-                <input type="date" id="fecha_fin" name="fecha_fin" required class="form-control" value="{% if form.fecha_fin.value %}{% if form.is_bound %}{{ form.fecha_fin.value }}{% else %}{{ form.fecha_fin.value|date:'Y-m-d' }}{% endif %}{% endif %}">
-                {% include 'capacitaciones/_field_errors.html' with errors=form.fecha_fin.errors %}
-            </div>
-
-            <div class="form-group">
-                <label>Horas de Duración</label>
-                <input type="text" readonly disabled class="form-control" value="{{ original.horas_duracion }} Horas (Copiado)">
-            </div>
-
-            <div class="form-group">
-                <label>Área de Formación</label>
-                <input type="text" readonly disabled class="form-control" value="{{ original.area_formacion.nombre }} (Copiado)">
-            </div>
-
-            <div class="form-group">
-                <label>Tipo y Modalidad</label>
-                <input type="text" readonly disabled class="form-control" value="{{ original.tipo_modalidad.tipo }} — {{ original.tipo_modalidad.modalidad }} (Copiado)">
-            </div>
-
-            <div class="form-group">
-                <label>Facilitador / Proveedor</label>
-                <input type="text" readonly disabled class="form-control" value="{{ original.proveedor.nombre|default:'Facilitador Interno' }} (Copiado)">
-            </div>
+        <div class="form-group">
+            <label for="horas_duracion">Horas en total <small>(de la original)</small></label>
+            <input type="number" id="horas_duracion" readonly class="form-control" value="{{ original.horas_duracion }}">
         </div>
 
-        <div class="form-actions-bar">
-            <a href="{% url 'capacitaciones:detalle' original.id %}" class="btn btn-outline">Cancelar</a>
-            <button type="submit" class="btn btn-primary">
-                <span class="material-symbols-outlined">content_copy</span>
-                <span>Confirmar y Crear Nueva Capacitación</span>
-            </button>
+        <div class="form-group">
+            <label for="horas_por_sesion">Horas por sesión</label>
+            <input type="number" id="horas_por_sesion" name="horas_por_sesion" required min="1" max="12" class="form-control" list="horas-sesion-sugeridas" value="{{ form.horas_por_sesion.value|default_if_none:'' }}"{% if form.horas_por_sesion.errors %} aria-invalid="true"{% endif %}>
+            <datalist id="horas-sesion-sugeridas"><option value="8"><option value="4"><option value="2"></datalist>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.horas_por_sesion.errors %}
         </div>
-    </form>
-</div>
+
+        <fieldset class="form-group" style="border: 0; padding: 0; margin: 0; min-width: 0;">
+            <legend style="font-weight: 600; margin-bottom: 6px; padding: 0;">¿Cada cuánto hay sesión?</legend>
+            <div style="display: flex; gap: 20px; align-items: center; min-height: 44px;">
+                {% for valor, etiqueta in form.fields.frecuencia.choices %}{% if valor %}
+                <label style="display: flex; gap: 8px; align-items: center; font-weight: 500;">
+                    <input type="radio" name="frecuencia" value="{{ valor }}" {% if form.frecuencia.value == valor %}checked{% endif %} required>
+                    <span>{{ etiqueta }}</span>
+                </label>
+                {% endif %}{% endfor %}
+            </div>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.frecuencia.errors %}
+        </fieldset>
+
+        <div class="form-group" style="grid-column: 1 / -1;">
+            <p id="resumen-horario" aria-live="polite" style="margin: 0; padding: 12px 14px; border-radius: var(--radius-md); background-color: #f1f5f9;">La fecha en que termina se calcula con la fecha de inicio, las horas y cada cuánto hay sesión.</p>
+            {% include 'capacitaciones/_field_errors.html' with errors=form.fecha_fin.errors %}
+        </div>
+    </fieldset>
+
+    <details>
+        <summary>Lo que se copia de la original</summary>
+        <div class="lista-filas duplicar-copia">
+            <div class="fila"><span>Tipo y modalidad</span><strong>{{ original.tipo_modalidad.tipo }}, {{ original.tipo_modalidad.modalidad|lower }}</strong></div>
+            <div class="fila"><span>Área</span><strong>{{ original.area_formacion.nombre }}</strong></div>
+            <div class="fila"><span>Quién la imparte</span><strong>{{ original.proveedor.nombre|default:"Sin proveedor" }}</strong></div>
+            <div class="fila"><span>Lugar</span><strong>{{ original.lugar_o_enlace|default:"Sin lugar" }}</strong></div>
+            <div class="fila"><span>Cupo</span><strong>{{ original.cupo_maximo }} personas</strong></div>
+            <div class="fila"><span>Facultades</span><strong>{% for f in facultades_original %}{{ f.nombre }}{% if not forloop.last %}, {% endif %}{% empty %}Ninguna{% endfor %}</strong></div>
+        </div>
+        <p class="nota-lista">No se copian los participantes, las evidencias ni las encuestas.</p>
+    </details>
+
+    <div class="formulario-pie">
+        <a href="{% url 'capacitaciones:detalle' original.id %}" class="btn btn-outline">Cancelar</a>
+        <button type="submit" class="btn btn-primary">Crear la copia</button>
+    </div>
+</form>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/horario-capacitacion.js' %}"></script>
 {% endblock %}

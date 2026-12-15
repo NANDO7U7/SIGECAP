@@ -66,3 +66,20 @@ class CalendarioSencilloTests(Base):
             self.assertIn(fragmento, html)
         # Quien solo consulta no ve el botón de duplicar.
         self.assertNotIn('modalBtnDuplicar', html)
+
+
+class PortalSencilloTests(Base):
+    def test_portal_con_avance_lista_y_competencias(self):
+        from django.contrib.auth import get_user_model
+        from apps.capacitaciones.models import Participacion
+        self.client.force_login(get_user_model().objects.create_superuser('portal_admin'))
+        persona = self.person()
+        Participacion.objects.create(persona=persona, capacitacion=self.course('PORT1'))
+        competencia = CompetenciaMatriz.objects.create(codigo='C1', nombre='Competencia uno', categoria='Cat')
+        MatriculaMatrizDocente.objects.create(persona=persona, competencia=competencia, estado='En Curso')
+        html = self.client.get(reverse('personas:portal_docente'), {'docente': persona.pk}).content.decode()
+        for fragmento in ('class="pila"', 'horas este año', 'Le faltan', 'Sus capacitaciones', 'PORT1',
+                          'Responder la encuesta', 'Avance en las competencias del PIF', 'En curso',
+                          'Datos personales e institucionales', 'Descargar constancia'):
+            self.assertIn(fragmento, html)
+        self.assertNotIn('badge-', html)
