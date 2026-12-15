@@ -11,7 +11,7 @@ from django.db.models import Q, Avg, Count, Exists, F, OuterRef, Prefetch, Sum, 
 from django.db import IntegrityError, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from apps.catalogos.carga import nombre_normalizado
+from apps.catalogos.carga import nombre_normalizado, nombre_sin_tildes
 from apps.catalogos.codigos_proyecto import buscar_proyecto, crear_proyecto, esperar_turno_de_alta
 from apps.core.consultas import contar
 from apps.core.filtros import filtros_por_id
@@ -946,6 +946,11 @@ def resolver_area_pif(request, nombre):
     area = AreaFormacion.objects.filter(nombre__iexact=nombre).first()
     if area:
         return area
+    # Sin distinguir tildes ni espacios: «Pedagogia» del Excel es la «Pedagogía» predeterminada.
+    clave = nombre_sin_tildes(nombre)
+    parecidas = [a for a in AreaFormacion.objects.all() if nombre_sin_tildes(a.nombre) == clave]
+    if len(parecidas) == 1:
+        return parecidas[0]
     code = f'PIF-{nombre[:3].upper()}'
     area, _ = catalog_get_or_create(request, AreaFormacion, codigo=code, defaults={'nombre': nombre})
     if nombre_normalizado(area.nombre) != nombre_normalizado(nombre):
