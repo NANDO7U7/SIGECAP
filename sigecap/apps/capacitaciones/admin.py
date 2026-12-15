@@ -77,6 +77,9 @@ class CapacitacionAdminForm(forms.ModelForm):
     class Meta:
         model = Capacitacion
         fields = '__all__'
+        # El registro de asistencia por QR se quitó (PR #9): marcarlo no habilitaría nada. La columna
+        # sigue en la base; quitarla sería otra migración, con pérdida de datos.
+        exclude = ('asistencia_qr_habilitada',)
 
     def clean(self):
         datos = super().clean()

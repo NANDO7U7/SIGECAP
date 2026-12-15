@@ -93,6 +93,14 @@ def texto(horas, por_sesion, frecuencia, hora_inicio):
 _FRECUENCIA = re.compile(r'\b(semanal(?:es|mente)?|diari[oa]s?|diariamente)\b', re.IGNORECASE)
 _HORA = re.compile(r'(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?:\s*([ap])\.?\s*m\b\.?)?', re.IGNORECASE)
 _POR_SESION = re.compile(r'(\d{1,2})\s*(?:h|hrs?|horas?)\.?\s*(?:por|/|x)\s*sesi[oó]n', re.IGNORECASE)
+# Lo que el horario (una hora de inicio, una frecuencia y horas por sesión) no puede guardar: días
+# concretos, «2 veces por semana», otras frecuencias. Con esto el texto se deja entero en las
+# observaciones en vez de convertirlo en algo distinto («lunes y miércoles» en una sesión semanal).
+_NO_REPRESENTABLE = re.compile(
+    r'\b(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?|veces|quincenal\w*|'
+    r'mensual\w*|altern\w*|intercalad\w*)\b',
+    re.IGNORECASE,
+)
 
 
 def texto_pif(frecuencia, hora_inicio, por_sesion, horas):
@@ -117,6 +125,10 @@ def interpretar_texto_pif(texto, horas):
     frecuencia = _FRECUENCIA.search(texto)
     horas_encontradas = [_hora(h) for h in _HORA.finditer(texto)]
     if not frecuencia or not horas_encontradas or None in horas_encontradas[:2] or not horas:
+        return None
+    # Varios tramos, las dos frecuencias o días concretos: no cabe en un horario, no se adivina.
+    frecuencias = {f.group(1).lower().startswith('seman') for f in _FRECUENCIA.finditer(texto)}
+    if len(horas_encontradas) > 2 or len(frecuencias) > 1 or _NO_REPRESENTABLE.search(texto):
         return None
     frecuencia = SEMANAL if frecuencia.group(1).lower().startswith('seman') else DIARIA
     inicio = horas_encontradas[0]
