@@ -126,9 +126,14 @@ def portal_docente_view(request):
     if persona_id:
         docente = get_object_or_404(Persona.objects.select_related('facultad'), pk=persona_id)
     elif busqueda:
-        # Una sola coincidencia se abre directo. Con ninguna o varias no se abre a nadie: mostrar al
-        # primero del padrón haría creer que es el docente buscado (y su constancia).
-        docente = resultados[0] if len(resultados) == 1 else None
+        # Se abre directo el código exacto, o la única coincidencia de un nombre. Con ninguna o
+        # varias no se abre a nadie: mostrar al primero del padrón haría creer que es el docente
+        # buscado (y su constancia). Un texto con números que no es un código exacto tampoco:
+        # «DOC-1000» no debe abrir «DOC-10000» solo porque es la única que lo contiene.
+        exacto = (Persona.objects.filter(tipo_personal__in=TIPOS_DOCENTE, codigo_empleado__iexact=busqueda)
+                  .select_related('facultad').first())
+        parece_codigo = any(caracter.isdigit() for caracter in busqueda)
+        docente = exacto or (resultados[0] if len(resultados) == 1 and not parece_codigo else None)
     else:
         docente = (Persona.objects.filter(tipo_personal__in=TIPOS_DOCENTE).select_related('facultad').first()
                    or Persona.objects.first())

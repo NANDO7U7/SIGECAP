@@ -73,6 +73,22 @@ class BuscadorPortalDocenteTests(TestCase):
                 for persona in (self.ana, self.andres, self.termino):
                     self.assertNotContains(response, persona.apellidos)
 
+    def test_un_codigo_que_no_existe_no_abre_otro_que_lo_contiene(self):
+        """Auditoría de las correcciones: «DOC-1000» abría «DOC-10000», la única que lo contiene."""
+        otro = crear_persona(self.catalogos, nombres='Diego', apellidos='Vera', codigo_empleado='DOC-10000')
+        self.client.force_login(usuario_con_permisos(
+            'portal_constancia', 'personas.view_persona', 'capacitaciones.view_participacion'))
+        response = self.abrir(buscar='DOC-1000')
+        self.assertIsNone(response.context['docente'])
+        self.assertEqual(response.context['resultados'], [otro])
+        self.assertNotContains(response, '/constancia-pdf/')
+        self.assertContains(response, 'Elige un docente de los resultados.')
+        # El código exacto sí se abre, aunque haya otras coincidencias.
+        exacto = crear_persona(self.catalogos, nombres='Elena', apellidos='Mora', codigo_empleado='DOC-1000')
+        response = self.abrir(buscar='doc-1000')
+        self.assertEqual(response.context['docente'], exacto)
+        self.assertContains(response, f'/personas/{exacto.pk}/constancia-pdf/')
+
     def test_varias_coincidencias_no_abren_a_ninguno_hasta_elegir(self):
         response = self.abrir(buscar='gómez')
         self.assertIsNone(response.context['docente'])
