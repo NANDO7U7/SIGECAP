@@ -19,6 +19,7 @@ from .codigos_proyecto import esperar_turno_de_alta
 from .models import Facultad
 
 _PREFIJO = re.compile(r'^(?:facultad|unidad) de (?:la |el |los |las )?')
+_PREFIJO_FACULTAD = re.compile(r'^facultad de (?:la |el |los |las )?')
 _SIN_INICIAL = {'a', 'al', 'de', 'del', 'e', 'el', 'en', 'la', 'las', 'los', 'o', 'para', 'por', 'y'}
 
 
@@ -75,7 +76,8 @@ class BuscadorFacultades:
         exactas = [f.facultad for f in self._fichas if f.nombre == nombre]
         if exactas:  # los espacios de los extremos solo desempatan
             return next((f for f in exactas if f.nombre == literal), exactas[0])
-        # «Ciencia y Tecnología» abrevia «Facultad de Ciencia y Tecnología». Al revés no: serían dos
+        # «Ciencia y Tecnología» abrevia «Facultad de Ciencia y Tecnología». Al revés no (salvo la
+        # excepción de más abajo): serían dos
         # nombres completos distintos, y «Unidad de…» también acabaría en la misma ficha.
         # Las creadas en esta carga no se reconocen por su abreviatura ni por su código recién puesto:
         # dependería del orden de las filas. Solo cuentan para avisar de que hay ambigüedad.
@@ -86,6 +88,14 @@ class BuscadorFacultades:
                 por_nombre = cortas
             con_codigo = [f for f in self._fichas if f.clave_codigo == clave and not f.nueva]
             por_codigo = [f for f in con_codigo if f.facultad.codigo == nombre] or con_codigo
+        elif not por_nombre and _PREFIJO_FACULTAD.match(clave):
+            # Excepción: «Facultad de Ciencias de la Salud» sí es la «Ciencias de la Salud» que ya estaba
+            # en el catálogo, si no existe con el nombre completo. La migración catalogos/0003 no da de
+            # alta la de nombre completo en ese caso, así que el Excel tiene que poder usarla. Solo con
+            # «Facultad de» (no «Unidad de») y solo con las que ya estaban antes de esta carga.
+            corta = _PREFIJO_FACULTAD.sub('', clave)
+            if not _PREFIJO.match(corta):
+                por_nombre = [f for f in self._fichas if f.clave == corta and not f.nueva]
         # Si el texto es el código de una y el nombre de otra, tampoco se elige. El nombre completo sí
         # manda sobre el abreviado: «NORTE» es «Norte» aunque exista «Facultad de Norte».
         fichas = por_codigo + por_nombre

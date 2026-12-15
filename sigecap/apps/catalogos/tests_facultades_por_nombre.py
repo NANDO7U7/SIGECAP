@@ -95,6 +95,27 @@ class FacultadesPorNombreTests(TestCase):
         self.assertEqual(self.importar(fila('Uno', UGB['FDRI']), user=user).status_code, 403)
         self.assertFalse(Capacitacion.objects.exists())
 
+    def test_el_nombre_completo_usa_la_corta_que_dejo_la_migracion(self):
+        """Auditoría PR #13/#14: si ya estaba «Ciencias de la Salud», catalogos/0003 no da de alta
+        «Facultad de Ciencias de la Salud»; el Excel la traía completa y creaba otra o fallaba."""
+        corta = Facultad.objects.create(codigo='CS', nombre='Ciencias de la Salud')
+        # Staff que puede crear todo menos facultades (los catálogos exigen is_staff).
+        sin_alta = User.objects.create_user('importa_sin_alta', is_staff=True)
+        sin_alta.user_permissions.add(*Permission.objects.filter(codename__in=[
+            'add_capacitacion', 'add_proveedor', 'add_tipomodalidad', 'add_areaformacion']))
+        self.assertFalse(sin_alta.has_perm('catalogos.add_facultad'))
+        response = self.importar(fila('Uno', 'Facultad de Ciencias de la Salud'), user=sin_alta)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(Capacitacion.objects.get(nombre='Uno').facultades.get(), corta)
+        self.assertEqual(Facultad.objects.count(), 1)
+
+    def test_la_excepcion_no_vale_para_unidad_ni_para_altas_de_la_misma_carga(self):
+        Facultad.objects.create(codigo='EV', nombre='Educación Virtual')
+        self.assertIsNone(buscar_facultad('Unidad de Educación Virtual'))
+        response = self.importar(fila('Uno', 'Norte'), fila('Dos', 'Facultad de Norte'))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(Capacitacion.objects.get(nombre='Dos').facultades.get().nombre, 'Facultad de Norte')
+
     def test_consola_pif_distingue_facultades_nuevas(self):
         self.client.force_login(self.admin)
         response = self.client.post(reverse('capacitaciones:guardar_pif'), {
