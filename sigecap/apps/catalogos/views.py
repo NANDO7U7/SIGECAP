@@ -3,8 +3,9 @@ import logging
 from django.db import IntegrityError, transaction
 from django.shortcuts import render, redirect
 from django.contrib import messages
+from .facultades import validar_nombre_nuevo
 from .models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from apps.core.views import registrar_log
 from apps.core.permissions import (
     can_view_catalogs, proyectos_sin_montos, require_administrative_permission, visible_catalog,
@@ -40,8 +41,12 @@ def administracion_catalogos(request):
                 return redirect('catalogos:administracion')
             try:
                 with transaction.atomic():
+                    if modelo is Facultad:
+                        validar_nombre_nuevo(nombre)
                     obj = modelo.objects.create(codigo=codigo, nombre=nombre, descripcion=descripcion)
                     registrar_log(request, 'INSERT', tabla, obj.id, {'codigo': codigo, 'nombre': nombre})
+            except ValidationError as error:
+                messages.error(request, ' '.join(error.messages))
             except IntegrityError:
                 logger.warning('Alta de catálogo %s rechazada por la base de datos.', tipo_catalogo, exc_info=True)
                 messages.error(request, 'No se pudo guardar: el código o el nombre ya existe.')

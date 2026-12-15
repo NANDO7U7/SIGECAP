@@ -3,6 +3,7 @@ import logging
 from pathlib import Path
 from datetime import MAXYEAR, MINYEAR, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
@@ -11,7 +12,7 @@ from django.db import IntegrityError, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
-from apps.catalogos.codigos_proyecto import buscar_proyecto, crear_proyecto
+from apps.catalogos.codigos_proyecto import buscar_proyecto, crear_proyecto, esperar_turno_de_alta
 from apps.core.consultas import contar
 from apps.core.filtros import filtros_por_id
 from apps.core.paginacion import paginar
@@ -45,6 +46,7 @@ from .reglas import (
     comprobar_eliminacion, evidencias_pendientes, inscripciones_vigentes, validar_cambio_proyecto,
 )
 from .revision_horas import puede_revisar, puede_ver_historial
+from apps.catalogos.facultades import BuscadorFacultades
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
 from apps.personas.formacion import comprobar_inscripcion
 from apps.personas.models import Persona
@@ -1029,11 +1031,18 @@ def guardar_capacitacion_pif_api(request):
     # Los gastos solo se reescriben si el payload trae montos; hacerlo exige permisos de costos.
     if any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF) and not puede_editar_montos(request.user):
         raise PermissionDenied
-    actuales = _montos_guardados_pif(cap_id) if cap_id and any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF) else None
+    actuales = None
+    if cap_id and any(campo in data for campo in CAMPOS_MONTOS_ENTRADA_PIF):
+        # Con o sin montos, el turno de altas va antes que la capacitación: otro orden interbloquea.
+        esperar_turno_de_alta()
+        actuales = _montos_guardados_pif(cap_id)
     try:
         entrada = validar_entrada_pif(data, actuales)
     except ValidationError as error:
         return _respuesta_invalida(error)
+
+    # Mismo orden que la importación de Excel: el turno de altas antes que cualquier otra escritura.
+    buscador = BuscadorFacultades(partial(catalog_get_or_create, request, Facultad))
 
     # An update must refer to an existing event; never fall back to creation.
     cap = None
@@ -1046,7 +1055,7 @@ def guardar_capacitacion_pif_api(request):
             return JsonResponse({'status': 'error', 'message': 'Capacitación no válida.'}, status=400)
 
     try:
-        cap = _guardar_capacitacion_pif(request, data, entrada, cap)
+        cap = _guardar_capacitacion_pif(request, data, entrada, cap, buscador)
     except ValidationError as error:
         return _respuesta_invalida(error)
     datos = serialize_capacitacion_pif(cap, incluir_montos=puede_ver_montos(request.user))
@@ -1128,7 +1137,18 @@ def _gasto_no_removible(rubro):
                            'consola. Elimínelo en la administración de gastos. No se guardó ningún cambio.')
 
 
-def _guardar_capacitacion_pif(request, data, entrada, cap):
+def _facultades_pif(buscador, nombres, cap):
+    """Facultades de los nombres recibidos. Las que el evento ya tiene con ese mismo nombre se
+    conservan, aunque el catálogo tenga otra igual: guardar otro dato no las cambia."""
+    actuales = list(cap.facultades.all()) if cap else []
+    facultades = []
+    for nombre in nombres:
+        mismas = [f for f in actuales if f.nombre.strip() == nombre.strip()]
+        facultades += mismas or [buscador.obtener(nombre)]
+    return facultades
+
+
+def _guardar_capacitacion_pif(request, data, entrada, cap, buscador):
     """Escrituras de guardar_capacitacion_pif_api sobre una entrada ya validada."""
     proy = resolver_proyecto_pif(request, entrada.codigo_proyecto, cap.proyecto_id if cap else None)
     if cap is not None:
@@ -1155,6 +1175,8 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
         proveedor.contacto_nombre = contacto
         proveedor.pais = localidad
         proveedor.save()
+
+    fac_objs = _facultades_pif(buscador, entrada.unidades, cap)
 
     horas = horas_pif(data, cap.horas_duracion if cap else 8)
     observaciones = f"{entrada.comentarios} | Horario: {entrada.horario}".strip(" |")
@@ -1194,13 +1216,6 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
             cap.observaciones = entrada.comentarios
         cap.save()
 
-    # Facultades
-    fac_objs = []
-    for u_nom in entrada.unidades:
-        fac = Facultad.objects.filter(nombre__iexact=u_nom).first()
-        if not fac:
-            fac, _ = catalog_get_or_create(request, Facultad, codigo=u_nom[:4].upper(), defaults={'nombre': u_nom})
-        fac_objs.append(fac)
     cap.facultades.set(fac_objs)
 
     # Asistentes

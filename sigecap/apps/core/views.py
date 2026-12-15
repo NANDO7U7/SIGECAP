@@ -14,6 +14,7 @@ from apps.capacitaciones.models import Capacitacion, Participacion, EncuestaSati
 from apps.capacitaciones.reglas import anotar_eliminable
 from apps.personas.models import Persona
 from apps.catalogos.codigos_proyecto import esperar_turno_de_alta, validar_codigo_nuevo
+from apps.catalogos.facultades import validar_nombre_nuevo
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
 from apps.costos.totales import total_invertido_institucional
 from apps.core.models import AuditLog
@@ -249,17 +250,24 @@ def catalogo_crud_view(request, modelo, accion):
                 nombre = request.POST.get('nombre', '').strip()
                 descripcion = request.POST.get('descripcion', '').strip()
                 if codigo and nombre:
-                    obj = Facultad.objects.create(codigo=codigo, nombre=nombre, descripcion=descripcion)
+                    with transaction.atomic():
+                        validar_nombre_nuevo(nombre)
+                        obj = Facultad.objects.create(codigo=codigo, nombre=nombre, descripcion=descripcion)
                     registrar_log(request, 'INSERT', 'facultades', obj.id, {'codigo': codigo, 'nombre': nombre})
                     messages.success(request, f"Facultad '{nombre}' creada exitosamente.")
             elif accion == 'editar':
                 obj_id = request.POST.get('id')
-                obj = get_object_or_404(Facultad, pk=obj_id)
-                obj.codigo = request.POST.get('codigo', obj.codigo).strip()
-                obj.nombre = request.POST.get('nombre', obj.nombre).strip()
-                obj.descripcion = request.POST.get('descripcion', '').strip()
-                obj.activo = request.POST.get('activo') == 'on'
-                obj.save()
+                with transaction.atomic():
+                    esperar_turno_de_alta()  # se compara con el nombre vigente, no con uno leído antes
+                    obj = get_object_or_404(Facultad, pk=obj_id)
+                    nombre = request.POST.get('nombre', obj.nombre).strip()
+                    if nombre != obj.nombre:  # una repetida anterior se puede seguir editando
+                        validar_nombre_nuevo(nombre, obj.pk)
+                    obj.codigo = request.POST.get('codigo', obj.codigo).strip()
+                    obj.nombre = nombre
+                    obj.descripcion = request.POST.get('descripcion', '').strip()
+                    obj.activo = request.POST.get('activo') == 'on'
+                    obj.save()
                 registrar_log(request, 'UPDATE', 'facultades', obj.id, {'codigo': obj.codigo, 'nombre': obj.nombre})
                 messages.success(request, f"Facultad '{obj.nombre}' actualizada correctamente.")
             elif accion == 'eliminar':
