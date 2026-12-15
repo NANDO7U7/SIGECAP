@@ -5,7 +5,19 @@ from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
+from django.http import FileResponse, Http404
 from apps.core.auth_views import SigecapLoginView, SigecapLogoutView, admin_login
+
+# Maqueta interactiva de SIGECAP sencillo (archivo único en /maqueta del repositorio).
+MAQUETA = settings.BASE_DIR.parent / 'maqueta' / 'index.html'
+
+
+def maqueta(request):
+    """Muestra la maqueta a los usuarios con sesión iniciada."""
+    if not MAQUETA.is_file():
+        raise Http404('La maqueta no está en esta instalación.')
+    return FileResponse(MAQUETA.open('rb'), content_type='text/html; charset=utf-8')
+
 
 urlpatterns = [
     path('login/', SigecapLoginView.as_view(), name='login'),
@@ -18,6 +30,7 @@ urlpatterns = [
     path('personas/', include('apps.personas.urls')),
     path('capacitaciones/', include('apps.capacitaciones.urls')),
     path('costos/', include('apps.costos.urls')),
+    path('maqueta/', maqueta, name='maqueta'),
 ]
 
 if settings.DEBUG:
