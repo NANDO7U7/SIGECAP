@@ -273,13 +273,14 @@ class BotonesTests(Base):
 
     def test_registro_de_asistencia_no_recibe_el_padron_ni_las_evidencias(self):
         self.client.force_login(self.asistencia)
-        html = self.client.get(self.url('detalle')).content.decode()
+        # El padrón ya no va entero en la ficha: llega por el buscador (?docente=), que tampoco le responde.
+        html = self.client.get(self.url('detalle'), {'docente': self.libre.codigo_empleado}).content.decode()
         for dato in (self.libre.codigo_empleado, str(self.libre.pk), self.ev.nombre_original):
             self.assertNotIn(dato, html)
         self.assertIn(self.inscrita.codigo_empleado, html)  # los inscritos sí
         self.client.force_login(self.coordinadores[0])
-        html = self.client.get(self.url('detalle')).content.decode()
-        self.assertIn(self.libre.codigo_empleado, html)
+        html = self.client.get(self.url('detalle'), {'docente': self.libre.codigo_empleado}).content.decode()
+        self.assertIn(str(self.libre.pk), html)
         self.assertIn(self.ev.nombre_original, html)
 
     def test_registro_de_asistencia_no_recibe_resumen_de_evidencias_ni_comentarios(self):

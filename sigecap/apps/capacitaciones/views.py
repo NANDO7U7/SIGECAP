@@ -250,6 +250,46 @@ def resumen_encuestas(encuestas):
     return resumen
 
 
+MIN_LETRAS_BUSQUEDA_DOCENTE = 2
+MAX_RESULTADOS_DOCENTE = 20
+
+
+def buscar_personas_para_inscribir(capacitacion, texto):
+    """Personas activas, aún no inscritas, que coinciden con cada palabra del texto.
+
+    Cada palabra debe aparecer en nombres, apellidos, código o documento. Devuelve como mucho
+    MAX_RESULTADOS_DOCENTE y si hay más, para pedir que se escriba más.
+    """
+    palabras = texto.split()
+    if len(texto) < MIN_LETRAS_BUSQUEDA_DOCENTE or not palabras:
+        return [], False
+    consulta = (Persona.objects.filter(activo=True)
+                .exclude(participaciones__capacitacion=capacitacion)
+                .select_related('facultad'))
+    for palabra in palabras[:6]:
+        consulta = consulta.filter(
+            Q(nombres__icontains=palabra) | Q(apellidos__icontains=palabra)
+            | Q(codigo_empleado__icontains=palabra) | Q(documento_identidad__icontains=palabra)
+        )
+    encontradas = list(consulta.order_by('apellidos', 'nombres')[:MAX_RESULTADOS_DOCENTE + 1])
+    return encontradas[:MAX_RESULTADOS_DOCENTE], len(encontradas) > MAX_RESULTADOS_DOCENTE
+
+
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
+@permission_required('capacitaciones.add_participacion', raise_exception=True)
+@permission_required('personas.view_persona', raise_exception=True)
+def buscar_docentes(request, pk):
+    """Solo la lista de resultados del buscador de docentes del panel de participantes."""
+    capacitacion = get_object_or_404(Capacitacion, pk=pk)
+    busqueda = request.GET.get('docente', '').strip()[:100]
+    resultados, hay_mas = buscar_personas_para_inscribir(capacitacion, busqueda)
+    return render(request, 'capacitaciones/_resultados_docentes.html', {
+        'busqueda_docente': busqueda,
+        'resultados_docentes': resultados,
+        'hay_mas_docentes': hay_mas,
+    })
+
+
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def detalle_capacitacion(request, pk):
     """
@@ -276,10 +316,10 @@ def detalle_capacitacion(request, pk):
     # El selector lleva el padrón: solo para quien puede inscribir y consultarlo. Registro de
     # asistencia inscribe escribiendo el código en el registro QR.
     puede_inscribir = request.user.has_perms(['capacitaciones.add_participacion', 'personas.view_persona'])
-    personas_disponibles = (
-        Persona.objects.filter(activo=True).exclude(participaciones__capacitacion=capacitacion)
-        if puede_inscribir else Persona.objects.none()
-    )
+    # El padrón no se manda entero (puede tener cientos de personas): se busca por texto.
+    # ?docente= sirve sin JavaScript; con JavaScript, buscar_docentes devuelve solo la lista.
+    busqueda_docente = request.GET.get('docente', '').strip()[:100] if puede_inscribir else ''
+    resultados_docentes, hay_mas_docentes = buscar_personas_para_inscribir(capacitacion, busqueda_docente)
     
     # Encuestas de Satisfacción
     # Los promedios son para todos; los comentarios individuales, solo con view_encuestasatisfaccion.
@@ -322,7 +362,9 @@ def detalle_capacitacion(request, pk):
         'evidencias': evidencias,
         'gastos': gastos,
         'puede_ver_montos': ver_montos,
-        'personas_disponibles': personas_disponibles,
+        'busqueda_docente': busqueda_docente,
+        'resultados_docentes': resultados_docentes,
+        'hay_mas_docentes': hay_mas_docentes,
         'puede_inscribir': puede_inscribir,
         'encuestas': encuestas,
         'total_encuestas': total_encuestas,

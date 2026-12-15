@@ -21,6 +21,7 @@ urlpatterns = [
     path('<uuid:pk>/qr-asistencia/', views.qr_asistencia_view, name='qr_asistencia'),
     path('<uuid:pk>/asistencia-qr/', views.registrar_asistencia_qr, name='asistencia_qr'),
     path('<uuid:pk>/inscribir/', views.inscribir_participante, name='inscribir'),
+    path('<uuid:pk>/buscar-docentes/', views.buscar_docentes, name='buscar_docentes'),
     path('<uuid:pk>/horas/', revision_horas.revisar_horas, name='revisar_horas'),
     path('<uuid:pk>/horas/<uuid:part_id>/historial/', revision_horas.historial_horas, name='historial_horas'),
     path('<uuid:pk>/cargar-evidencia/', views.cargar_evidencia_view, name='cargar_evidencia'),

@@ -9,6 +9,26 @@
   const normalize = (str) => str.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
   const reviewContent = new WeakMap();
   let posting = false;
+  let searchTimer = null;
+  let searchRequest = 0;
+
+  // Buscador de docentes: el servidor devuelve la lista (como mucho 20), así sirve con todo el padrón.
+  async function searchTeachers() {
+    const input = root.querySelector('[data-docente-search]');
+    const target = root.querySelector('#pp-resultados-docentes');
+    if (!input || !target) return;
+    const request = ++searchRequest;
+    const url = new URL(input.dataset.url, window.location.href);
+    url.searchParams.set('docente', input.value.trim());
+    try {
+      const response = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+      if (!response.ok) throw new Error();
+      const html = await response.text();
+      if (request === searchRequest) target.innerHTML = html;
+    } catch {
+      if (request === searchRequest) target.textContent = 'No se pudo buscar. Vuelve a intentarlo.';
+    }
+  }
 
   function notice(element, text, error = false) {
     element.textContent = text;
@@ -95,12 +115,9 @@
   document.addEventListener('input', ({ target }) => {
     if (!root.contains(target)) return;
     if (target.matches('[data-filter]')) filter(true);
-    if (target.matches('[data-registry-search]')) {
-      const select = target.form.elements.persona_id;
-      for (const option of select.options) {
-        option.hidden = !!option.value && !normalize(option.textContent).includes(normalize(target.value));
-      }
-      if (select.selectedOptions[0]?.hidden) select.value = '';
+    if (target.matches('[data-docente-search]')) {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(searchTeachers, 250);
     }
   });
 
@@ -139,6 +156,13 @@
     }
   });
 
+  document.addEventListener('submit', (event) => {
+    if (!root.contains(event.target) || !event.target.matches('[data-docente-search-form]')) return;
+    event.preventDefault();
+    clearTimeout(searchTimer);
+    searchTeachers();
+  });
+
   document.addEventListener('submit', async (event) => {
     const form = event.target;
     if (!root.contains(form) || !form.matches('[data-panel-post]')) return;
@@ -165,6 +189,7 @@
     if (form.hasAttribute('data-withdraw') && !confirm('¿Retirar a este participante?')) return;
     if (['rechazar', 'corregir'].includes(action) && !confirm('¿Guardar esta decisión en el historial?')) return;
     const preserved = filters().map(value);
+    const teacherQuery = root.querySelector('[data-docente-search]')?.value || '';
     const participant = dialog?.trigger?.closest('tr').dataset.participant;
     const buttons = [...form.elements].filter((item) => item.type === 'submit' && !item.disabled);
     posting = true;
@@ -181,6 +206,12 @@
       root.replaceWith(fresh);
       root = fresh;
       enhance();
+      // Tras agregar a alguien se mantiene la búsqueda, para seguir agregando sin volver a escribir.
+      const teacherSearch = root.querySelector('[data-docente-search]');
+      if (teacherSearch && teacherQuery) {
+        teacherSearch.value = teacherQuery;
+        searchTeachers();
+      }
       filters().forEach((input, i) => {
         if (input.type === 'checkbox') input.checked = preserved[i];
         else if (input.tagName !== 'SELECT' || [...input.options].some((o) => o.value === preserved[i])) {
