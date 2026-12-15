@@ -1,5 +1,5 @@
 {% load l10n %}
-    {# Un solo formulario: aprobó o no, la nota y las horas en el mismo lugar. #}
+    {# Un solo formulario: aprobó, no aprobó o pendiente, la nota y las horas en el mismo lugar. #}
     <form class="pp-review-form pp-resultado" method="POST" action="{% url 'capacitaciones:revisar_horas' capacitacion.id %}" data-panel-post data-resultado-form>
         {% csrf_token %}
         <input type="hidden" name="participante" value="{{ part.pk }}">
@@ -13,6 +13,10 @@
             <label class="pp-opcion pp-opcion-no">
                 <input type="radio" name="resultado" value="no_aprobo"{% if part.estado_revision == 'rechazado' %} checked{% endif %}>
                 <span>No aprobó</span>
+            </label>
+            <label class="pp-opcion pp-opcion-pendiente">
+                <input type="radio" name="resultado" value="pendiente"{% if part.estado_revision == 'pendiente' %} checked{% endif %}>
+                <span>Pendiente</span>
             </label>
         </fieldset>
         <div class="pp-resultado-campos">
@@ -29,7 +33,7 @@
                        value="{% if part.horas_reconocidas %}{{ part.horas_reconocidas }}{% endif %}" placeholder="Igual a las completadas">
             </label>
         </div>
-        <p class="pp-resultado-ayuda">De {{ capacitacion.horas_duracion }} h programadas. Si dejas vacías las horas acreditadas, se acreditan todas las completadas.</p>
+        <p class="pp-resultado-ayuda">De {{ capacitacion.horas_duracion }} h programadas. Si dejas vacías las horas acreditadas, se acreditan todas las completadas. Usa Pendiente si todavía no termina las horas.</p>
         <label>Motivo u observación
             <textarea class="form-control" name="motivo" rows="2" maxlength="1000"
                       placeholder="{% if part.estado_revision == 'aprobado' or part.estado_revision == 'rechazado' or part.acreditacion_historica %}Obligatorio si cambias el resultado{% else %}Obligatorio si no aprobó{% endif %}"></textarea>

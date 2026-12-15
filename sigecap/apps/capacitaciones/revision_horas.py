@@ -65,10 +65,10 @@ def nota_opcional(data):
 
 
 def resultado_unico(part, data, reason, limit):
-    """Un solo formulario: aprobó o no aprobó, con la nota y las horas en el mismo lugar."""
+    """Un solo formulario: aprobó, no aprobó o queda pendiente, con la nota y las horas en el mismo lugar."""
     result = data.get('resultado', '')
-    if result not in ('aprobo', 'no_aprobo'):
-        raise ValidationError('Marca si aprobó o no aprobó.')
+    if result not in ('aprobo', 'no_aprobo', 'pendiente'):
+        raise ValidationError('Marca si aprobó, no aprobó o queda pendiente.')
     grade = nota_opcional(data)
     if result == 'aprobo':
         completed = horas_enteras(data, 'horas_completadas', limit)
@@ -79,6 +79,12 @@ def resultado_unico(part, data, reason, limit):
         if not accredited:
             raise ValidationError('Para marcar que aprobó, las horas acreditadas deben ser mayores que 0.')
         state = Revision.APROBADO
+    elif result == 'pendiente':
+        # Todavía no termina las horas: se guarda lo que lleva y no se acredita nada.
+        completed = horas_enteras(data, 'horas_completadas', limit) if (data.get('horas_completadas') or '').strip() else (
+            part.horas_completadas or 0
+        )
+        state, accredited = Revision.PENDIENTE, 0
     else:
         if not reason:
             raise ValidationError('Indica el motivo por el que no aprobó.')

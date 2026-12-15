@@ -1,4 +1,4 @@
-"""Revisión en un solo lugar: aprobó o no aprobó, con la nota y las horas en el mismo formulario."""
+"""Revisión en un solo lugar: aprobó, no aprobó o pendiente, con la nota y las horas en el mismo formulario."""
 from datetime import date
 from decimal import Decimal
 
@@ -63,9 +63,37 @@ class ResultadoParticipanteTests(TestCase):
         self.assertEqual(self.part.estado_revision, Participacion.Revision.RECHAZADO)
         self.assertEqual((self.part.horas_reconocidas, self.part.calificacion), (0, Decimal('40.00')))
 
+    def test_pendiente_guarda_las_horas_que_lleva_sin_acreditar(self):
+        self.guardar(resultado='pendiente', calificacion='70', horas_completadas='18', horas_acreditadas='18')
+        self.assertEqual(self.part.estado_revision, Participacion.Revision.PENDIENTE)
+        self.assertEqual((self.part.horas_completadas, self.part.horas_reconocidas, self.part.horas_acreditadas,
+                          self.part.calificacion), (18, 0, 0, Decimal('70.00')))
+        self.assertEqual(self.part.estado_horas, 'Pendiente de aprobación')
+        log = AuditLog.objects.get(tabla_afectada=TABLA_AUDITORIA, registro_id=str(self.part.pk))
+        self.assertEqual((log.detalles['operacion'], log.detalles['nuevo']['estado']), ('resultado', 'Pendiente de aprobación'))
+        html = self.client.get(reverse('capacitaciones:detalle', args=[self.course.pk])).content.decode()
+        self.assertIn('value="pendiente" checked', html)
+        historial = self.client.get(reverse('capacitaciones:historial_horas', args=[self.course.pk, self.part.pk]))
+        self.assertContains(historial, 'Lo dejó pendiente')
+
+    def test_pendiente_sin_horas_queda_en_cero_y_luego_se_puede_aprobar(self):
+        self.guardar(resultado='pendiente')
+        self.assertEqual((self.part.estado_revision, self.part.horas_completadas), (Participacion.Revision.PENDIENTE, 0))
+        self.guardar(resultado='aprobo', horas_completadas='24')
+        self.assertEqual((self.part.estado_revision, self.part.horas_reconocidas), (Participacion.Revision.APROBADO, 24))
+
+    def test_volver_a_pendiente_un_resultado_guardado_pide_motivo(self):
+        self.guardar(resultado='aprobo', horas_completadas='24')
+        mensajes = self.guardar(resultado='pendiente', horas_completadas='18')
+        self.assertIn('Indica el motivo al cambiar un resultado ya guardado.', mensajes)
+        self.assertEqual(self.part.estado_revision, Participacion.Revision.APROBADO)
+        self.guardar(resultado='pendiente', horas_completadas='18', motivo='Le faltan 6 horas')
+        self.assertEqual((self.part.estado_revision, self.part.horas_reconocidas), (Participacion.Revision.PENDIENTE, 0))
+
     def test_sin_marcar_resultado_o_con_datos_fuera_de_rango_no_guarda(self):
         casos = [
-            ({'horas_completadas': '24'}, 'Marca si aprobó o no aprobó.'),
+            ({'horas_completadas': '24'}, 'Marca si aprobó, no aprobó o queda pendiente.'),
+            ({'resultado': 'pendiente', 'horas_completadas': '30'}, 'Las horas deben estar entre 0 y 24.'),
             ({'resultado': 'aprobo', 'calificacion': '101', 'horas_completadas': '24'}, 'La nota debe ser un número entre 0 y 100.'),
             ({'resultado': 'aprobo', 'calificacion': 'abc', 'horas_completadas': '24'}, 'La nota debe ser un número entre 0 y 100.'),
             ({'resultado': 'aprobo', 'horas_completadas': '30'}, 'Las horas deben estar entre 0 y 24.'),
@@ -92,7 +120,7 @@ class ResultadoParticipanteTests(TestCase):
     def test_la_ficha_muestra_un_solo_formulario_con_aprobo_nota_y_horas(self):
         html = self.client.get(reverse('capacitaciones:detalle', args=[self.course.pk])).content.decode()
         self.assertEqual(html.count('data-resultado-form'), 1)
-        for fragmento in ('value="aprobo"', 'value="no_aprobo"', 'name="calificacion"', 'name="horas_completadas"',
+        for fragmento in ('value="aprobo"', 'value="no_aprobo"', 'value="pendiente"', 'name="calificacion"', 'name="horas_completadas"',
                           'name="horas_acreditadas"', 'value="resultado"', 'Más opciones'):
             self.assertIn(fragmento, html)
         self.assertNotIn('Registrar completadas', html)
