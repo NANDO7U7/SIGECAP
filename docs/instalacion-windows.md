@@ -31,7 +31,8 @@ recuperar la cuenta.
 ## Catálogos que ya vienen cargados
 
 `instalar.bat` prepara el esquema y la cuenta inicial. Al aplicar las
-migraciones (`catalogos/0003_catalogos_predeterminados_ugb`) quedan cargados:
+migraciones (`catalogos/0003_catalogos_predeterminados_ugb` y
+`catalogos/0004_facultades_ugb_con_la_regla_del_importador`) quedan cargados:
 
 - Las siete facultades de la UGB, según la Guía para Estudiantes
   Internacionales 2024: Ciencias Empresariales (`UGB-EMP`), Ciencias y
@@ -48,6 +49,13 @@ o un área con el mismo nombre (sin distinguir mayúsculas, tildes, espacios ni
 «Facultad de») se deja como está. Si el código ya lo usa otro registro, se
 usa el siguiente libre, por ejemplo `PIF-INT-2`. Revertir la migración no
 borra nada.
+
+Una facultad cuenta como cargada si el catálogo tiene su nombre completo o
+el nombre sin «Facultad de» («Ciencias de la Salud»), igual que al importar el
+Excel. Un nombre con «Unidad de…» no la sustituye: `0003` sí lo confundía y no
+creaba la facultad, y `0004` da de alta las que faltaron por eso, también en
+las bases que ya aplicaron `0003`. Si sobra alguna, se desactiva desde el
+catálogo.
 
 El administrador puede agregar, editar o desactivar facultades y áreas desde
 el catálogo. Los comandos de la [guía de facultades UGB](carga-facultades-ugb.md)

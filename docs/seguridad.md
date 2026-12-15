@@ -218,7 +218,7 @@ del evento. Reutilizar un catálogo existente no exige permiso para mantenerlo;
 crear uno nuevo o cambiar datos de proveedor sí requiere permiso administrativo.
 Si PIF crea o actualiza una persona global, también exige su permiso funcional.
 Guardado e importación son transaccionales: una denegación revierte cambios
-parciales. Los flujos autenticados de asistencia QR y encuestas siguen siendo
+parciales. Las encuestas autenticadas siguen siendo
 operaciones normales, sin exigir staff indiscriminadamente.
 
 No se asignaron permisos ni se actualizaron cuentas existentes. El personal
@@ -291,7 +291,10 @@ Asignación:
    (`apps/core/roles_usuario.py`): Superusuario (`is_superuser`, gestiona usuarios),
    Administrador, Coordinador, Consulta y Consulta con costos (Consulta + Consulta financiera).
    Administrador y Coordinador reciben además `is_staff`. Al editar, «Dejar el rol como está»
-   no toca los grupos, y cambiar el rol conserva los grupos que no son de rol. Las cuentas
+   no toca los grupos, y cambiar el rol conserva los grupos que no son de rol. El formulario
+   envía también el rol que la cuenta tenía al abrirse: si otro superusuario lo cambió
+   mientras tanto, guardar sin tocar el selector no lo restaura, y tocarlo no guarda nada y
+   pide volver a abrir la cuenta. Las cuentas
    creadas antes de este cambio quedaron sin grupo: el panel las marca «Sin rol» y hay que
    editarlas y elegir su rol.
 1. Superusuario en Django Admin → Usuarios → *usuario* → Grupos. Un usuario puede
@@ -603,7 +606,7 @@ no existe aún el directorio local de estáticos recopilados.
   no se cambiaron ni se comprobó su contenido en bases reales.
 - Las fuentes y scripts de CDN siguen siendo dependencias de disponibilidad.
 - La identidad docente no tiene una relación explícita con la cuenta Django:
-  definir acceso por propietario en portales, QR y encuestas requiere una política
+  definir acceso por propietario en portales y encuestas requiere una política
   adicional y no se inventó una asociación entre modelos.
 - El proxy HTTPS y la protección de archivos media en el servidor de publicación
   requieren validación en ese entorno. No se ejecutó un despliegue.
@@ -618,6 +621,38 @@ no existe aún el directorio local de estáticos recopilados.
 - Presupuestos históricos de 0,00: antes de `catalogos/0002`, un alta sin
   presupuesto guardaba 0,00. No se distinguen de un cero real y se conservan como
   cero; una persona autorizada puede vaciarlos si no estaban registrados.
+
+### Hallazgos de la auditoría de Codex que quedan abiertos
+
+La auditoría de `nando` en `06922e5` (ronda 2) dio por corregidos los puntos 6
+(`personas/0005` y `0006`) y 8 (`catalogos/0004` con los nombres oficiales), y
+dejó estos seis hallazgos. Se decidió no corregirlos antes de pasar a `main`:
+
+- **Alta. Edición concurrente de usuarios:** la vista lee el usuario y compara
+  el rol antes de abrir la transacción, y luego guarda la instancia completa. Si
+  otra edición revoca `is_superuser` entre la lectura y el guardado, el guardado
+  tardío puede volver a escribir el valor anterior, aunque solo se cambie el
+  correo. Mientras tanto, conviene que un solo superusuario edite cuentas a la vez.
+- **Media. Rol «Solo costos» en el panel:** el selector envía vacío como rol
+  original porque «Solo costos» no está entre sus opciones, y el servidor lo toma
+  como una edición concurrente. Cambiar a otro rol una cuenta «Solo costos» se
+  rechaza; se hace desde Django Admin.
+- **Media. «Sin horario» valida campos que descarta:** unas horas por sesión
+  fraccionarias que hayan quedado en el formulario impiden guardar aunque esté
+  elegida esa opción, porque Django valida el campo antes de que `clean()` lo
+  vacíe. Hay que borrar ese valor antes de guardar.
+- **Media. Nombres abreviados de facultad tras `catalogos/0004`:** si el
+  catálogo tenía «Unidad de Ciencias de la Salud», antes «Ciencias de la Salud»
+  en el Excel del PIF apuntaba a esa unidad. Con la facultad oficial ya creada,
+  el importador rechaza ese nombre abreviado por ambiguo. El nombre oficial
+  completo sí funciona.
+- **Media. Excepciones en horarios semanales del PIF:** un horario como «los
+  lunes excepto el último lunes del mes» se convierte en todos los lunes. La
+  fecha final puede caer en el día excluido y, al aceptar la conversión, la
+  importación descarta el texto original del horario.
+- **Media. Códigos que solo difieren en mayúsculas en el Portal:** la búsqueda
+  ignora mayúsculas y toma la primera coincidencia, y la restricción de unicidad
+  permite dos códigos así. El Portal puede abrir la ficha equivocada.
 
 ## Archivos de esta corrección
 

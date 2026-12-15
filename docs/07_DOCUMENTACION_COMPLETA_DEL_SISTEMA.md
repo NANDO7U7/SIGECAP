@@ -20,15 +20,15 @@ Históricamente, la gestión de formaciones docentes y administrativas se realiz
 * Falta de un repositorio unificado para diplomas, constancias y evidencias digitales.
 
 ### 1.2 Objetivo del Sistema
-**SIGECAP** centraliza, automatiza y asegura todo el ciclo de vida de la capacitación universitaria: desde la planificación y registro del evento formativo, el control de asistencia digital sin papel por código QR, el despacho de notificaciones y recordatorios, el control financiero por rubros, la acreditación de horas y emisión de certificados, hasta el seguimiento en tiempo real de la **Matriz Docente** institucional y el portal personal de trayectoria.
+**SIGECAP** centraliza, automatiza y asegura todo el ciclo de vida de la capacitación universitaria: desde la planificación y registro del evento formativo con su horario, el despacho de notificaciones y recordatorios, el control financiero por rubros, la acreditación de horas y emisión de certificados, hasta el seguimiento en tiempo real de la **Matriz Docente** institucional y el portal personal de trayectoria.
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
 │                                         SIGECAP                                           │
 │   ┌───────────────────────┐   ┌────────────────────────┐   ┌──────────────────────────┐   │
-│   │Calendario y Asistencia│   │ Experiencia Docente    │   │  Costos y Presupuesto    │   │
+│   │Calendario y Horarios  │   │ Experiencia Docente    │   │  Costos y Presupuesto    │   │
 │   │ • Calendario Mensual  │   │ • Mi Trayectoria       │   │ • Plan vs. Ejecutado     │   │
-│   │ • Código QR Asistencia│   │ • Metas Anuales (40h)  │   │ • Bitácora Comprobantes  │   │
+│   │ • Horario y Sesiones  │   │ • Metas Anuales (40h)  │   │ • Bitácora Comprobantes  │   │
 │   │ • Duplicar Eventos    │   │ • Constancia PDF Firm. │   │ • Rubros de Gasto        │   │
 │   │ • Control Evidencias  │   │ • Encuestas CSAT       │   │                          │   │
 │   │                       │   │ • Matriz 18 Competenc. │   │                          │   │
@@ -56,7 +56,7 @@ El sistema fue desarrollado bajo los más altos estándares de robustez, escalab
 | **Diseño Visual (Frontend)** | **Material Design 3 (Google Stitch)** | Paleta de colores institucional (`#00236f`, `#0051d5`), tipografía **Inter**, iconos **Material Symbols Outlined** y contenedores limpios. |
 | **Skill de Diseño UI/UX** | **Apple Design Skill (`apple-design`)** | Integración de 123 guías HIG de Apple (`references/hig/`), principios de diseño craft, materiales traslúcidos (*Liquid Glass / Frosted Glass*), accesibilidad WCAG y micro-interacciones fluidas. |
 | **Calendario Interactivo** | **FullCalendar 6.x** | Visualización mensual, semanal y por lista con filtros reactivos por facultad. |
-| **Generación QR & PDF** | **qrcode / ReportLab** | Generación dinámica de códigos QR para asistencia móvil y constancias PDF oficiales con firma digital y hash. |
+| **Generación de PDF** | **ReportLab** | Constancias PDF oficiales con firma digital y hash. |
 | **Visualización Analítica** | **Chart.js v4** | Gráficas interactivas de tendencias de capacitación y distribución por áreas formativas. |
 | **Procesamiento de Archivos** | **Pandas / Openpyxl / DefusedXML** | Lectura segura e ingesta automatizada de matrices y libros de Excel institucionales. |
 | **Contenerización** | **Docker & Docker Compose** | Despliegue estandarizado en contenedores listos para producción. |
@@ -78,7 +78,7 @@ El sistema fue desarrollado bajo los más altos estándares de robustez, escalab
 
 ---
 
-### 3.2 Módulo de Calendario y Asistencia (`/capacitaciones/calendario/`)
+### 3.2 Módulo de Calendario y Capacitaciones (`/capacitaciones/calendario/`)
 
 Este módulo agiliza el trabajo diario de la coordinación de capacitación eliminando cuellos de botella y procesos manuales:
 
@@ -87,18 +87,15 @@ Este módulo agiliza el trabajo diario de la coordinación de capacitación elim
 * **Filtros Reactivos:** Filtrado simultáneo por **Facultad / Unidad Destinataria**, **Área Formativa** y **Estado de la Capacitación**.
 * **Modal Interactivo de Evento:** Al hacer clic sobre cualquier evento, se despliega una tarjeta flotante con información clave (Horas, Lugar, Facilitador, Inscritos) y accesos directos de 1 clic:
   * *Ver Ficha Completa.*
-  * *Póster QR de Asistencia.*
   * *Duplicar Capacitación.*
 
-#### B. Control de Asistencia por Código QR (`/capacitaciones/<uuid>/qr-asistencia/`, `/capacitaciones/<uuid>/asistencia-qr/`)
-* **Póster de Aula / Proyección en Pantalla Completa:**
-  * Genera un póster imprimible o proyectable con el Código QR de alta resolución, membrete oficial, nombre del curso, horas y pasos a seguir.
-* **Auto-Registro Móvil del Participante:**
-  * El docente o administrativo escanea el código con su teléfono celular o tablet.
-  * Ingresa su Código de Empleado, DNI o Correo Institucional (con selector predictivo).
-  * Validación instantánea en base de datos: actualiza la participación a estado **Asistió** y acredita las horas lectivas correspondientes en su expediente.
-  * Despliega pantalla de confirmación visual y enlace directo a su portal personal.
-* **Cero Listas en Papel:** Elimina el uso de planillas físicas, reduciendo tiempos de digitación y posibles extravíos.
+#### B. Asistencia por Código QR (retirada)
+* La asistencia por código QR se retiró: ya no hay póster QR ni auto-registro móvil. Las horas se registran y aprueban desde la ficha de la capacitación (ver `docs/aprobacion-horas.md`).
+* El campo `asistencia_qr_habilitada` sigue en la base para no perder datos, pero ya no se usa (ver `docs/seguridad.md`).
+
+#### C. Horario de las Capacitaciones (`/capacitaciones/nueva/`, `/capacitaciones/<uuid>/editar/`)
+* **Horario:** hora de inicio, frecuencia (diaria o semanal) y horas por sesión. La fecha de fin se calcula con la fecha de inicio, las horas totales y la frecuencia.
+* **Sin horario:** una capacitación guardada sin horario completo (por ejemplo, solo con la frecuencia) se abre con la opción «Sin horario» marcada. Así se puede corregir otro dato sin inventarle un horario: se conserva la fecha de fin indicada y se borra lo que hubiera a medias.
 
 #### D. Duplicación / Clonación de Capacitaciones (`/capacitaciones/<uuid>/duplicar/`)
 * **Creación de Nuevas Ediciones en Segundos:** Permite tomar cualquier capacitación anterior y clonar en 1 clic toda su estructura:
@@ -150,6 +147,8 @@ Basado en la hoja institucional `Formación x persona D-SM` del libro de Excel:
   * Listado cronológico de todas las capacitaciones aprobadas y calificaciones.
   * Resumen del estado en la matriz de competencias.
 * **Edición de Expediente (`/personas/<uuid>/editar/`):** Actualización de cargos, unidad de adscripción y datos de contacto.
+* **Horas en el directorio:** cada fila muestra las horas acreditadas y, debajo, las horas hechas (completadas aunque no estén aprobadas), el número de capacitaciones y cuántas están finalizadas. Ver `docs/aprobacion-horas.md`.
+* **Terminó la formación:** el administrador marca al docente desde su ficha. Queda suspendido (no se inscribe en capacitaciones nuevas ni cambia su avance en la Matriz) y sus datos, horas y capacitaciones se conservan; la pestaña «Terminaron la formación» de `/personas/` lo lista y se puede reactivar si regresa. Cada salida y regreso queda en el historial (`CambioFormacion`, migración `personas/0005_cambio_formacion`). Revertir `personas/0005` reactiva a quienes estaban suspendidos justo antes de borrar ese historial; `personas/0006` quedó sin efecto y se conserva para las bases que ya la aplicaron.
 
 ---
 
@@ -197,7 +196,7 @@ Administración ágil e independiente de las entidades maestras de la universida
 1. `personas`: Padrón unificado con campos de contrato, grado académico, sexo, facultad y horas acumuladas.
 2. `competencias_matriz`: Catálogo de las 18 competencias del Plan Integral Docente.
 3. `matriculas_matriz_docente`: Relación N:M entre Persona y Competencia con estado (*Aprobado*, *En Curso*, *Pendiente*) y fecha de finalización.
-4. `capacitaciones`: Registro de eventos formativos con horas, fechas, modalidad, estado, QR y evidencias.
+4. `capacitaciones`: Registro de eventos formativos con horas, fechas, modalidad, estado, horario y evidencias.
 5. `participaciones`: Inscripciones de personas en capacitaciones con calificaciones y horas acreditadas.
 6. `evidencias`: Archivos y expedientes digitales (listas de asistencia, fotos, constancias, reportes).
 7. `encuestas_satisfaccion`: Evaluaciones de calidad post-capacitación con 4 dimensiones CSAT.
