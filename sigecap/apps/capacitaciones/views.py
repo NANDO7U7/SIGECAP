@@ -817,6 +817,8 @@ def serialize_capacitacion_pif(c, *, incluir_montos):
             horario = parts[1].strip()
         else:
             comentarios = c.observaciones
+    if c.tiene_horario:
+        horario = c.horario_pif
 
     datos = {
         'id': str(c.id),
@@ -1184,7 +1186,7 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
     observaciones = f"{entrada.comentarios} | Horario: {entrada.horario}".strip(" |")
 
     if not cap:
-        cap = Capacitacion.objects.create(
+        cap = Capacitacion(
             codigo=siguiente_codigo_capacitacion(entrada.fecha_inicio.year),
             nombre=entrada.nombre,
             tipo_modalidad=tipo_mod,
@@ -1198,6 +1200,9 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
             lugar_o_enlace=entrada.lugar if entrada.lugar is not None else 'Campus Central',
             observaciones=observaciones,
         )
+        if cap.aplicar_horario_pif(entrada.horario):
+            cap.observaciones = entrada.comentarios
+        cap.save(force_insert=True)
     else:
         cap.nombre = entrada.nombre
         cap.tipo_modalidad = tipo_mod
@@ -1211,6 +1216,8 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
         if entrada.lugar is not None:
             cap.lugar_o_enlace = entrada.lugar
         cap.observaciones = observaciones
+        if cap.aplicar_horario_pif(entrada.horario):
+            cap.observaciones = entrada.comentarios
         cap.save()
 
     # Facultades

@@ -7,6 +7,7 @@ Las reglas son las de la maqueta SIGECAP sencillo:
 - Con frecuencia diaria, las sesiones siguen en días hábiles: se saltan sábado y domingo.
 - Hay tantas sesiones como hagan falta para cubrir las horas totales. La última puede ser más corta.
 """
+import re
 from datetime import date, datetime, time, timedelta
 from math import ceil
 
@@ -81,3 +82,58 @@ def texto(horas, por_sesion, frecuencia, hora_inicio):
         return ' '.join(partes)
     fin = time(23, 59) if pasa_de_medianoche(hora_inicio, hs) else hora_fin(hora_inicio, hs)
     return f'{" ".join(partes)}, de {formato_hora(hora_inicio)} a {formato_hora(fin)}'
+
+
+# --- Texto de la columna «Horario» del PIF (Excel y Consola PIF) ---------------------------------
+# La plantilla PIF tiene una sola columna «Horario» de texto libre: no se añaden columnas. Se escribe
+# como «Diaria, de 8:00 a 16:00, 8 horas por sesión» y se interpreta solo si el texto dice la
+# frecuencia (semanal o diaria) y una hora de inicio. Un texto como «08:00-10:00», sin frecuencia,
+# se guarda como antes: en las observaciones y sin calcular sesiones.
+
+_FRECUENCIA = re.compile(r'\b(semanal(?:es|mente)?|diari[oa]s?|diariamente)\b', re.IGNORECASE)
+_HORA = re.compile(r'(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?:\s*([ap])\.?\s*m\b\.?)?', re.IGNORECASE)
+_POR_SESION = re.compile(r'(\d{1,2})\s*(?:h|hrs?|horas?)\.?\s*(?:por|/|x)\s*sesi[oó]n', re.IGNORECASE)
+
+
+def texto_pif(frecuencia, hora_inicio, por_sesion, horas):
+    hs = horas_sesion(horas, por_sesion)
+    fin = hora_fin(hora_inicio, hs)
+    return (f'{frecuencia}, de {formato_hora(hora_inicio)} a {formato_hora(fin)}, '
+            f'{_cuenta(hs, "hora", "horas")} por sesión')
+
+
+def _hora(coincidencia):
+    hora, minuto, sufijo = int(coincidencia.group(1)), int(coincidencia.group(2)), coincidencia.group(3)
+    if sufijo:
+        if hora > 12 or hora == 0:
+            return None
+        hora = hora % 12 + (12 if sufijo.lower() == 'p' else 0)
+    return time(hora, minuto)
+
+
+def interpretar_texto_pif(texto, horas):
+    """(hora_inicio, frecuencia, horas_por_sesion) o None si el texto no describe un horario completo."""
+    texto = str(texto or '')
+    frecuencia = _FRECUENCIA.search(texto)
+    horas_encontradas = [_hora(h) for h in _HORA.finditer(texto)]
+    if not frecuencia or not horas_encontradas or None in horas_encontradas[:2] or not horas:
+        return None
+    frecuencia = SEMANAL if frecuencia.group(1).lower().startswith('seman') else DIARIA
+    inicio = horas_encontradas[0]
+    explicita = _POR_SESION.search(texto)
+    if explicita:
+        por_sesion = int(explicita.group(1))
+    elif len(horas_encontradas) > 1:
+        fin = horas_encontradas[1]
+        minutos = (fin.hour * 60 + fin.minute) - (inicio.hour * 60 + inicio.minute)
+        if minutos <= 0 or minutos % 60:
+            return None
+        por_sesion = minutos // 60
+    else:
+        por_sesion = min(int(horas), 8)
+    if not 1 <= por_sesion <= MAX_HORAS_POR_SESION:
+        return None
+    por_sesion = horas_sesion(horas, por_sesion)
+    if pasa_de_medianoche(inicio, por_sesion):
+        return None
+    return inicio, frecuencia, por_sesion

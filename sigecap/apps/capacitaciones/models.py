@@ -150,6 +150,28 @@ class Capacitacion(models.Model):
         return horario.texto(self.horas_duracion, self.horas_por_sesion, self.frecuencia, self.hora_inicio)
 
     @property
+    def horario_pif(self):
+        """Texto de la columna «Horario» del PIF; vacío si la capacitación no tiene horario."""
+        if not self.tiene_horario:
+            return ''
+        return horario.texto_pif(self.frecuencia, self.hora_inicio, self.horas_por_sesion, self.horas_duracion)
+
+    def aplicar_horario_pif(self, texto):
+        """Aplica el texto de la columna «Horario» del PIF. Devuelve True si describe un horario.
+
+        Con horario, la fecha de fin pasa a ser la de la última sesión. Sin él se borran los campos
+        de horario y la fecha de fin queda como la de inicio, como hacía siempre el PIF.
+        """
+        resultado = horario.interpretar_texto_pif(texto, self.horas_duracion) if self.fecha_inicio else None
+        if resultado is None:
+            self.hora_inicio, self.frecuencia, self.horas_por_sesion = None, '', None
+            self.fecha_fin = self.fecha_inicio
+            return False
+        self.hora_inicio, self.frecuencia, self.horas_por_sesion = resultado
+        self.fecha_fin = horario.fecha_fin(self.fecha_inicio, self.horas_duracion, self.horas_por_sesion, self.frecuencia)
+        return True
+
+    @property
     def total_inscritos(self):
         return self.participaciones.exclude(estado_asistencia='Cancelado').count()
 

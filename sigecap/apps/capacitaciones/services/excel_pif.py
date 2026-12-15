@@ -19,7 +19,7 @@ rechaza DTD con entidades (XXE, «billion laughs»).
 import io
 import zipfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import InvalidOperation
 from xml.etree.ElementTree import ParseError
 
@@ -512,7 +512,7 @@ def _importar_hoja_registro(request, wb):
             defaults={'contacto_nombre': contacto, 'pais': localidad},
         )
 
-        cap = Capacitacion.objects.create(
+        cap = Capacitacion(
             codigo=siguiente_codigo_capacitacion(anio_desde_fecha(fecha_str)),
             nombre=nombre_evento,
             tipo_modalidad=tm,
@@ -526,6 +526,16 @@ def _importar_hoja_registro(request, wb):
             lugar_o_enlace=lugar,
             observaciones=f"{str(row[22] or '')} | Horario: {str(row[8] or '')}".strip(" |"),
         )
+        # «Diaria, de 8:00 a 16:00, 8 horas por sesión» llena el horario y calcula la fecha de fin.
+        # Otro texto, como «08:00-10:00», se guarda como antes en las observaciones.
+        try:
+            cap.fecha_inicio = date.fromisoformat(fecha_str)
+        except ValueError:
+            pass
+        else:
+            if cap.aplicar_horario_pif(row[8]):
+                cap.observaciones = str(row[22] or '').strip()
+        cap.save(force_insert=True)
 
         for unidad in unidades:
             fac, _ = catalog_get_or_create(request, Facultad, codigo=unidad[:4].upper(), defaults={'nombre': unidad})
