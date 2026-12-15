@@ -65,8 +65,9 @@ class SensitiveRouteAccessControlTests(TestCase):
             (reverse('personas:lista'), 'personas.view_persona'),
             (reverse('personas:portal_docente'), 'personas.view_persona'),
             (
+                # La constancia lista sus capacitaciones: pide también ver participaciones.
                 reverse('personas:descargar_constancia_pdf', args=[self.persona.pk]),
-                'personas.view_persona',
+                ('personas.view_persona', 'capacitaciones.view_participacion'),
             ),
             (reverse('personas:ficha', args=[self.persona.pk]), 'personas.view_persona'),
             (
@@ -91,7 +92,8 @@ class SensitiveRouteAccessControlTests(TestCase):
     def test_rutas_sensibles_permiten_acceso_con_permiso_especifico(self):
         for idx, (url, permiso) in enumerate(self._rutas_protegidas()):
             with self.subTest(url=url, permiso=permiso):
-                usuario = self._crear_usuario(f'autorizado_{idx}', permiso)
+                permisos = (permiso,) if isinstance(permiso, str) else permiso
+                usuario = self._crear_usuario(f'autorizado_{idx}', *permisos)
                 self.client.force_login(usuario)
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)

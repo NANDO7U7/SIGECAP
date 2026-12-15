@@ -23,7 +23,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable, KeepTogether
 from reportlab.lib.units import inch
 
-from .formacion import cambiar_formacion, fin_de_formacion
+from .formacion import cambiar_formacion, comprobar_avance, fin_de_formacion
 from .registro import registrar_persona, siguiente_codigo
 from .forms import PersonaForm
 from .models import CambioFormacion, Persona, CompetenciaMatriz, MatriculaMatrizDocente
@@ -84,6 +84,12 @@ def lista_personas(request):
     return render(request, 'personas/lista.html', context)
 
 
+def permisos_trayectoria(user):
+    """(ver participaciones, ver avance en la Matriz) de una persona, además de view_persona."""
+    return (user.has_perm('capacitaciones.view_participacion'),
+            user.has_perm('personas.view_matriculamatrizdocente'))
+
+
 TIPOS_DOCENTE = ('Docente', 'Ambos')
 MIN_LETRAS_BUSQUEDA = 2
 MAX_RESULTADOS_BUSQUEDA = 20
@@ -127,26 +133,33 @@ def portal_docente_view(request):
         docente = (Persona.objects.filter(tipo_personal__in=TIPOS_DOCENTE).select_related('facultad').first()
                    or Persona.objects.first())
 
+    # Ver al docente (view_persona) no basta para ver sus capacitaciones, notas y horas ni su avance
+    # en la Matriz: cada módulo tiene su permiso y sin él esos datos ni se consultan.
+    ver_participaciones, ver_matriz = permisos_trayectoria(request.user)
+
     # Línea de tiempo cronológica de participaciones
     participaciones_timeline = []
-    if docente:
+    if docente and ver_participaciones:
         participaciones_timeline = Participacion.objects.select_related(
             'capacitacion', 'capacitacion__area_formacion', 'capacitacion__tipo_modalidad', 'capacitacion__proveedor'
         ).filter(persona=docente).order_by('-capacitacion__fecha_inicio')
 
     # Identificar capacitaciones que ya aprobó pero que no ha respondido encuesta de satisfacción
-    encuestas_respondidas_ids = EncuestaSatisfaccion.objects.filter(participante=docente).values_list('capacitacion_id', flat=True) if docente else []
-    
-    # Progreso de meta anual
-    horas_anio = docente.horas_anio_actual if docente else 0
+    encuestas_respondidas_ids = (EncuestaSatisfaccion.objects.filter(participante=docente).values_list('capacitacion_id', flat=True)
+                                 if docente and ver_participaciones else [])
+
+    # Progreso de meta anual (se calcula con sus participaciones)
+    horas_anio = docente.horas_anio_actual if docente and ver_participaciones else 0
     meta_anual = docente.meta_horas_anuales if docente else 40
-    pct_meta = docente.porcentaje_meta_anual if docente else 0
+    pct_meta = docente.porcentaje_meta_anual if docente and ver_participaciones else 0
     horas_faltantes = max(0, meta_anual - horas_anio)
 
     # Matrículas de la matriz docente
-    matriculas_matriz = MatriculaMatrizDocente.objects.select_related('competencia').filter(persona=docente).order_by('competencia__orden') if docente else []
+    matriculas_matriz = (MatriculaMatrizDocente.objects.select_related('competencia').filter(persona=docente).order_by('competencia__orden')
+                         if docente and ver_matriz else [])
 
     context = {
+        'ver_participaciones': ver_participaciones,
         'docente': docente,
         'busqueda': busqueda,
         'resultados': resultados,
@@ -172,7 +185,7 @@ def nombre_archivo_seguro(texto):
     return re.sub(r'[^\w.-]+', '_', str(texto)).strip('_') or 'docente'
 
 
-@permission_required('personas.view_persona', raise_exception=True)
+@permission_required(['personas.view_persona', 'capacitaciones.view_participacion'], raise_exception=True)
 def descargar_constancia_pdf(request, pk):
     """
     Genera y descarga en formato PDF oficial la Constancia de Trayectoria Formativa
@@ -502,21 +515,28 @@ def ficha_persona(request, pk):
         pk=pk
     )
 
-    participaciones = Participacion.objects.select_related(
-        'capacitacion', 'capacitacion__area_formacion', 'capacitacion__tipo_modalidad'
-    ).filter(persona=persona).order_by('-capacitacion__fecha_inicio')
+    # Como en el portal: sin el permiso de cada módulo, sus datos ni se consultan.
+    ver_participaciones, ver_matriz = permisos_trayectoria(request.user)
+    participaciones = Participacion.objects.none()
+    total_horas = total_aprobados = total_en_curso = 0
+    if ver_participaciones:
+        participaciones = Participacion.objects.select_related(
+            'capacitacion', 'capacitacion__area_formacion', 'capacitacion__tipo_modalidad'
+        ).filter(persona=persona).order_by('-capacitacion__fecha_inicio')
 
-    acreditadas = participaciones.filter(Participacion.acreditadas())
-    total_horas = acreditadas.aggregate(
-        total=Sum('horas_acreditadas')
-    )['total'] or 0
+        acreditadas = participaciones.filter(Participacion.acreditadas())
+        total_horas = acreditadas.aggregate(
+            total=Sum('horas_acreditadas')
+        )['total'] or 0
 
-    total_aprobados = acreditadas.count()
-    total_en_curso = participaciones.filter(estado_asistencia='Inscrito').count()
-    matriculas_matriz = MatriculaMatrizDocente.objects.select_related('competencia').filter(persona=persona).order_by('competencia__orden')
+        total_aprobados = acreditadas.count()
+        total_en_curso = participaciones.filter(estado_asistencia='Inscrito').count()
+    matriculas_matriz = (MatriculaMatrizDocente.objects.select_related('competencia').filter(persona=persona).order_by('competencia__orden')
+                         if ver_matriz else [])
 
     context = {
         'persona': persona,
+        'ver_participaciones': ver_participaciones,
         'participaciones': participaciones,
         'matriculas_matriz': matriculas_matriz,
         'total_horas': total_horas,
@@ -658,8 +678,7 @@ def _datos_matricula(post):
         persona = competencia = None
     if persona is None or competencia is None:
         raise ValidationError('El docente o la competencia no existen.')
-    if not persona.activo:
-        raise ValidationError(f'{persona.nombre_completo} terminó la formación: reactívalo en su ficha para cambiar su avance.')
+    comprobar_avance(persona)
     # Un campo que el formulario no envía no se toca (en un alta queda el valor del modelo): la
     # Matriz manda solo lo que el usuario cambió, y así no pisa lo que otra persona corrigió.
     cambios = {}

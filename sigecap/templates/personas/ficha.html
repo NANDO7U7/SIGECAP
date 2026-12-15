@@ -8,7 +8,9 @@
 {% if perms.personas.change_persona %}
 <a href="{% url 'personas:editar' persona.id %}" class="btn btn-secondary">Editar datos</a>
 {% endif %}
+{% if ver_participaciones %}
 <a href="{% url 'personas:descargar_constancia_pdf' persona.id %}" class="btn btn-primary">Descargar constancia</a>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -28,6 +30,7 @@
     </section>
     {% endif %}
 
+    {% if ver_participaciones %}
     <section class="card c-verde avance">
         <div class="renglon">
             <strong>{{ persona.horas_anio_actual }} de {{ persona.meta_horas_anuales }} horas este año</strong>
@@ -53,6 +56,7 @@
             {% endfor %}
         </div>
     </section>
+    {% endif %}
 
     {% if perms.personas.view_matriculamatrizdocente and matriculas_matriz %}
     <details class="card">

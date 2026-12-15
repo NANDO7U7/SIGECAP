@@ -5,7 +5,7 @@
 {% block page_subtitle %}{% if docente %}{{ docente.cargo_actual|default:docente.get_tipo_personal_display }} · {{ docente.facultad.nombre|default:"Sin facultad" }}{% if docente.codigo_empleado %} · {{ docente.codigo_empleado }}{% endif %}{% elif busqueda %}Elige un docente de los resultados.{% else %}Todavía no hay docentes registrados.{% endif %}{% endblock %}
 
 {% block header_buttons %}
-{% if docente %}
+{% if docente and ver_participaciones %}
 <a href="{% url 'personas:descargar_constancia_pdf' docente.id %}" class="btn btn-primary">Descargar constancia</a>
 {% endif %}
 {% endblock %}
@@ -50,6 +50,7 @@
     </section>
     {% endif %}
 
+    {% if ver_participaciones %}
     <section class="card {% if horas_faltantes == 0 %}c-verde{% else %}c-azul{% endif %} avance">
         <div class="renglon">
             <strong>{{ horas_anio }} de {{ meta_anual }} horas este año</strong>
@@ -80,6 +81,7 @@
             {% endfor %}
         </div>
     </section>
+    {% endif %}
 
     {% if matriculas_matriz %}
     <details class="card">
