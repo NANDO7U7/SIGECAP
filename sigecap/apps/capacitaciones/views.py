@@ -1,16 +1,13 @@
-import io
 import json
-import base64
 import logging
 from pathlib import Path
-import qrcode
 from datetime import MAXYEAR, MINYEAR, datetime, timedelta
 from decimal import Decimal
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
 from django.db.models import Q, Avg, Count, Exists, F, OuterRef, Prefetch, Sum, ProtectedError
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
@@ -22,8 +19,10 @@ from apps.core.permissions import (
     CAMPOS_MONTO_PROYECTO, catalog_get_or_create, pif_user_profile, proyectos_sin_montos, puede_editar_montos,
     puede_ver_montos, record_get_or_create, require_administrative_permission,
 )
-from django.http import Http404, JsonResponse, HttpResponse
-from django.views.decorators.http import require_http_methods
+from django.conf import settings
+from django.http import FileResponse, Http404, JsonResponse, HttpResponse
+from django.utils.http import content_disposition_header
+from django.views.decorators.http import require_http_methods, require_safe
 from django.utils import timezone
 from apps.core.codigos import (
     previsualizar_codigo_capacitacion,
@@ -36,16 +35,18 @@ from .forms import (
     EvidenciaForm,
     primer_mensaje_error,
 )
+from . import horario
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
 from .entrada_pif import (
     CAMPOS_MONTOS_ENTRADA_PIF, ConflictoEdicion, horas as horas_pif, leer_cuerpo, validar_entrada_pif,
 )
 from .reglas import (
     MENSAJE_DEPENDIENTES, MENSAJE_HISTORIAL, ConHistorial, DependientesSinPermiso, anotar_eliminable,
-    comprobar_eliminacion, inscripciones_vigentes, validar_cambio_proyecto,
+    comprobar_eliminacion, evidencias_pendientes, inscripciones_vigentes, validar_cambio_proyecto,
 )
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
+from apps.personas.formacion import comprobar_inscripcion
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
 from apps.costos.totales import (
@@ -84,9 +85,14 @@ def lista_capacitaciones(request):
         num_inscritos=contar(Participacion, 'capacitacion', ~Q(estado_asistencia='Cancelado')),
         num_evidencias=contar(Evidencia, 'capacitacion'),
     ).order_by('-fecha_inicio', 'id')
-    # Finalizada y sin ninguna evidencia: NOT EXISTS (anti join), sin contar evidencias.
-    evidencias_pendientes = Q(estado='Finalizada') & ~Exists(
-        Evidencia.objects.filter(capacitacion=OuterRef('pk')))
+    # Desde el inicio se llega con una tarea: la misma lista, con las capacitaciones que le sirven.
+    tarea = request.GET.get('tarea', '')
+    if tarea == 'inscribir' and request.user.has_perm('capacitaciones.add_participacion'):
+        capacitaciones = capacitaciones.exclude(estado='Cancelada')
+    elif tarea == 'evidencias' and request.user.has_perm('capacitaciones.add_evidencia'):
+        capacitaciones = capacitaciones.exclude(estado='Cancelada').filter(fecha_inicio__lte=timezone.localdate())
+    else:
+        tarea = ''
 
     if query:
         capacitaciones = capacitaciones.filter(
@@ -105,14 +111,14 @@ def lista_capacitaciones(request):
         # y DISTINCT obligaría a calcular las subconsultas de todas las filas.
         capacitaciones = capacitaciones.filter(facultades__id=facultad_filtro)
     if solo_evidencias_pendientes == '1':
-        capacitaciones = capacitaciones.filter(evidencias_pendientes)
+        capacitaciones = capacitaciones.filter(evidencias_pendientes())
 
     areas = AreaFormacion.objects.filter(activo=True)
     facultades = Facultad.objects.filter(activo=True)
 
     # Conteo de capacitaciones con evidencias pendientes
     total_evidencias_pendientes = (
-        Capacitacion.objects.filter(evidencias_pendientes).count() if ver_evidencias else 0)
+        Capacitacion.objects.filter(evidencias_pendientes()).count() if ver_evidencias else 0)
 
     pagina = paginar(request, capacitaciones, parametros=parametros)
 
@@ -128,6 +134,10 @@ def lista_capacitaciones(request):
         'facultad_filtro': facultad_filtro,
         'solo_evidencias_pendientes': solo_evidencias_pendientes,
         'total_evidencias_pendientes': total_evidencias_pendientes,
+        'tarea': tarea,
+        'ancla': {'inscribir': '#participantes-panel', 'evidencias': '#evidencias'}.get(tarea, ''),
+        'ver_evidencias': ver_evidencias,
+        'columnas': 10 if ver_evidencias else 9,
     }
     return render(request, 'capacitaciones/lista.html', context)
 
@@ -158,20 +168,20 @@ def calendario_view(request):
 
     # Construir eventos JSON para FullCalendar
     eventos = []
+    # Los mismos colores que las etiquetas del diseño sencillo.
     color_map = {
         'En Curso': '#0051d5',
-        'Finalizada': '#059669',
-        'Planificada': '#1e3a8a',
-        'Cancelada': '#dc2626',
+        'Finalizada': '#0a6b45',
+        'Planificada': '#6b2fb3',
+        'Cancelada': '#ad1f5b',
     }
 
+    total_capacitaciones = 0
     for cap in capacitaciones:
-        eventos.append({
+        total_capacitaciones += 1
+        base = {
             'id': str(cap.id),
             'title': f"{cap.codigo}: {cap.nombre}",
-            'start': cap.fecha_inicio.strftime('%Y-%m-%d'),
-            # FullCalendar end date is exclusive for all-day events, add 1 day
-            'end': (cap.fecha_fin + timedelta(days=1)).strftime('%Y-%m-%d'),
             'url': f"/capacitaciones/{cap.id}/",
             'backgroundColor': color_map.get(cap.estado, '#00236f'),
             'borderColor': color_map.get(cap.estado, '#00236f'),
@@ -182,20 +192,48 @@ def calendario_view(request):
                 'horas': cap.horas_duracion,
                 'lugar': cap.lugar_o_enlace or 'Campus Central',
                 'inscritos': cap.inscritos,
+                'codigo': cap.codigo,
+                'nombre': cap.nombre,
+                'inicio': cap.fecha_inicio.isoformat(),
+                'fin': cap.fecha_fin.isoformat(),
+                'horario': cap.horario_texto,
             }
-        })
+        }
+        fechas = cap.sesiones
+        if not fechas:
+            # Sin horario: un solo bloque de día completo. FullCalendar trata el fin como exclusivo.
+            eventos.append({
+                **base,
+                'start': cap.fecha_inicio.strftime('%Y-%m-%d'),
+                'end': (cap.fecha_fin + timedelta(days=1)).strftime('%Y-%m-%d'),
+            })
+            continue
+        # Con horario: un evento por sesión, todos con el id de la capacitación.
+        por_sesion = horario.horas_sesion(cap.horas_duracion, cap.horas_por_sesion)
+        restantes = cap.horas_duracion
+        for dia in fechas:
+            horas_hoy = min(por_sesion, restantes)
+            restantes -= horas_hoy
+            inicio = datetime.combine(dia, cap.hora_inicio)
+            eventos.append({
+                **base,
+                'groupId': str(cap.id),
+                'start': inicio.strftime('%Y-%m-%dT%H:%M:%S'),
+                'end': (inicio + timedelta(hours=horas_hoy)).strftime('%Y-%m-%dT%H:%M:%S'),
+            })
 
     facultades = Facultad.objects.filter(activo=True)
     areas = AreaFormacion.objects.filter(activo=True)
 
     context = {
         'eventos_json': json.dumps(eventos),
+        'eventos': eventos,  # para json_script, que escapa el texto dentro de <script>
         'facultades': facultades,
         'areas': areas,
         'facultad_filtro': facultad_filtro,
         'area_filtro': area_filtro,
         'estado_filtro': estado_filtro,
-        'total_eventos': len(eventos),
+        'total_eventos': total_capacitaciones,
     }
     return render(request, 'capacitaciones/calendario.html', context)
 
@@ -218,10 +256,50 @@ def resumen_encuestas(encuestas):
     return resumen
 
 
+MIN_LETRAS_BUSQUEDA_DOCENTE = 2
+MAX_RESULTADOS_DOCENTE = 20
+
+
+def buscar_personas_para_inscribir(capacitacion, texto):
+    """Personas activas, aún no inscritas, que coinciden con cada palabra del texto.
+
+    Cada palabra debe aparecer en nombres, apellidos, código o documento. Devuelve como mucho
+    MAX_RESULTADOS_DOCENTE y si hay más, para pedir que se escriba más.
+    """
+    palabras = texto.split()
+    if len(texto) < MIN_LETRAS_BUSQUEDA_DOCENTE or not palabras:
+        return [], False
+    consulta = (Persona.objects.filter(activo=True)
+                .exclude(participaciones__capacitacion=capacitacion)
+                .select_related('facultad'))
+    for palabra in palabras[:6]:
+        consulta = consulta.filter(
+            Q(nombres__icontains=palabra) | Q(apellidos__icontains=palabra)
+            | Q(codigo_empleado__icontains=palabra) | Q(documento_identidad__icontains=palabra)
+        )
+    encontradas = list(consulta.order_by('apellidos', 'nombres')[:MAX_RESULTADOS_DOCENTE + 1])
+    return encontradas[:MAX_RESULTADOS_DOCENTE], len(encontradas) > MAX_RESULTADOS_DOCENTE
+
+
+@permission_required('capacitaciones.view_capacitacion', raise_exception=True)
+@permission_required('capacitaciones.add_participacion', raise_exception=True)
+@permission_required('personas.view_persona', raise_exception=True)
+def buscar_docentes(request, pk):
+    """Solo la lista de resultados del buscador de docentes del panel de participantes."""
+    capacitacion = get_object_or_404(Capacitacion, pk=pk)
+    busqueda = request.GET.get('docente', '').strip()[:100]
+    resultados, hay_mas = buscar_personas_para_inscribir(capacitacion, busqueda)
+    return render(request, 'capacitaciones/_resultados_docentes.html', {
+        'busqueda_docente': busqueda,
+        'resultados_docentes': resultados,
+        'hay_mas_docentes': hay_mas,
+    })
+
+
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def detalle_capacitacion(request, pk):
     """
-    Ficha de detalle integral de una capacitación: participantes, evidencias, finanzas, QR y encuestas.
+    Ficha de detalle integral de una capacitación: participantes, evidencias, finanzas y encuestas.
     """
     capacitacion = get_object_or_404(
         anotar_eliminable(proyectos_sin_montos(
@@ -241,13 +319,12 @@ def detalle_capacitacion(request, pk):
     # Sin permiso de montos no se consultan los gastos.
     ver_montos = puede_ver_montos(request.user)
     gastos = capacitacion.gastos.all() if ver_montos else capacitacion.gastos.none()
-    # El selector lleva el padrón: solo para quien puede inscribir y consultarlo. Registro de
-    # asistencia inscribe escribiendo el código en el registro QR.
+    # El buscador lleva el padrón: solo para quien puede inscribir y consultarlo.
     puede_inscribir = request.user.has_perms(['capacitaciones.add_participacion', 'personas.view_persona'])
-    personas_disponibles = (
-        Persona.objects.filter(activo=True).exclude(participaciones__capacitacion=capacitacion)
-        if puede_inscribir else Persona.objects.none()
-    )
+    # El padrón no se manda entero (puede tener cientos de personas): se busca por texto.
+    # ?docente= sirve sin JavaScript; con JavaScript, buscar_docentes devuelve solo la lista.
+    busqueda_docente = request.GET.get('docente', '').strip()[:100] if puede_inscribir else ''
+    resultados_docentes, hay_mas_docentes = buscar_personas_para_inscribir(capacitacion, busqueda_docente)
     
     # Encuestas de Satisfacción
     # Los promedios son para todos; los comentarios individuales, solo con view_encuestasatisfaccion.
@@ -265,23 +342,13 @@ def detalle_capacitacion(request, pk):
     promedio_global = resumen['promedio'] or 0
     pct_satisfaccion = int((promedio_global / 5.0) * 100) if promedio_global else 0
 
-    # Generar QR para asistencia en formato base64
-    qr_url = request.build_absolute_uri(f"/capacitaciones/{capacitacion.id}/asistencia-qr/")
-    qr = qrcode.QRCode(box_size=6, border=2)
-    qr.add_data(qr_url)
-    qr.make(fit=True)
-    img_qr = qr.make_image(fill_color="#00236f", back_color="white")
-    
-    qr_buffer = io.BytesIO()
-    img_qr.save(qr_buffer, format="PNG")
-    qr_base64 = base64.b64encode(qr_buffer.getvalue()).decode('utf-8')
-
     context = {
         'capacitacion': capacitacion,
         'participaciones': participaciones,
         'facultades_participantes': facultades_participantes,
         'estados_participantes': sorted({part.estado_horas for part in participaciones}),
         'inscritos': sum(part.estado_asistencia != 'Cancelado' for part in participaciones),
+        'ya_empezo': capacitacion.fecha_inicio <= timezone.localdate(),
         'pendientes_horas': sum(part.estado_revision == 'pendiente' for part in participaciones),
         'participantes_acreditados': sum(bool(part.horas_reconocidas) for part in participaciones),
         'horas_acreditadas_curso': sum(part.horas_reconocidas for part in participaciones),
@@ -290,7 +357,9 @@ def detalle_capacitacion(request, pk):
         'evidencias': evidencias,
         'gastos': gastos,
         'puede_ver_montos': ver_montos,
-        'personas_disponibles': personas_disponibles,
+        'busqueda_docente': busqueda_docente,
+        'resultados_docentes': resultados_docentes,
+        'hay_mas_docentes': hay_mas_docentes,
         'puede_inscribir': puede_inscribir,
         'encuestas': encuestas,
         'total_encuestas': total_encuestas,
@@ -300,8 +369,6 @@ def detalle_capacitacion(request, pk):
         'avg_materiales': round(avg_materiales, 1),
         'promedio_global': promedio_global,
         'pct_satisfaccion': pct_satisfaccion,
-        'qr_base64': qr_base64,
-        'qr_url': qr_url,
     }
     return render(request, 'capacitaciones/detalle.html', context)
 
@@ -426,9 +493,12 @@ def duplicar_capacitacion(request, pk):
     Duplica/Clona una capacitación existente para crear rápidamente una nueva edición en segundos.
     """
     original = get_object_or_404(Capacitacion, pk=pk)
-    form = DuplicarCapacitacionForm(
-        initial={'nombre': f'{original.nombre} (Edición {timezone.now().year})'}
-    )
+    inicial = {'nombre': f'{original.nombre} (Edición {timezone.now().year})', 'horas_duracion': original.horas_duracion}
+    if original.tiene_horario:
+        # El horario de la original llega ya puesto; solo falta elegir la nueva fecha de inicio.
+        inicial.update(hora_inicio=original.hora_inicio, frecuencia=original.frecuencia,
+                       horas_por_sesion=original.horas_por_sesion)
+    form = DuplicarCapacitacionForm(initial=inicial)
 
     if request.method == 'POST':
         replica = Capacitacion(
@@ -441,6 +511,9 @@ def duplicar_capacitacion(request, pk):
             estado='Planificada',
             lugar_o_enlace=original.lugar_o_enlace,
             cupo_maximo=original.cupo_maximo,
+            hora_inicio=original.hora_inicio,
+            frecuencia=original.frecuencia,
+            horas_por_sesion=original.horas_por_sesion,
         )
         form = DuplicarCapacitacionForm(request.POST, instance=replica)
         respuesta = _procesar_formulario_capacitacion(
@@ -459,97 +532,9 @@ def duplicar_capacitacion(request, pk):
         'form': form,
         'original': original,
         'nuevo_codigo': nuevo_codigo,
+        'facultades_original': original.facultades.order_by('nombre'),
     }
     return render(request, 'capacitaciones/duplicar.html', context)
-
-
-@permission_required('capacitaciones.add_participacion', raise_exception=True)
-def qr_asistencia_view(request, pk):
-    """
-    Póster / Proyector de Pantalla con Código QR para registro de asistencia sin listas en papel.
-    """
-    capacitacion = get_object_or_404(Capacitacion, pk=pk)
-    qr_url = request.build_absolute_uri(f"/capacitaciones/{capacitacion.id}/asistencia-qr/")
-    
-    qr = qrcode.QRCode(box_size=10, border=3)
-    qr.add_data(qr_url)
-    qr.make(fit=True)
-    img_qr = qr.make_image(fill_color="#00236f", back_color="white")
-    
-    qr_buffer = io.BytesIO()
-    img_qr.save(qr_buffer, format="PNG")
-    qr_base64 = base64.b64encode(qr_buffer.getvalue()).decode('utf-8')
-
-    context = {
-        'capacitacion': capacitacion,
-        'qr_base64': qr_base64,
-        'qr_url': qr_url,
-    }
-    return render(request, 'capacitaciones/qr_poster.html', context)
-
-
-@permission_required('capacitaciones.add_participacion', raise_exception=True)
-def registrar_asistencia_qr(request, pk):
-    """
-    Página de auto-registro escaneada por el participante desde su celular/tablet.
-    Marca asistencia instantáneamente sin listas en papel.
-    """
-    capacitacion = get_object_or_404(Capacitacion, pk=pk)
-    qr_habilitado = capacitacion.asistencia_qr_habilitada
-    puede_ver_padron = request.user.has_perm('personas.view_persona')
-    personas = (
-        Persona.objects.filter(activo=True).order_by('apellidos', 'nombres')
-        if qr_habilitado and puede_ver_padron
-        else Persona.objects.none()
-    )
-    context = {
-        'capacitacion': capacitacion,
-        'personas': personas,
-        'qr_habilitado': qr_habilitado,
-        'puede_ver_padron': puede_ver_padron,
-    }
-
-    if not qr_habilitado:
-        status_code = 403 if request.method == 'POST' else 200
-        if request.method == 'POST':
-            messages.error(
-                request,
-                'El registro de asistencia por código QR está deshabilitado para esta capacitación.',
-            )
-        return render(request, 'capacitaciones/asistencia_scan.html', context, status=status_code)
-
-    if request.method == 'POST':
-        identificador = request.POST.get('identificador', '').strip()
-
-        persona = Persona.objects.filter(
-            Q(codigo_empleado__iexact=identificador) |
-            Q(documento_identidad__iexact=identificador) |
-            Q(email_institucional__iexact=identificador)
-        ).first()
-
-        if persona:
-            part, _ = Participacion.objects.get_or_create(
-                capacitacion=capacitacion,
-                persona=persona,
-                defaults={'estado_asistencia': 'Asistió'},
-            )
-            if part.estado_asistencia == 'Cancelado':
-                messages.error(request, 'La inscripción está retirada. Contacta con el responsable del curso.')
-                return redirect('capacitaciones:asistencia_qr', pk=pk)
-            Participacion.objects.filter(pk=part.pk, estado_asistencia='Inscrito').update(estado_asistencia='Asistió')
-
-            return render(
-                request,
-                'capacitaciones/asistencia_confirmacion.html',
-                {
-                    'capacitacion': capacitacion,
-                    'persona': persona,
-                    'exito': True,
-                },
-            )
-        messages.error(request, f"No se encontró ningún docente o empleado con el identificador '{identificador}'. Verifica tu código o DNI.")
-
-    return render(request, 'capacitaciones/asistencia_scan.html', context)
 
 
 @permission_required('capacitaciones.add_evidencia', raise_exception=True)
@@ -595,9 +580,14 @@ def inscribir_participante(request, pk):
                 calificacion = DecimalField(
                     required=False, min_value=0, max_value=100, max_digits=5, decimal_places=2,
                 ).clean(request.POST.get('calificacion'))
+                persona = Persona.objects.filter(pk=persona_id).first()
+                if persona is None:
+                    raise ValidationError('No se pudo inscribir: la persona no existe.')
+                if not capacitacion.participaciones.filter(persona=persona).exists():
+                    comprobar_inscripcion(persona, capacitacion)
                 _, created = Participacion.objects.get_or_create(
                     capacitacion=capacitacion,
-                    persona_id=persona_id,
+                    persona=persona,
                     defaults={'calificacion': calificacion},
                 )
                 if created:
@@ -795,6 +785,8 @@ def serialize_capacitacion_pif(c, *, incluir_montos):
             horario = parts[1].strip()
         else:
             comentarios = c.observaciones
+    if c.tiene_horario:
+        horario = c.horario_pif
 
     datos = {
         'id': str(c.id),
@@ -906,7 +898,6 @@ def sistema_gestion_view(request):
         'anio_seleccionado': anio,
         'anios_disponibles': anios_disponibles,
         'anio_todos': ANIO_TODOS,
-        'motor_catalogo': {'sqlite': 'SQLite', 'postgresql': 'PostgreSQL'}.get(connection.vendor, 'SIGECAP'),
         'areas': areas,
         'facultades': facultades,
         'tipos_modalidad': tipos_modalidad,
@@ -1003,6 +994,13 @@ def _obtener_o_crear_docente(
     if facultad is not None:
         kwargs['facultad'] = facultad
     return Persona.objects.create(**kwargs), True
+
+
+def inscribir_persona(request, capacitacion, persona):
+    """Inscripción desde la consola o el Excel; la que ya existe se deja igual."""
+    if not persona.activo and not capacitacion.participaciones.filter(persona=persona).exists():
+        comprobar_inscripcion(persona, capacitacion)
+    return record_get_or_create(request, Participacion, capacitacion=capacitacion, persona=persona)
 
 
 def _respuesta_invalida(error):
@@ -1162,7 +1160,7 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
     observaciones = f"{entrada.comentarios} | Horario: {entrada.horario}".strip(" |")
 
     if not cap:
-        cap = Capacitacion.objects.create(
+        cap = Capacitacion(
             codigo=siguiente_codigo_capacitacion(entrada.fecha_inicio.year),
             nombre=entrada.nombre,
             tipo_modalidad=tipo_mod,
@@ -1176,6 +1174,9 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
             lugar_o_enlace=entrada.lugar if entrada.lugar is not None else 'Campus Central',
             observaciones=observaciones,
         )
+        if cap.aplicar_horario_pif(entrada.horario):
+            cap.observaciones = entrada.comentarios
+        cap.save(force_insert=True)
     else:
         cap.nombre = entrada.nombre
         cap.tipo_modalidad = tipo_mod
@@ -1189,6 +1190,8 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
         if entrada.lugar is not None:
             cap.lugar_o_enlace = entrada.lugar
         cap.observaciones = observaciones
+        if cap.aplicar_horario_pif(entrada.horario):
+            cap.observaciones = entrada.comentarios
         cap.save()
 
     # Facultades
@@ -1218,10 +1221,10 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
             if not request.user.has_perm('personas.change_persona'):
                 raise PermissionDenied
             persona.cargo_actual = a.puesto
-            persona.save()
+            persona.save(update_fields=['cargo_actual', 'updated_at'])
 
         # Inscribir a alguien nuevo exige add_participacion; una inscripción existente se deja igual.
-        record_get_or_create(request, Participacion, capacitacion=cap, persona=persona)
+        inscribir_persona(request, cap, persona)
 
     if entrada.montos is not None:
         _guardar_gastos_pif(cap, entrada.montos)
@@ -1296,12 +1299,23 @@ def importar_excel_pif_api(request):
             'message': 'No se pudo importar el archivo. El error quedó registrado; contacte al administrador.',
         }, status=500)
 
+    if resultado.importadas == 0:
+        # Sin esto el usuario solo ve «Se importaron 0» y la pantalla vacía, sin saber por qué.
+        transaction.set_rollback(True)
+        return JsonResponse({
+            'status': 'error',
+            'message': 'El archivo no tiene ninguna capacitación que se pueda importar. '
+                       'Revisa que la hoja se llame «Registro» y que cada fila tenga el tipo '
+                       '(columna A) y el nombre del evento (columna F).',
+        }, status=400)
+
     return JsonResponse({
         'status': 'success',
         'imported_count': resultado.importadas,
         'skipped_notes': resultado.notas_omitidas,
+        'anios': list(resultado.anios),
         'advertencia': resultado.advertencia,
-        'message': f'Se importaron {resultado.importadas} capacitaciones a PostgreSQL exitosamente '
+        'message': f'Se importaron {resultado.importadas} capacitaciones '
                    f'({resultado.notas_omitidas} notas administrativas omitidas).'
                    f'{" " if resultado.advertencia else ""}{resultado.advertencia}'
     })
@@ -1373,6 +1387,37 @@ def eliminar_participante_view(request, pk, part_id):
             else:
                 messages.error(request, 'La inscripción está retirada, es histórica o tiene una revisión de horas que debe conservarse.')
     return redirect('capacitaciones:detalle', pk=pk)
+
+
+TIPOS_EVIDENCIA_DESCARGA = {'.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}
+
+
+@require_safe
+@permission_required('capacitaciones.view_evidencia', raise_exception=True)
+def descargar_evidencia_view(request, pk, evidencia_id):
+    """Entrega el archivo de una evidencia solo a quien inició sesión y puede ver evidencias.
+
+    En producción, con EVIDENCIAS_X_ACCEL, Django revisa el permiso y Nginx envía el archivo
+    desde una ubicación interna que no se puede abrir directamente.
+    """
+    evidencia = get_object_or_404(Evidencia, pk=evidencia_id, capacitacion_id=pk)
+    if not evidencia.archivo:
+        raise Http404
+    tipo = TIPOS_EVIDENCIA_DESCARGA.get(Path(evidencia.archivo.name).suffix.lower(), 'application/octet-stream')
+    nombre = evidencia.nombre_original or Path(evidencia.archivo.name).name
+    prefijo = getattr(settings, 'EVIDENCIAS_X_ACCEL', '')
+    if prefijo:
+        respuesta = HttpResponse(content_type=tipo)
+        respuesta['X-Accel-Redirect'] = prefijo + evidencia.archivo.name
+    else:
+        try:
+            archivo = evidencia.archivo.open('rb')
+        except FileNotFoundError:
+            raise Http404 from None
+        respuesta = FileResponse(archivo, content_type=tipo)
+    respuesta['Content-Disposition'] = content_disposition_header(True, nombre)
+    respuesta['X-Content-Type-Options'] = 'nosniff'
+    return respuesta
 
 
 @permission_required(

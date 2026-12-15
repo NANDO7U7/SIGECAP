@@ -129,13 +129,34 @@ def configuration(env, base_dir):
         raise ImproperlyConfigured('DB_ENGINE no admitido.')
 
     proxies = frozenset() if testing else trusted_proxy_ips(env, local)
+    produccion = mode == 'production'
+
+    # HSTS: 1 hora mientras no se confirme el HTTPS de todo el dominio. HSTS_SEGUNDOS lo sube
+    # (31536000 = un año); los subdominios y la lista de precarga se activan aparte.
+    texto_hsts = env.get('HSTS_SEGUNDOS', '3600').strip()
+    if not texto_hsts.isdigit() or not 0 <= int(texto_hsts) <= 63072000:
+        raise ImproperlyConfigured('HSTS_SEGUNDOS debe ser un número de segundos entre 0 y 63072000.')
+    hsts = int(texto_hsts) if produccion else 0
+    hsts_subdominios = produccion and boolean('HSTS_SUBDOMINIOS', False)
+    hsts_precarga = produccion and boolean('HSTS_PRECARGA', False)
+    if hsts_precarga and (hsts < 31536000 or not hsts_subdominios):
+        raise ImproperlyConfigured('HSTS_PRECARGA exige HSTS_SEGUNDOS de al menos 31536000 y HSTS_SUBDOMINIOS=True.')
+
+    # Evidencias: en producción Nginx entrega el archivo después de que Django revisa el permiso.
+    # Es el prefijo de la ubicación interna de Nginx (por ejemplo /evidencias-protegidas/).
+    x_accel = env.get('EVIDENCIAS_X_ACCEL', '').strip()
+    if x_accel and not re.fullmatch(r'/(?:[A-Za-z0-9_-]+/)+', x_accel):
+        raise ImproperlyConfigured('EVIDENCIAS_X_ACCEL debe ser una ruta como /evidencias-protegidas/.')
     return {
         'SIGECAP_ENV': mode, 'SECRET_KEY': secret, 'DEBUG': debug, 'ALLOWED_HOSTS': hosts,
         'DATABASES': {'default': database},
         'SESSION_COOKIE_SECURE': not (local or testing),
         'CSRF_COOKIE_SECURE': not (local or testing),
         'SECURE_SSL_REDIRECT': not (local or testing),
-        'SECURE_HSTS_SECONDS': 3600 if mode == 'production' else 0,
+        'SECURE_HSTS_SECONDS': hsts,
+        'SECURE_HSTS_INCLUDE_SUBDOMAINS': hsts_subdominios,
+        'SECURE_HSTS_PRELOAD': hsts_precarga,
+        'EVIDENCIAS_X_ACCEL': x_accel,
         'TRUSTED_PROXY_IPS': proxies,
         'SECURE_PROXY_SSL_HEADER': (PROXY_SCHEME, 'https') if proxies else None,
         'USE_X_FORWARDED_HOST': False,

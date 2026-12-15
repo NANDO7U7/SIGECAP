@@ -1,0 +1,34 @@
+{% extends 'base.html' %}
+
+{% block title %}Inicio — SIGECAP{% endblock %}
+{% block page_title %}{% if edita %}¿Qué quieres hacer?{% else %}¿Qué quieres ver?{% endif %}{% endblock %}
+{% block page_subtitle %}{% endblock %}
+
+{% block content %}
+<div class="inicio">
+    {% if tareas %}
+    <div class="tareas">
+        {% for tarea in tareas %}{% include 'includes/tarea.html' with principal=forloop.first %}{% endfor %}
+    </div>
+    {% else %}
+    <p class="card">Tu cuenta todavía no tiene permisos. Pide al administrador que te asigne un rol.</p>
+    {% endif %}
+
+    {% if total_pendientes is not None %}
+    <section aria-labelledby="pendientes-titulo">
+        <h2 id="pendientes-titulo">{% if total_pendientes %}Pendientes ({{ total_pendientes }}){% else %}No hay pendientes{% endif %}</h2>
+        {% if pendientes %}
+        <div class="lista-filas">
+            {% for cap in pendientes %}
+            <a class="fila" href="{% url 'capacitaciones:detalle' cap.pk %}">
+                <span><strong>{{ cap.nombre }}</strong><small>{{ cap.fecha_inicio|date:"j \d\e F \d\e Y" }} · {{ cap.horas_duracion }} horas</small></span>
+                <span class="etiqueta c-naranja">Falta: {{ cap.falta }}</span>
+            </a>
+            {% endfor %}
+        </div>
+        {% if total_pendientes > pendientes|length %}<p class="nota-lista">Se muestran las {{ pendientes|length }} más recientes.</p>{% endif %}
+        {% endif %}
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

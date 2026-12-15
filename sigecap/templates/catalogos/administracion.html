@@ -1,183 +1,105 @@
 {% extends 'base.html' %}
-
-{% block title %}Administración de Catálogos — SIGECAP{% endblock %}
-{% block page_title %}Catálogos del Sistema{% endblock %}
-{% block page_subtitle %}Gestión de entidades maestras: facultades, áreas de formación, modalidades y proveedores{% endblock %}
+{% load static %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/sencillo-paginas.css' %}?v=20261215-4">
+{% endblock %}
+{% block title %}Catálogos — SIGECAP{% endblock %}
+{% block page_title %}Catálogos{% endblock %}
+{% block page_subtitle %}Las listas que se usan al registrar capacitaciones y docentes{% endblock %}
 
 {% block header_buttons %}
-<a href="{% url 'core:panel_administracion' %}?tab=catalogos" class="btn btn-primary">
-    <span class="material-symbols-outlined" style="font-size: 16px;">tune</span>
-    <span>Consola de Administración Completa</span>
-</a>
+<a href="{% url 'core:panel_administracion' %}?tab=catalogos" class="btn btn-outline">Editar o quitar en el panel</a>
 {% endblock %}
 
 {% block content %}
-<!-- Grid de Catálogos Principales -->
-<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px;">
-    <!-- 1. Catálogo de Facultades -->
-    <div class="card">
-        <div class="card-header">
-            <div class="card-title">
-                <span class="material-symbols-outlined" style="color: var(--color-primary);">account_balance</span>
-                <span>Facultades y Unidades ({{ facultades.count }})</span>
-            </div>
-        </div>
+<div class="pila catalogos-sencillos">
+    <nav class="opciones" aria-label="Ir a una lista">
+        <a href="#cat-facultades">Facultades <b>{{ facultades|length }}</b></a>
+        <a href="#cat-areas">Áreas de formación <b>{{ areas|length }}</b></a>
+        <a href="#cat-modalidades">Tipos y modalidades <b>{{ tipos_modalidad|length }}</b></a>
+        <a href="#cat-proveedores">Proveedores <b>{{ proveedores|length }}</b></a>
+    </nav>
 
-        <!-- Formulario Rápido -->
-        <form method="POST" style="display: flex; gap: 8px; margin-bottom: 16px;">
+    <section class="card" id="cat-facultades" aria-labelledby="t-facultades">
+        <h2 id="t-facultades">Facultades y unidades</h2>
+        {% if perms.catalogos.add_facultad %}
+        <form method="POST" class="filtros catalogo-alta">
             {% csrf_token %}
             <input type="hidden" name="tipo_catalogo" value="facultad">
-            <input type="text" name="codigo" required placeholder="Código (ej. FI)" style="width: 100px;" class="form-control">
-            <input type="text" name="nombre" required placeholder="Nombre de la Facultad..." style="flex: 1;" class="form-control">
-            <button type="submit" class="btn btn-primary" style="padding: 8px 14px;">
-                <span class="material-symbols-outlined" style="font-size: 16px;">add</span>
-            </button>
+            <label>Código
+                <input type="text" name="codigo" required maxlength="20" placeholder="Ej. FI" class="form-control">
+            </label>
+            <label class="filtro-ancho">Nombre
+                <input type="text" name="nombre" required maxlength="150" placeholder="Nombre de la facultad" class="form-control">
+            </label>
+            <button type="submit" class="btn btn-primary">Agregar facultad</button>
         </form>
+        {% endif %}
+        <ul class="lista-filas">
+            {% for fac in facultades %}
+            <li class="fila">
+                <span><strong>{{ fac.nombre }}</strong><small>{{ fac.codigo }}</small></span>
+                {% if fac.activo %}<span class="etiqueta c-verde">Activa</span>{% else %}<span class="etiqueta c-rosa">Inactiva</span>{% endif %}
+            </li>
+            {% empty %}
+            <li class="fila">Todavía no hay facultades.</li>
+            {% endfor %}
+        </ul>
+    </section>
 
-        <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Código</th>
-                        <th>Nombre</th>
-                        <th>Estado</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for fac in facultades %}
-                    <tr>
-                        <td><strong>{{ fac.codigo }}</strong></td>
-                        <td>{{ fac.nombre }}</td>
-                        <td>
-                            <span class="badge badge-finalizada">Activo</span>
-                        </td>
-                    </tr>
-                    {% empty %}
-                    <tr>
-                        <td colspan="3" style="text-align: center; color: var(--text-muted);">Sin facultades registradas.</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-
-    <!-- 2. Catálogo de Áreas Formativas -->
-    <div class="card">
-        <div class="card-header">
-            <div class="card-title">
-                <span class="material-symbols-outlined" style="color: var(--color-secondary);">category</span>
-                <span>Áreas de Formación / Ejes ({{ areas.count }})</span>
-            </div>
-        </div>
-
-        <!-- Formulario Rápido -->
-        <form method="POST" style="display: flex; gap: 8px; margin-bottom: 16px;">
+    <section class="card" id="cat-areas" aria-labelledby="t-areas">
+        <h2 id="t-areas">Áreas de formación</h2>
+        {% if perms.catalogos.add_areaformacion %}
+        <form method="POST" class="filtros catalogo-alta">
             {% csrf_token %}
             <input type="hidden" name="tipo_catalogo" value="area">
-            <input type="text" name="codigo" required placeholder="Código (ej. EJE-01)" style="width: 110px;" class="form-control">
-            <input type="text" name="nombre" required placeholder="Nombre del Área / Eje..." style="flex: 1;" class="form-control">
-            <button type="submit" class="btn btn-primary" style="padding: 8px 14px;">
-                <span class="material-symbols-outlined" style="font-size: 16px;">add</span>
-            </button>
+            <label>Código
+                <input type="text" name="codigo" required maxlength="20" placeholder="Ej. EJE-01" class="form-control">
+            </label>
+            <label class="filtro-ancho">Nombre
+                <input type="text" name="nombre" required maxlength="100" placeholder="Nombre del área" class="form-control">
+            </label>
+            <button type="submit" class="btn btn-primary">Agregar área</button>
         </form>
+        {% endif %}
+        <ul class="lista-filas">
+            {% for a in areas %}
+            <li class="fila">
+                <span><strong>{{ a.nombre }}</strong><small>{{ a.codigo }}</small></span>
+                {% if a.activo %}<span class="etiqueta c-verde">Activa</span>{% else %}<span class="etiqueta c-rosa">Inactiva</span>{% endif %}
+            </li>
+            {% empty %}
+            <li class="fila">Todavía no hay áreas de formación.</li>
+            {% endfor %}
+        </ul>
+    </section>
 
-        <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Código</th>
-                        <th>Área / Eje Formativo</th>
-                        <th>Estado</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for a in areas %}
-                    <tr>
-                        <td><strong>{{ a.codigo }}</strong></td>
-                        <td>{{ a.nombre }}</td>
-                        <td>
-                            <span class="badge badge-finalizada">Activo</span>
-                        </td>
-                    </tr>
-                    {% empty %}
-                    <tr>
-                        <td colspan="3" style="text-align: center; color: var(--text-muted);">Sin áreas formativas registradas.</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
+    <section class="card" id="cat-modalidades" aria-labelledby="t-modalidades">
+        <h2 id="t-modalidades">Tipos y modalidades</h2>
+        <ul class="lista-filas">
+            {% for tm in tipos_modalidad %}
+            <li class="fila">
+                <span><strong>{{ tm.tipo }}</strong><small>{{ tm.modalidad }}</small></span>
+                {% if tm.activo %}<span class="etiqueta c-verde">Activa</span>{% else %}<span class="etiqueta c-rosa">Inactiva</span>{% endif %}
+            </li>
+            {% empty %}
+            <li class="fila">Todavía no hay tipos ni modalidades.</li>
+            {% endfor %}
+        </ul>
+    </section>
 
-    <!-- 3. Tipos y Modalidades -->
-    <div class="card">
-        <div class="card-header">
-            <div class="card-title">
-                <span class="material-symbols-outlined" style="color: var(--color-primary);">devices</span>
-                <span>Tipos y Modalidades ({{ tipos_modalidad.count }})</span>
-            </div>
-        </div>
-
-        <div class="table-responsive" style="max-height: 240px; overflow-y: auto;">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Tipo de Formación</th>
-                        <th>Modalidad</th>
-                        <th>Estado</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for tm in tipos_modalidad %}
-                    <tr>
-                        <td><strong>{{ tm.tipo }}</strong></td>
-                        <td>{{ tm.modalidad }}</td>
-                        <td><span class="badge badge-finalizada">Activo</span></td>
-                    </tr>
-                    {% empty %}
-                    <tr>
-                        <td colspan="3" style="text-align: center; color: var(--text-muted);">Sin tipos/modalidades registradas.</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-
-    <!-- 4. Proveedores y Fondos -->
-    <div class="card">
-        <div class="card-header">
-            <div class="card-title">
-                <span class="material-symbols-outlined" style="color: var(--color-secondary);">apartment</span>
-                <span>Proveedores e Instituciones ({{ proveedores.count }})</span>
-            </div>
-        </div>
-
-        <div class="table-responsive" style="max-height: 240px; overflow-y: auto;">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Institución / Empresa</th>
-                        <th>Tipo</th>
-                        <th>Contacto</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for prov in proveedores %}
-                    <tr>
-                        <td><strong>{{ prov.nombre }}</strong></td>
-                        <td>{{ prov.tipo }}</td>
-                        <td>{{ prov.contacto_email|default:"-" }}</td>
-                    </tr>
-                    {% empty %}
-                    <tr>
-                        <td colspan="3" style="text-align: center; color: var(--text-muted);">Sin proveedores registrados.</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
+    <section class="card" id="cat-proveedores" aria-labelledby="t-proveedores">
+        <h2 id="t-proveedores">Proveedores e instituciones</h2>
+        <ul class="lista-filas">
+            {% for prov in proveedores %}
+            <li class="fila">
+                <span><strong>{{ prov.nombre }}</strong><small>{{ prov.contacto_email|default:"Sin correo de contacto" }}</small></span>
+                <span class="etiqueta {% if prov.tipo == 'Interno' %}c-azul{% else %}c-morado{% endif %}">{{ prov.tipo }}</span>
+            </li>
+            {% empty %}
+            <li class="fila">Todavía no hay proveedores.</li>
+            {% endfor %}
+        </ul>
+    </section>
 </div>
 {% endblock %}

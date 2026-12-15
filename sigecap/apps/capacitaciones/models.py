@@ -6,7 +6,10 @@ from django.db import connections, models, router, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proyecto, Proveedor
+from apps.personas.formacion import comprobar_inscripcion
 from apps.personas.models import Persona
+
+from . import horario
 
 
 def bloquear_capacitacion(pk, using='default'):
@@ -64,6 +67,12 @@ class Capacitacion(models.Model):
     horas_duracion = models.PositiveIntegerField(default=1, verbose_name="Horas Totales")
     fecha_inicio = models.DateField(verbose_name="Fecha de Inicio")
     fecha_fin = models.DateField(verbose_name="Fecha de Finalización")
+    # Horario. Las capacitaciones anteriores no lo tienen: quedan con estos campos vacíos.
+    hora_inicio = models.TimeField(null=True, blank=True, verbose_name="Hora de Inicio")
+    frecuencia = models.CharField(
+        max_length=10, choices=horario.FRECUENCIAS, blank=True, default='', verbose_name="Frecuencia de las Sesiones"
+    )
+    horas_por_sesion = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="Horas por Sesión")
     estado = models.CharField(max_length=20, choices=ESTADOS, default='Planificada', verbose_name="Estado de la Capacitación")
     
     lugar_o_enlace = models.CharField(max_length=250, blank=True, null=True, verbose_name="Lugar / Plataforma Virtual")
@@ -76,6 +85,7 @@ class Capacitacion(models.Model):
         verbose_name="Facultades Beneficiadas / Destinatarias"
     )
 
+    # Sin uso: la asistencia por QR se retiró. Se conserva para no perder datos.
     asistencia_qr_habilitada = models.BooleanField(default=True, verbose_name="Registro de Asistencia por QR Habilitado")
 
     observaciones = models.TextField(blank=True, null=True, verbose_name="Observaciones Generales")
@@ -123,6 +133,45 @@ class Capacitacion(models.Model):
             anterior = bloquear_capacitacion(self.pk, using)
             self.validar_datos_acreditaciones(anterior, fields)
             return super().save(*args, **kwargs)
+
+    @property
+    def tiene_horario(self):
+        return bool(self.frecuencia and self.hora_inicio and self.horas_por_sesion and self.horas_duracion)
+
+    @property
+    def sesiones(self):
+        """Fechas de cada sesión. Sin horario, la capacitación es un solo bloque y no tiene sesiones."""
+        if not self.tiene_horario or not self.fecha_inicio:
+            return []
+        return horario.sesiones(self.fecha_inicio, self.horas_duracion, self.horas_por_sesion, self.frecuencia)
+
+    @property
+    def horario_texto(self):
+        if not self.tiene_horario:
+            return ''
+        return horario.texto(self.horas_duracion, self.horas_por_sesion, self.frecuencia, self.hora_inicio)
+
+    @property
+    def horario_pif(self):
+        """Texto de la columna «Horario» del PIF; vacío si la capacitación no tiene horario."""
+        if not self.tiene_horario:
+            return ''
+        return horario.texto_pif(self.frecuencia, self.hora_inicio, self.horas_por_sesion, self.horas_duracion)
+
+    def aplicar_horario_pif(self, texto):
+        """Aplica el texto de la columna «Horario» del PIF. Devuelve True si describe un horario.
+
+        Con horario, la fecha de fin pasa a ser la de la última sesión. Sin él se borran los campos
+        de horario y la fecha de fin queda como la de inicio, como hacía siempre el PIF.
+        """
+        resultado = horario.interpretar_texto_pif(texto, self.horas_duracion) if self.fecha_inicio else None
+        if resultado is None:
+            self.hora_inicio, self.frecuencia, self.horas_por_sesion = None, '', None
+            self.fecha_fin = self.fecha_inicio
+            return False
+        self.hora_inicio, self.frecuencia, self.horas_por_sesion = resultado
+        self.fecha_fin = horario.fecha_fin(self.fecha_inicio, self.horas_duracion, self.horas_por_sesion, self.frecuencia)
+        return True
 
     @property
     def total_inscritos(self):
@@ -198,6 +247,12 @@ class Participacion(models.Model):
         default=0,
         verbose_name="Horas Acreditadas"
     )
+
+    def clean(self):
+        super().clean()
+        if self._state.adding and self.persona_id and self.capacitacion_id:
+            comprobar_inscripcion(self.persona, self.capacitacion)
+
     class Revision(models.TextChoices):
         INSCRITO = 'inscrito', 'Inscrito'
         PENDIENTE = 'pendiente', 'Pendiente de aprobación'

@@ -19,7 +19,7 @@ rechaza DTD con entidades (XXE, «billion laughs»).
 import io
 import zipfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import InvalidOperation
 from xml.etree.ElementTree import ParseError
 
@@ -36,12 +36,12 @@ from apps.catalogos.models import AreaFormacion, Facultad, Proveedor, Proyecto, 
 from apps.core.codigos import anio_desde_fecha, siguiente_codigo_capacitacion
 from apps.core.money import USD_EXCEL_FORMAT
 from apps.core.montos import validar_monto
-from apps.core.permissions import catalog_get_or_create, puede_ver_montos, record_get_or_create
+from apps.core.permissions import catalog_get_or_create, puede_ver_montos
 from apps.costos.models import GastoCapacitacion
 from apps.costos.totales import DESCRIPCION_COSTO_PUBLICADO, es_copia_del_costo_publicado
 from apps.personas.models import Persona
 
-from ..models import Capacitacion, Participacion
+from ..models import Capacitacion
 
 EXTENSIONES_PERMITIDAS = ('.xlsx', '.xlsm')
 MAX_TAMANO_ARCHIVO = 15 * 1024 * 1024  # bytes del archivo subido (comprimido)
@@ -144,6 +144,8 @@ class ResultadoImportacion:
     importadas: int
     notas_omitidas: int
     filas_sin_desglose: tuple = ()
+    # Años de inicio de lo importado: la Consola PIF filtra por año y debe abrir en ellos.
+    anios: tuple = ()
 
     @property
     def advertencia(self):
@@ -436,7 +438,9 @@ def _formulas_sin_resultado(hoja):
 def _importar_hoja_registro(request, wb):
     # Utilidades compartidas con la Consola PIF; se importan aquí para no crear un ciclo
     # con views.py, que a su vez importa este servicio dentro de sus funciones.
-    from apps.capacitaciones.views import _obtener_o_crear_docente, resolver_area_pif, resolver_proyecto_pif
+    from apps.capacitaciones.views import (
+        _obtener_o_crear_docente, inscribir_persona, resolver_area_pif, resolver_proyecto_pif,
+    )
 
     sheet_name = "Registro" if "Registro" in wb.sheetnames else wb.sheetnames[0]
     ws = wb[sheet_name]
@@ -444,6 +448,7 @@ def _importar_hoja_registro(request, wb):
 
     importadas = 0
     notas_omitidas = 0
+    anios = set()
     filas_sin_desglose = set()
     filas_por_clave = {}
     eventos_sin_columna = _eventos_con_gastos_sin_columna(wb)
@@ -512,7 +517,7 @@ def _importar_hoja_registro(request, wb):
             defaults={'contacto_nombre': contacto, 'pais': localidad},
         )
 
-        cap = Capacitacion.objects.create(
+        cap = Capacitacion(
             codigo=siguiente_codigo_capacitacion(anio_desde_fecha(fecha_str)),
             nombre=nombre_evento,
             tipo_modalidad=tm,
@@ -526,6 +531,18 @@ def _importar_hoja_registro(request, wb):
             lugar_o_enlace=lugar,
             observaciones=f"{str(row[22] or '')} | Horario: {str(row[8] or '')}".strip(" |"),
         )
+        # «Diaria, de 8:00 a 16:00, 8 horas por sesión» llena el horario y calcula la fecha de fin.
+        # Otro texto, como «08:00-10:00», se guarda como antes en las observaciones.
+        try:
+            cap.fecha_inicio = date.fromisoformat(fecha_str)
+        except ValueError:
+            pass
+        else:
+            if cap.aplicar_horario_pif(row[8]):
+                cap.observaciones = str(row[22] or '').strip()
+        cap.save(force_insert=True)
+        if isinstance(cap.fecha_inicio, date):
+            anios.add(cap.fecha_inicio.year)
 
         for unidad in unidades:
             fac, _ = catalog_get_or_create(request, Facultad, codigo=unidad[:4].upper(), defaults={'nombre': unidad})
@@ -541,7 +558,7 @@ def _importar_hoja_registro(request, wb):
                 cargo_actual=puesto,
             )
             # Alta de inscripción: exige add_participacion; la denegación revierte la importación.
-            record_get_or_create(request, Participacion, capacitacion=cap, persona=persona)
+            inscribir_persona(request, cap, persona)
 
         # D1-D3: celda vacía = sin rubro; cualquier otro valor se valida (sin redondeos ni ceros
         # silenciosos). Un error rechaza la importación completa con un mensaje claro.
@@ -574,7 +591,8 @@ def _importar_hoja_registro(request, wb):
 
     filas_sin_desglose |= _filas_de_eventos(filas_por_clave, eventos_sin_columna)
     return ResultadoImportacion(importadas=importadas, notas_omitidas=notas_omitidas,
-                                filas_sin_desglose=tuple(sorted(filas_sin_desglose)))
+                                filas_sin_desglose=tuple(sorted(filas_sin_desglose)),
+                                anios=tuple(sorted(anios)))
 
 
 def sanitizar_celda(valor):

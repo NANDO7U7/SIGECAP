@@ -297,3 +297,33 @@ class EnvironmentTests(SimpleTestCase):
                                 'DB_NAME': 'never_use_this_database', 'DEBUG': 'True'}, Path('.'))
         self.assertEqual(values['DATABASES']['default']['NAME'], ':memory:')
         self.assertFalse(values['DEBUG'])
+
+
+class SesionYHstsTests(TestCase):
+    def test_sesion_de_ocho_horas_que_termina_al_cerrar_el_navegador(self):
+        from django.conf import settings
+        self.assertEqual(settings.SESSION_COOKIE_AGE, 8 * 60 * 60)
+        self.assertTrue(settings.SESSION_EXPIRE_AT_BROWSER_CLOSE)
+
+    def test_hsts_se_configura_con_variables(self):
+        from pathlib import Path
+        from django.core.exceptions import ImproperlyConfigured
+        from sigecap.environment import configuration
+        base = {'SIGECAP_ENV': 'production', 'SECRET_KEY': 'k' * 30 + 'abcdefghijklmnopqrstuv',
+                'ALLOWED_HOSTS': 'sigecap.example.edu', 'DB_NAME': 'x', 'DB_USER': 'x',
+                'DB_PASSWORD': 'x', 'DB_HOST': 'x'}
+        conf = configuration(base, Path('.'))
+        self.assertEqual((conf['SECURE_HSTS_SECONDS'], conf['SECURE_HSTS_INCLUDE_SUBDOMAINS'],
+                          conf['SECURE_HSTS_PRELOAD'], conf['EVIDENCIAS_X_ACCEL']), (3600, False, False, ''))
+        conf = configuration({**base, 'HSTS_SEGUNDOS': '31536000', 'HSTS_SUBDOMINIOS': 'True',
+                              'HSTS_PRECARGA': 'True', 'EVIDENCIAS_X_ACCEL': '/evidencias-protegidas/'}, Path('.'))
+        self.assertEqual((conf['SECURE_HSTS_SECONDS'], conf['SECURE_HSTS_INCLUDE_SUBDOMAINS'],
+                          conf['SECURE_HSTS_PRELOAD'], conf['EVIDENCIAS_X_ACCEL']),
+                         (31536000, True, True, '/evidencias-protegidas/'))
+        for malo in ({'HSTS_SEGUNDOS': 'un año'}, {'HSTS_SEGUNDOS': '-1'},
+                     {'HSTS_PRECARGA': 'True'}, {'EVIDENCIAS_X_ACCEL': '../media/'},
+                     {'EVIDENCIAS_X_ACCEL': 'https://otro.sitio/'}):
+            with self.subTest(malo=malo), self.assertRaises(ImproperlyConfigured):
+                configuration({**base, **malo}, Path('.'))
+        local = configuration({'SIGECAP_ENV': 'local', 'HSTS_SEGUNDOS': '31536000'}, Path('.'))
+        self.assertEqual(local['SECURE_HSTS_SECONDS'], 0)

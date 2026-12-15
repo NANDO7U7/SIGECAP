@@ -34,7 +34,7 @@ urlpatterns = [
 ]
 
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    # Los archivos subidos (evidencias) no se publican: se descargan con permiso desde su ficha.
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
 
 # Personalización del panel administrativo Django Admin

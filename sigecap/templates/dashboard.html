@@ -2,234 +2,92 @@
 {% load static usd %}
 
 {% block extra_head %}
-<style>
-    .dashboard-charts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; margin-bottom: 24px; }
-    .dashboard-empty { height: 100%; display: grid; place-items: center; text-align: center; color: var(--text-muted); }
-    @media (max-width: 800px) { .dashboard-charts { grid-template-columns: minmax(0, 1fr); } }
-</style>
+<link rel="stylesheet" href="{% static 'css/sencillo-paginas.css' %}?v=20261215-4">
 {% endblock %}
 
 {% block title %}Dashboard Principal — SIGECAP{% endblock %}
-{% block page_title %}Panel de Control y Analíticas{% endblock %}
-{% block page_subtitle %}Monitoreo del Plan Operativo de Formación Docente y Administrativa{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+{% block page_subtitle %}Cifras de las capacitaciones registradas.{% endblock %}
 
 {% block header_buttons %}
-<a href="{% url 'capacitaciones:sistema_gestion' %}" class="btn btn-primary">
-    <span class="material-symbols-outlined">analytics</span>
-    <span>Consola PIF · UGB</span>
-</a>
+<a href="{% url 'capacitaciones:sistema_gestion' %}" class="btn btn-primary">Abrir PIF</a>
 {% endblock %}
 
 {% block content %}
-<!-- Grid de 5 KPIs Principales (Material 3 Cards) -->
-<div class="kpi-grid">
-    <div class="kpi-card">
-        <div class="kpi-icon-box kpi-icon-blue">
-            <span class="material-symbols-outlined">event_available</span>
+<div class="pila tablero">
+    <div class="cifras">
+        <div class="c-azul">Capacitaciones<b>{{ total_capacitaciones }}</b><small>registradas</small></div>
+        <div class="c-morado">Docentes formados<b>{{ total_docentes }}</b><small>de {{ total_personal }} docente{{ total_personal|pluralize }}</small></div>
+        <div class="c-turquesa">Inscripciones<b>{{ total_participantes }}</b><small>{{ total_aprobados }} aprobada{{ total_aprobados|pluralize }}</small></div>
+        <div class="c-verde">Horas acreditadas<b>{{ total_horas_acreditadas }}</b><small>sumando a todos</small></div>
+        <div class="c-naranja">Satisfacción
+            {% if total_encuestas %}<b>{{ satisfaccion_promedio|floatformat:1 }} de 5</b><small>{{ total_encuestas }} encuesta{{ total_encuestas|pluralize }}</small>
+            {% else %}<b>—</b><small>Sin datos disponibles</small>{% endif %}
         </div>
-        <div class="kpi-info">
-            <h4>Capacitaciones</h4>
-            <div class="kpi-value">{{ total_capacitaciones }}</div>
-            <div class="kpi-trend">
-                <span class="material-symbols-outlined" style="font-size: 14px;">check_circle</span>
-                <span>Eventos registrados</span>
-            </div>
-        </div>
+        {% if puede_ver_montos %}
+        <div class="c-rosa">Total invertido<b>{{ presupuesto_ejecutado|usd }}</b><small>todas las capacitaciones</small></div>
+        {% endif %}
     </div>
 
-    <div class="kpi-card">
-        <div class="kpi-icon-box kpi-icon-green">
-            <span class="material-symbols-outlined">school</span>
-        </div>
-        <div class="kpi-info">
-            <h4>Docentes Formados</h4>
-            <div class="kpi-value">{{ total_docentes }}</div>
-            <div class="kpi-trend">
-                <span class="material-symbols-outlined" style="font-size: 14px;">trending_up</span>
-                <span>Personal con aprobación</span>
-            </div>
-        </div>
-    </div>
-
-    <div class="kpi-card">
-        <div class="kpi-icon-box kpi-icon-purple">
-            <span class="material-symbols-outlined">groups</span>
-        </div>
-        <div class="kpi-info">
-            <h4>Inscripciones</h4>
-            <div class="kpi-value">{{ total_participantes }}</div>
-            <div class="kpi-trend">
-                <span class="material-symbols-outlined" style="font-size: 14px;">verified</span>
-                <span>{{ total_aprobados }} Aprobadas</span>
-            </div>
-        </div>
-    </div>
-
-    <div class="kpi-card">
-        <div class="kpi-icon-box kpi-icon-amber">
-            <span class="material-symbols-outlined">schedule</span>
-        </div>
-        <div class="kpi-info">
-            <h4>Horas acreditadas</h4>
-            <div class="kpi-value">{{ total_horas_acreditadas }}h</div>
-            <div class="kpi-trend">
-                <span class="material-symbols-outlined" style="font-size: 14px;">history_edu</span>
-                <span>{{ total_horas }} h programadas en cursos en curso y finalizados · {{ total_horas_completadas }} h completadas registradas</span>
-            </div>
-        </div>
-    </div>
-
-    {% if puede_ver_montos %}
-    <div class="kpi-card">
-        <div class="kpi-icon-box kpi-icon-cyan">
-            <span class="material-symbols-outlined">payments</span>
-        </div>
-        <div class="kpi-info">
-            <h4>Total Invertido</h4>
-            <div class="kpi-value">{{ presupuesto_ejecutado|usd }}</div>
-            <div class="kpi-trend">
-                <span class="material-symbols-outlined" style="font-size: 14px;">account_balance</span>
-                <span>Inversión institucional</span>
-            </div>
-        </div>
-    </div>
-    {% endif %}
-
-    <div class="kpi-card">
-        <div class="kpi-icon-box" style="background-color: #fef3c7; color: #b45309;">
-            <span class="material-symbols-outlined">star</span>
-        </div>
-        <div class="kpi-info">
-            <h4>Satisfacción</h4>
-            {% if total_encuestas %}
-            <div class="kpi-value" style="color: #b45309;">{{ satisfaccion_promedio|floatformat:1 }} <small style="font-size: 14px;">/ 5</small></div>
-            <div class="kpi-trend">
-                <span class="material-symbols-outlined" style="font-size: 14px;">sentiment_very_satisfied</span>
-                <span>{{ pct_satisfaccion|floatformat:1 }}% del puntaje máximo · {{ total_encuestas }} encuestas</span>
-            </div>
-            {% else %}
-            <div style="color: var(--text-muted); margin-top: 8px;">Sin datos disponibles</div>
-            {% endif %}
-        </div>
-    </div>
-</div>
-
-<!-- Sección de Gráficos y Visualizaciones -->
-<div class="dashboard-charts">
-    <!-- Gráfico de Tendencia Mensual -->
-    <div class="card" style="margin-bottom: 0;">
-        <div class="card-header">
-            <div class="card-title">
-                <span class="material-symbols-outlined" style="color: var(--color-secondary);">monitoring</span>
-                <span>Tendencia de Participación y Formaciones</span>
-            </div>
-            <span style="font-size: 12px; color: var(--text-muted);">Año calendario {{ trend_year }} · por mes de inicio</span>
-        </div>
-        <div style="height: 260px; position: relative;">
+    <div class="tablero-graficos">
+        <section class="card" aria-labelledby="actividad-titulo" data-actividad data-serie="formaciones">
+            <h2 id="actividad-titulo">Actividad por mes, {{ trend_year }}</h2>
             {% if has_trend_data %}
-            <canvas id="trendChart" aria-label="Participaciones con asistencia y formaciones por mes" role="img"></canvas>
-            {% else %}
-            <div class="dashboard-empty">Sin datos disponibles</div>
-            {% endif %}
-        </div>
-    </div>
-
-    <!-- Gráfico de Distribución por Eje / Área -->
-    <div class="card" style="margin-bottom: 0;">
-        <div class="card-header">
-            <div class="card-title">
-                <span class="material-symbols-outlined" style="color: var(--color-primary);">pie_chart</span>
-                <span>Distribución por Áreas</span>
+            <div class="opciones" role="group" aria-label="Qué contar">
+                <button type="button" data-ver-serie="formaciones" aria-pressed="true">Capacitaciones</button>
+                <button type="button" data-ver-serie="participaciones" aria-pressed="false">Participantes</button>
             </div>
-        </div>
-        <div style="height: 260px; position: relative; display: flex; align-items: center; justify-content: center;">
-            {% if area_values %}
-            <canvas id="areaChart" aria-label="Capacitaciones registradas por área" role="img"></canvas>
-            {% else %}
-            <div class="dashboard-empty">Sin datos disponibles</div>
-            {% endif %}
-        </div>
-    </div>
-</div>
-
-<!-- Tabla de Capacitaciones Recientes (Estilo Google Stitch) -->
-<div class="card">
-    <div class="card-header">
-        <div class="card-title">
-            <span class="material-symbols-outlined" style="color: var(--color-secondary);">event_note</span>
-            <span>Capacitaciones Recientes y en Curso</span>
-        </div>
-        <a href="{% url 'capacitaciones:lista' %}" class="btn btn-outline" style="font-size: 12px; padding: 6px 14px;">
-            <span>Ver Listado Completo</span>
-            <span class="material-symbols-outlined" style="font-size: 16px;">arrow_forward</span>
-        </a>
-    </div>
-
-    <div class="table-responsive">
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th>Código</th>
-                    <th>Nombre de la Capacitación</th>
-                    <th>Área de Formación</th>
-                    <th>Tipo / Modalidad</th>
-                    <th>Duración</th>
-                    <th>Fechas</th>
-                    <th>Estado</th>
-                    <th>Acción</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for cap in capacitaciones_recientes %}
-                <tr>
-                    <td>
-                        <strong style="color: var(--color-primary); font-size: 12px;">{{ cap.codigo }}</strong>
-                    </td>
-                    <td>
-                        <div style="font-weight: 600; color: var(--text-primary);">{{ cap.nombre }}</div>
-                        <small style="color: var(--text-muted);">{{ cap.proveedor.nombre|default:"Sin proveedor registrado" }}</small>
-                    </td>
-                    <td>
-                        <span style="font-size: 12px; background: #e0e7ff; color: #1e3a8a; padding: 3px 8px; border-radius: 4px; font-weight: 500;">
-                            {{ cap.area_formacion.nombre }}
-                        </span>
-                    </td>
-                    <td>{{ cap.tipo_modalidad.tipo }} ({{ cap.tipo_modalidad.modalidad }})</td>
-                    <td><strong>{{ cap.horas_duracion }} hrs</strong></td>
-                    <td>{{ cap.fecha_inicio|date:"d/M" }} - {{ cap.fecha_fin|date:"d/M/Y" }}</td>
-                    <td>
-                        <span class="badge 
-                            {% if cap.estado == 'En Curso' %}badge-en-curso
-                            {% elif cap.estado == 'Finalizada' %}badge-finalizada
-                            {% elif cap.estado == 'Planificada' %}badge-planificada
-                            {% else %}badge-cancelada{% endif %}">
-                            {{ cap.estado }}
-                        </span>
-                    </td>
-                    <td>
-                        <a href="{% url 'capacitaciones:detalle' cap.id %}" class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;">
-                            <span class="material-symbols-outlined" style="font-size: 14px;">visibility</span>
-                            <span>Detalle</span>
-                        </a>
-                    </td>
-                </tr>
-                {% empty %}
-                <tr>
-                    <td colspan="8" style="text-align: center; padding: 36px; color: var(--text-muted);">
-                        <span class="material-symbols-outlined" style="font-size: 40px; margin-bottom: 8px; color: #cbd5e1;">inbox</span>
-                        <p style="font-weight: 500;">No hay capacitaciones registradas todavía.</p>
-                        {% if perms.capacitaciones.add_capacitacion %}
-                        <a href="{% url 'capacitaciones:crear' %}" class="btn btn-primary" style="margin-top: 12px;">
-                            <span class="material-symbols-outlined">add</span>
-                            <span>Registrar Primera Capacitación</span>
-                        </a>
-                        {% endif %}
-                    </td>
-                </tr>
+            <div class="meses">
+                {% for mes in meses %}
+                <div class="mes" title="{{ mes.nombre }}: {{ mes.formaciones }} capacitaci{{ mes.formaciones|pluralize:'ón,ones' }} y {{ mes.participaciones }} participante{{ mes.participaciones|pluralize }}">
+                    <span class="mes-barra" data-serie-de="formaciones">{% if mes.formaciones %}<em>{{ mes.formaciones }}</em><i style="height: {{ mes.alto_f }}%"></i>{% endif %}</span>
+                    <span class="mes-barra" data-serie-de="participaciones" hidden>{% if mes.participaciones %}<em>{{ mes.participaciones }}</em><i style="height: {{ mes.alto_p }}%"></i>{% endif %}</span>
+                    <small>{{ mes.corto }}</small>
+                </div>
                 {% endfor %}
-            </tbody>
-        </table>
+            </div>
+            <p class="nota-lista">Cuenta las capacitaciones en curso o finalizadas por el mes en que empezaron, y los participantes que asistieron o aprobaron.</p>
+            <details>
+                <summary>Ver como tabla</summary>
+                <table class="data-table">
+                    <thead><tr><th scope="col">Mes</th><th scope="col">Capacitaciones</th><th scope="col">Participantes</th></tr></thead>
+                    <tbody>{% for mes in meses %}<tr><td>{{ mes.nombre }}</td><td>{{ mes.formaciones }}</td><td>{{ mes.participaciones }}</td></tr>{% endfor %}</tbody>
+                </table>
+            </details>
+            {% else %}
+            <p class="tablero-vacio">Sin datos disponibles</p>
+            {% endif %}
+        </section>
+
+        <section class="card" aria-labelledby="areas-titulo">
+            <h2 id="areas-titulo">Capacitaciones por área</h2>
+            {% for area in areas_barras %}
+            <div class="area">
+                <div class="renglon"><span>{{ area.nombre }}</span><strong>{{ area.total }}</strong></div>
+                <div class="barra-avance c-azul"><i style="width: {{ area.ancho }}%"></i></div>
+            </div>
+            {% empty %}
+            <p class="tablero-vacio">Sin datos disponibles</p>
+            {% endfor %}
+        </section>
     </div>
+
+    <section aria-labelledby="recientes-titulo">
+        <div class="renglon recientes-cabecera">
+            <h2 id="recientes-titulo">Capacitaciones recientes</h2>
+            <a href="{% url 'capacitaciones:lista' %}" class="btn btn-outline btn-sm">Ver todas</a>
+        </div>
+        <div class="lista-filas">
+            {% for cap in capacitaciones_recientes %}
+            <a class="fila" href="{% url 'capacitaciones:detalle' cap.id %}">
+                <span><strong>{{ cap.nombre }}</strong><small>{{ cap.fecha_inicio|date:"j \d\e F \d\e Y" }} · {{ cap.horas_duracion }} horas · {{ cap.area_formacion.nombre }}</small></span>
+                <span class="etiqueta {% if cap.estado == 'En Curso' %}c-azul{% elif cap.estado == 'Finalizada' %}c-verde{% elif cap.estado == 'Planificada' %}c-morado{% else %}c-rosa{% endif %}">{{ cap.estado }}</span>
+            </a>
+            {% empty %}
+            <p class="fila">No hay capacitaciones registradas todavía.{% if perms.capacitaciones.add_capacitacion %} <a href="{% url 'capacitaciones:crear' %}">Registrar la primera</a>{% endif %}</p>
+            {% endfor %}
+        </div>
+    </section>
 </div>
 {% endblock %}
 
@@ -239,5 +97,5 @@
 {{ trend_labels|json_script:"dashboard-trend-labels" }}
 {{ trend_participaciones|json_script:"dashboard-trend-participaciones" }}
 {{ trend_formaciones|json_script:"dashboard-trend-formaciones" }}
-<script src="{% static 'js/dashboard.js' %}" defer></script>
+<script src="{% static 'js/dashboard.js' %}?v=20261215-1" defer></script>
 {% endblock %}

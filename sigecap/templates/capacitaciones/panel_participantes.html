@@ -12,24 +12,26 @@
         <div class="pp-metric-approved"><span class="pp-icon" aria-hidden="true">◷</span><dt>Horas acreditadas</dt><dd>{{ horas_acreditadas_curso }} <small>h</small></dd></div>
     </dl>
     {% if puede_inscribir %}
-    <form class="pp-enrollment" method="post" action="{% url 'capacitaciones:inscribir' capacitacion.pk %}" data-panel-post>
-        {% csrf_token %}
-        <label data-enhanced hidden>Buscar en el padrón
-            <input class="form-control" type="search" data-registry-search placeholder="Nombre o código">
-        </label>
-        <label>Docente o administrativo
-            <select class="form-control" name="persona_id" required>
-                <option value="">Selecciona del padrón</option>
-                {% for p in personas_disponibles %}
-                <option value="{{ p.pk }}">{{ p.nombre_completo }} · {{ p.codigo_empleado }} · {{ p.tipo_personal }}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <label>Calificación <small>(opcional)</small>
-            <input class="form-control" type="number" name="calificacion" min="0" max="100" step="0.01" placeholder="0–100">
-        </label>
-        <button type="submit" class="btn btn-primary"><span class="pp-icon" aria-hidden="true">＋</span>Inscribir participante</button>
-    </form>
+    <div class="pp-enrollment pp-agregar">
+        <form class="pp-agregar-busqueda" method="get" action="{% url 'capacitaciones:detalle' capacitacion.pk %}#participantes-panel" role="search" data-docente-search-form>
+            <label>Buscar docente para agregar
+                <input class="form-control" id="buscar-docente" type="search" name="docente" value="{{ busqueda_docente }}" maxlength="100" autocomplete="off"
+                       placeholder="Nombre, apellido o código" data-docente-search
+                       data-url="{% url 'capacitaciones:buscar_docentes' capacitacion.pk %}" aria-controls="pp-resultados-docentes">
+            </label>
+            <button type="submit" class="btn btn-outline">Buscar</button>
+        </form>
+        <form method="post" action="{% url 'capacitaciones:inscribir' capacitacion.pk %}" data-panel-post>
+            {% csrf_token %}
+            <div id="pp-resultados-docentes" aria-live="polite">{% include 'capacitaciones/_resultados_docentes.html' %}</div>
+            <details class="pp-agregar-nota">
+                <summary>Agregar con calificación</summary>
+                <label>Calificación <small>(opcional)</small>
+                    <input class="form-control" type="number" name="calificacion" min="0" max="100" step="0.01" placeholder="0–100">
+                </label>
+            </details>
+        </form>
+    </div>
     {% endif %}
     <div class="pp-filters" data-enhanced hidden>
         <label>Buscar participantes <input type="search" class="form-control" data-filter="query" placeholder="Nombre o código"></label>
@@ -87,14 +89,15 @@
                             <p class="pp-identity">{{ part.persona.codigo_empleado }} · {{ part.persona.facultad.nombre|default:"Sin facultad asignada" }}</p>
                             <dl class="pp-detail-data">
                                 <div><dt>Inscripción</dt><dd>{{ part.fecha_inscripcion|date:"d/m/Y" }}</dd></div>
-                                <div><dt>Asistencia</dt><dd>{{ part.get_estado_asistencia_display }}</dd></div>
-                                <div><dt>Calificación</dt><dd>{{ part.calificacion|default_if_none:"Sin registrar" }}</dd></div>
                                 <div><dt>Programadas</dt><dd>{{ capacitacion.horas_duracion }} h</dd></div>
+                                <div><dt>Resultado</dt><dd>{% if part.horas_reconocidas %}Aprobó{% elif part.estado_revision == 'rechazado' %}No aprobó{% else %}{{ part.estado_horas }}{% endif %}</dd></div>
+                                {% if not puede_revisar_horas or part.estado_asistencia == 'Cancelado' %}
+                                <div><dt>Nota</dt><dd>{{ part.calificacion|default_if_none:"Sin registrar" }}</dd></div>
                                 <div><dt>Completadas</dt><dd>{{ part.horas_completadas|default_if_none:"Sin registrar" }}</dd></div>
                                 <div><dt>Acreditadas</dt><dd>{{ part.horas_reconocidas }} h</dd></div>
-                                <div><dt>Acreditación</dt><dd>{{ part.estado_horas }}</dd></div>
-                                {% if part.estado_revision == 'aprobado' %}
-                                <div><dt>Aprobación</dt><dd>{{ part.revision_en|date:"d/m/Y H:i" }} · {{ part.revision_por.get_username|default:"—" }}</dd></div>
+                                {% endif %}
+                                {% if part.estado_revision == 'aprobado' or part.estado_revision == 'rechazado' %}
+                                <div><dt>Revisado</dt><dd>{{ part.revision_en|date:"d/m/Y H:i" }} · {{ part.revision_por.get_username|default:"—" }}</dd></div>
                                 {% endif %}
                             </dl>
                             {% if part.observaciones %}<p><strong>Observaciones</strong><br>{{ part.observaciones }}</p>{% endif %}
@@ -102,15 +105,20 @@
                             {% if puede_revisar_horas and part.estado_asistencia != 'Cancelado' %}
                             {% include 'capacitaciones/form_revision_horas.html' %}
                             {% endif %}
-                            {% if puede_ver_historial_horas %}
-                            <p><a class="btn btn-outline btn-sm" data-history href="{% url 'capacitaciones:historial_horas' capacitacion.pk part.pk %}">Historial de decisiones</a></p>
-                            <div data-history-content aria-live="polite"></div>
-                            {% endif %}
-                            {% if perms.capacitaciones.change_capacitacion and part.puede_retirarse %}
-                            <form method="post" action="{% url 'capacitaciones:eliminar_participante' capacitacion.pk part.pk %}" data-panel-post data-withdraw>
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-outline btn-sm">Retirar participante</button>
-                            </form>
+                            {% if puede_ver_historial_horas or perms.capacitaciones.change_capacitacion and part.puede_retirarse %}
+                            <details class="pp-mas">
+                                <summary>Más opciones</summary>
+                                {% if puede_ver_historial_horas %}
+                                <p><a class="btn btn-outline btn-sm" data-history href="{% url 'capacitaciones:historial_horas' capacitacion.pk part.pk %}">Historial de cambios</a></p>
+                                <div data-history-content aria-live="polite"></div>
+                                {% endif %}
+                                {% if perms.capacitaciones.change_capacitacion and part.puede_retirarse %}
+                                <form method="post" action="{% url 'capacitaciones:eliminar_participante' capacitacion.pk part.pk %}" data-panel-post data-withdraw>
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-outline btn-sm">Retirar participante</button>
+                                </form>
+                                {% endif %}
+                            </details>
                             {% endif %}
                         </div>
                     </details>

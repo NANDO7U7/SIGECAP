@@ -12,6 +12,7 @@ class PersonaAdmin(admin.ModelAdmin):
     list_filter = ('tipo_personal', 'tipo_contrato', 'grado_academico', 'facultad', 'activo')
     search_fields = ('codigo_empleado', 'documento_identidad', 'nombres', 'apellidos', 'email_institucional')
     ordering = ('apellidos', 'nombres')
+    readonly_fields = ('activo',)  # se cambia en la ficha, que guarda el historial
     inlines = [MatriculaMatrizInline]
 
 @admin.register(CompetenciaMatriz)

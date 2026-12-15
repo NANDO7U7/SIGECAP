@@ -13,6 +13,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum, Avg
 from django.http import HttpResponse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 from django.conf import settings
 from django.core import signing
 
@@ -22,9 +23,10 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable, KeepTogether
 from reportlab.lib.units import inch
 
+from .formacion import cambiar_formacion, fin_de_formacion
 from .registro import registrar_persona, siguiente_codigo
 from .forms import PersonaForm
-from .models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
+from .models import CambioFormacion, Persona, CompetenciaMatriz, MatriculaMatrizDocente
 from apps.catalogos.models import Facultad
 from apps.core.consultas import contar, sumar
 from apps.core.filtros import filtros_por_id
@@ -62,6 +64,8 @@ def lista_personas(request):
         personas = personas.filter(tipo_personal=tipo_filtro)
     if facultad_filtro:
         personas = personas.filter(facultad_id=facultad_filtro)
+    terminaron = request.GET.get('estado') == 'terminaron'
+    personas = personas.filter(activo=not terminaron)
 
     facultades = Facultad.objects.filter(activo=True)
 
@@ -73,6 +77,8 @@ def lista_personas(request):
         'facultades': facultades,
         'query': query,
         'tipo_filtro': tipo_filtro,
+        'terminaron': terminaron,
+        'tipos_personal': Persona.TIPO_PERSONAL,
         'facultad_filtro': facultad_filtro,
     }
     return render(request, 'personas/lista.html', context)
@@ -396,7 +402,9 @@ def crear_persona(request):
     next_code = siguiente_codigo() if request.method != 'POST' else form['codigo_empleado'].value()
 
     form.initial['codigo_empleado'] = next_code
-    form.initial['grado_academico'] = 'Maestría'
+    if request.method != 'POST':
+        # Se eligen a propósito: un valor puesto de antemano se guardaba sin que nadie lo revisara.
+        form.initial['grado_academico'] = form.initial['sexo'] = ''
 
     context = {
         'form': form,
@@ -486,8 +494,33 @@ def ficha_persona(request, pk):
         'total_horas': total_horas,
         'total_aprobados': total_aprobados,
         'total_en_curso': total_en_curso,
+        'cambios_formacion': persona.cambios_formacion.select_related('usuario'),
+        'fin_formacion': fin_de_formacion(persona),
+        # Suspender es una baja: exige el permiso de eliminar, que tiene el Administrador y no el Coordinador.
+        'puede_cambiar_formacion': request.user.has_perm('personas.delete_persona'),
     }
     return render(request, 'personas/ficha.html', context)
+
+
+@require_POST
+@permission_required('personas.delete_persona', raise_exception=True)
+def cambiar_formacion_view(request, pk):
+    """Marca que la persona terminó la formación (queda suspendida) o que regresó."""
+    from apps.core.views import registrar_log
+
+    persona = get_object_or_404(Persona, pk=pk)
+    tipo = request.POST.get('tipo')
+    if tipo not in (CambioFormacion.FIN, CambioFormacion.REGRESO):
+        messages.error(request, 'No se pudo guardar el cambio. Inténtalo de nuevo.')
+        return redirect('personas:ficha', pk=pk)
+    termina = tipo == CambioFormacion.FIN
+    if cambiar_formacion(persona.pk, tipo, request.user):
+        registrar_log(request, 'UPDATE', 'personas', pk, {'nombre': persona.nombre_completo, 'formacion': tipo})
+        messages.success(request, f'{persona.nombre_completo} quedó suspendido. Su historial se conserva.' if termina
+                         else f'{persona.nombre_completo} vuelve a estar activo.')
+    else:
+        messages.error(request, f'{persona.nombre_completo} ya estaba {"suspendido" if termina else "activo"}.')
+    return redirect('personas:ficha', pk=pk)
 
 
 @permission_required('personas.view_matriculamatrizdocente', raise_exception=True)
@@ -499,7 +532,7 @@ def matriz_docente_view(request):
     contrato_filtro = request.GET.get('contrato', '')
     query = request.GET.get('q', '')
 
-    docentes = Persona.objects.filter(tipo_personal__in=['Docente', 'Ambos']).select_related('facultad')
+    docentes = Persona.objects.filter(activo=True, tipo_personal__in=['Docente', 'Ambos']).select_related('facultad')
 
     if query:
         docentes = docentes.filter(
@@ -597,6 +630,8 @@ def _datos_matricula(post):
         persona = competencia = None
     if persona is None or competencia is None:
         raise ValidationError('El docente o la competencia no existen.')
+    if not persona.activo:
+        raise ValidationError(f'{persona.nombre_completo} terminó la formación: reactívalo en su ficha para cambiar su avance.')
     # Un campo que el formulario no envía no se toca (en un alta queda el valor del modelo): la
     # Matriz manda solo lo que el usuario cambió, y así no pisa lo que otra persona corrigió.
     cambios = {}

@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+
+{% block title %}Más opciones — SIGECAP{% endblock %}
+{% block page_title %}Más opciones{% endblock %}
+{% block page_subtitle %}{% endblock %}
+
+{% block content %}
+{% if opciones %}
+<div class="tareas">{% for tarea in opciones %}{% include 'includes/tarea.html' %}{% endfor %}</div>
+{% endif %}
+{% if administracion %}
+<section class="grupo-tareas" aria-labelledby="administracion-titulo">
+    <h2 id="administracion-titulo">Administración</h2>
+    <div class="tareas">{% for tarea in administracion %}{% include 'includes/tarea.html' %}{% endfor %}</div>
+</section>
+{% endif %}
+{% if not opciones and not administracion %}<p class="card">No hay más opciones para tu cuenta.</p>{% endif %}
+{% endblock %}

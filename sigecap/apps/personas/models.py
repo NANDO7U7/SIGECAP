@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from apps.catalogos.models import Facultad
@@ -108,6 +109,26 @@ class Persona(models.Model):
 
     def __str__(self):
         return f"{self.nombre_completo} ({self.codigo_empleado}) - {self.tipo_personal}"
+
+
+class CambioFormacion(models.Model):
+    """Cada vez que una persona terminó la formación o regresó. Nunca se borra ni se corrige."""
+    FIN, REGRESO = 'Terminó', 'Regresó'
+
+    persona = models.ForeignKey(Persona, on_delete=models.CASCADE, related_name='cambios_formacion')
+    tipo = models.CharField(max_length=10, choices=[(FIN, 'Terminó la formación'), (REGRESO, 'Regresó')])
+    fecha = models.DateField(default=timezone.localdate)
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        db_table = 'cambios_formacion'
+        verbose_name = 'Cambio de formación'
+        verbose_name_plural = 'Cambios de formación'
+        default_permissions = ()  # se registra desde la ficha del docente
+        ordering = ['-id']
+
+    def __str__(self):
+        return f'{self.persona.nombre_completo}: {self.get_tipo_display()} ({self.fecha})'
 
 
 class CompetenciaMatriz(models.Model):

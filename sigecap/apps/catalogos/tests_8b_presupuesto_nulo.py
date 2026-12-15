@@ -36,8 +36,17 @@ class MigracionPresupuestoNoRegistradoTests(TransactionTestCase):
     def foto(modelo):
         return {fila['codigo']: fila for fila in modelo.objects.values()}
 
+    @staticmethod
+    def modelo_aplicado(app_label, nombre):
+        """Modelo con el esquema de las migraciones aplicadas en este momento.
+
+        Revertir catalogos también revierte las migraciones de capacitaciones que dependen de ella:
+        el modelo actual podría tener columnas que la tabla aún no tiene.
+        """
+        loader = MigrationExecutor(connection).loader
+        return loader.project_state(list(loader.applied_migrations)).apps.get_model(app_label, nombre)
+
     def test_aplicar_revertir_y_reaplicar(self):
-        from apps.capacitaciones.models import Capacitacion
         from apps.core.fabricas_pruebas import crear_catalogos
         catalogos = crear_catalogos()
 
@@ -47,9 +56,10 @@ class MigracionPresupuestoNoRegistradoTests(TransactionTestCase):
                                   fuente_financiamiento='Fondo' if n else None, activo=bool(n))
 
         def vincular(codigo, proyecto_id):
+            Capacitacion = self.modelo_aplicado('capacitaciones', 'Capacitacion')
             return Capacitacion.objects.create(
-                codigo=codigo, nombre=codigo, area_formacion=catalogos['area'],
-                tipo_modalidad=catalogos['modalidad'], proyecto_id=proyecto_id, horas_duracion=8,
+                codigo=codigo, nombre=codigo, area_formacion_id=catalogos['area'].pk,
+                tipo_modalidad_id=catalogos['modalidad'].pk, proyecto_id=proyecto_id, horas_duracion=8,
                 fecha_inicio=date(2026, 3, 1), fecha_fin=date(2026, 3, 1))
 
         cap = vincular('CAP-MIG-1', previo.objects.get(codigo='H-2000').pk)
