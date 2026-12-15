@@ -62,6 +62,23 @@ class BuscadorPortalDocenteTests(TestCase):
         self.assertContains(self.abrir(buscar='zzz'), 'No encontré ningún docente con «zzz»')
         self.assertContains(self.abrir(buscar='a'), 'Escribe al menos 2 letras')
 
+    def test_una_busqueda_sin_coincidencias_no_abre_a_otro_docente(self):
+        """Auditoría PR #12: antes se abría el primero del padrón, con su constancia."""
+        for buscar in ('DOC-9999', 'a'):
+            with self.subTest(buscar=buscar):
+                response = self.abrir(buscar=buscar)
+                self.assertIsNone(response.context['docente'])
+                self.assertNotContains(response, 'Descargar constancia')
+                self.assertNotContains(response, '/constancia-pdf/')
+                for persona in (self.ana, self.andres, self.termino):
+                    self.assertNotContains(response, persona.apellidos)
+
+    def test_varias_coincidencias_no_abren_a_ninguno_hasta_elegir(self):
+        response = self.abrir(buscar='gómez')
+        self.assertIsNone(response.context['docente'])
+        self.assertNotContains(response, 'Descargar constancia')
+        self.assertContains(response, 'Elige un docente de los resultados.')
+
     def test_limita_los_resultados(self):
         for n in range(MAX_RESULTADOS_BUSQUEDA + 1):
             crear_persona(self.catalogos, nombres='Repetido', apellidos=f'Muchos {n:02d}')
