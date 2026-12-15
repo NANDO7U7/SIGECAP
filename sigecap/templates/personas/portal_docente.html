@@ -2,7 +2,7 @@
 
 {% block title %}Portal del docente — SIGECAP{% endblock %}
 {% block page_title %}{% if docente %}{{ docente.nombre_completo }}{% else %}Portal del docente{% endif %}{% endblock %}
-{% block page_subtitle %}{% if docente %}{{ docente.cargo_actual|default:docente.get_tipo_personal_display }} · {{ docente.facultad.nombre|default:"Sin facultad" }}{% if docente.codigo_empleado %} · {{ docente.codigo_empleado }}{% endif %}{% else %}Todavía no hay docentes registrados.{% endif %}{% endblock %}
+{% block page_subtitle %}{% if docente %}{{ docente.cargo_actual|default:docente.get_tipo_personal_display }} · {{ docente.facultad.nombre|default:"Sin facultad" }}{% if docente.codigo_empleado %} · {{ docente.codigo_empleado }}{% endif %}{% elif busqueda %}Elige un docente de los resultados.{% else %}Todavía no hay docentes registrados.{% endif %}{% endblock %}
 
 {% block header_buttons %}
 {% if docente %}

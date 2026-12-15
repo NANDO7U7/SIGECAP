@@ -13,6 +13,7 @@ from .models import Capacitacion, Evidencia
 
 MAX_EVIDENCIA_BYTES = 10 * 1024 * 1024  # 10 MB
 MENSAJE_ERROR_NUMERICO = 'Las horas y el cupo deben ser números enteros.'
+CAMPOS_HORARIO = ('hora_inicio', 'frecuencia', 'horas_por_sesion')
 
 # Mapeo de extensión permitida -> (prefijo binario esperado, MIME verificado en servidor)
 FIRMAS_EVIDENCIA = {
@@ -96,16 +97,26 @@ class CapacitacionForm(forms.ModelForm):
 
         El horario se usa cuando el formulario lo envía (campo frecuencia). Los envíos que no lo
         traen, como los de otras pantallas o integraciones, siguen pidiendo la fecha de fin.
+
+        Una capacitación guardada sin horario (las históricas) lo tiene opcional: no se le pone uno
+        de antemano y, si se deja vacío, conserva su fecha de fin. Así corregir otro dato no
+        recalcula sus fechas.
         """
+        existente = instance is not None and not instance._state.adding
+        self.horario_opcional = existente and not instance.tiene_horario
         if 'frecuencia' not in self.fields:
             self.usa_horario = False
             return
-        self.usa_horario = not self.is_bound or 'usa_horario' in self.data or 'frecuencia' in self.data
+        if self.is_bound:
+            self.usa_horario = 'usa_horario' in self.data or 'frecuencia' in self.data
+            if self.horario_opcional and not any(self.data.get(campo) for campo in CAMPOS_HORARIO):
+                self.usa_horario = False
+        else:
+            self.usa_horario = not self.horario_opcional
         if not self.usa_horario:
             return
         self.fields['fecha_fin'].required = False
-        existente = instance is not None and not instance._state.adding
-        if not self.is_bound and not (existente and instance.tiene_horario):
+        if not self.is_bound and not existente:
             horas = int(self.initial.get('horas_duracion') or 8)
             for campo, valor in (
                 ('hora_inicio', time(8, 0)),

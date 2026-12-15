@@ -490,9 +490,15 @@ def usuario_crud_view(request, accion):
                 messages.error(request, "No puedes quitarte tu propio rol de superusuario.")
                 return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
 
+            # El formulario llega con el rol actual ya elegido. Volver a aplicarlo recalcularía is_staff
+            # y quitaría grupos de rol que se combinan (p. ej. Consulta financiera de un Coordinador),
+            # así que solo se aplica cuando cambia. Vacío también conserva el rol actual.
+            if rol == roles_usuario.rol_de(user):
+                rol = ''
+
             with transaction.atomic():
                 user.save()
-                if rol:  # vacío: se conserva el rol actual
+                if rol:
                     roles_usuario.aplicar_rol(user, rol)
             registrar_log(request, 'UPDATE', 'auth_user', user.id, {'username': user.username, 'rol': rol})
             messages.success(request, f"Usuario '{user.username}' actualizado correctamente.")

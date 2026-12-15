@@ -119,13 +119,13 @@ def portal_docente_view(request):
     persona_id = request.GET.get('docente')
     if persona_id:
         docente = get_object_or_404(Persona.objects.select_related('facultad'), pk=persona_id)
-    elif len(resultados) == 1:
-        docente = resultados[0]  # una sola coincidencia: se abre directo
+    elif busqueda:
+        # Una sola coincidencia se abre directo. Con ninguna o varias no se abre a nadie: mostrar al
+        # primero del padrón haría creer que es el docente buscado (y su constancia).
+        docente = resultados[0] if len(resultados) == 1 else None
     else:
-        docente = Persona.objects.filter(tipo_personal__in=TIPOS_DOCENTE).select_related('facultad').first()
-
-    if not docente:
-        docente = Persona.objects.first()
+        docente = (Persona.objects.filter(tipo_personal__in=TIPOS_DOCENTE).select_related('facultad').first()
+                   or Persona.objects.first())
 
     # Línea de tiempo cronológica de participaciones
     participaciones_timeline = []
