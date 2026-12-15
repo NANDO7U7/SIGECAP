@@ -250,6 +250,27 @@ class VistasHorarioTests(HorarioBase):
         self.assertTrue(cap.tiene_horario)
         self.assertEqual(cap.fecha_fin, date(2025, 3, 4))  # 8 horas de 4 en 4: lunes y martes
 
+    def test_una_historica_con_solo_la_frecuencia_se_edita_sin_horario(self):
+        """Auditoría de las correcciones: con solo «Semanal» guardado no dejaba guardar otro dato."""
+        cap = self.historica()
+        type(cap).objects.filter(pk=cap.pk).update(frecuencia=horario.SEMANAL, hora_inicio=time(8, 0))
+        cap.refresh_from_db()
+        self.assertFalse(cap.tiene_horario)
+        self.client.force_login(self.usuario)
+        pagina = self.client.get(reverse('capacitaciones:editar', args=[cap.pk]))
+        self.assertNotContains(pagina, 'value="Semanal" checked')
+        self.assertContains(pagina, '<input type="radio" name="frecuencia" value="" checked>')
+        self.assertContains(pagina, 'id="hora_inicio" name="hora_inicio" step="300" value=""')
+
+        # Lo que envía el navegador con «Sin horario» marcado (aunque quede una hora escrita).
+        respuesta = self.client.post(reverse('capacitaciones:editar', args=[cap.pk]),
+                                     self.datos_historica(frecuencia='', hora_inicio='09:00'))
+        self.assertEqual(respuesta.status_code, 302)
+        cap.refresh_from_db()
+        self.assertEqual(cap.nombre, 'Curso histórico corregido')
+        self.assertEqual(cap.fecha_fin, date(2025, 3, 5))
+        self.assertEqual((cap.hora_inicio, cap.frecuencia, cap.horas_por_sesion), (None, '', None))
+
     def test_editar_una_historica_con_horario_a_medias_lo_pide_completo(self):
         cap = self.historica()
         self.client.force_login(self.usuario)

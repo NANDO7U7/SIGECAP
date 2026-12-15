@@ -84,6 +84,12 @@
                     <span>{{ etiqueta }}</span>
                 </label>
                 {% endif %}{% endfor %}
+                {% if form.horario_opcional %}
+                <label style="display: flex; gap: 8px; align-items: center; font-weight: 500;">
+                    <input type="radio" name="frecuencia" value="" {% if not form.frecuencia.value %}checked{% endif %}>
+                    <span>Sin horario</span>
+                </label>
+                {% endif %}
             </div>
             {% include 'capacitaciones/_field_errors.html' with errors=form.frecuencia.errors %}
         </fieldset>

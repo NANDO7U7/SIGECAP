@@ -1,10 +1,16 @@
-"""Facultades UGB y áreas del PIF cargadas por defecto (migración catalogos/0003)."""
+"""Facultades UGB y áreas del PIF cargadas por defecto (migraciones catalogos/0003 y 0004)."""
 import importlib
+from io import BytesIO
 
 from django.apps import apps
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Permission, User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, TestCase
+from django.urls import reverse
+from openpyxl import Workbook
 
+from apps.capacitaciones.models import Capacitacion
+from apps.capacitaciones.services.excel_pif import ENCABEZADOS_REGISTRO
 from apps.capacitaciones.views import resolver_area_pif
 
 from .models import AreaFormacion, Facultad
@@ -61,3 +67,50 @@ class CatalogosPredeterminadosTests(TestCase):
         self.assertEqual(resolver_area_pif(request, 'Pedagogia').codigo, 'PIF-PED')
         self.assertEqual(resolver_area_pif(request, 'virtualidad y herramientas  tecnologicas').codigo, 'PIF-TEC')
         self.assertEqual(AreaFormacion.objects.count(), 7)
+
+
+carga_0004 = importlib.import_module('apps.catalogos.migrations.0004_facultades_ugb_con_la_regla_del_importador')
+
+
+class FacultadesConLaReglaDelImportadorTests(TestCase):
+    """Auditoría de las correcciones, punto 8: 0003 tomaba «Unidad de X» por «Facultad de X»."""
+
+    def cargar_todo(self):
+        cargar()
+        carga_0004.cargar_faltantes(apps, None)
+
+    def test_una_unidad_no_cuenta_como_la_facultad(self):
+        unidad = Facultad.objects.create(codigo='UCS', nombre='Unidad de Ciencias de la Salud')
+        self.cargar_todo()
+        oficial = Facultad.objects.get(nombre='Facultad de Ciencias de la Salud')
+        self.assertEqual(oficial.codigo, 'UGB-SAL')
+        unidad.refresh_from_db()
+        self.assertEqual(unidad.nombre, 'Unidad de Ciencias de la Salud')
+        self.assertEqual(Facultad.objects.count(), 8)
+
+    def test_la_corta_o_la_completa_ya_cuentan_y_repetir_no_crea_nada(self):
+        Facultad.objects.create(codigo='CS', nombre='ciencias de la SALUD')
+        Facultad.objects.create(codigo='FIA', nombre='FACULTAD DE INGENIERIA Y ARQUITECTURA')
+        self.cargar_todo()
+        carga_0004.cargar_faltantes(apps, None)
+        self.assertEqual(Facultad.objects.count(), 7)
+        self.assertFalse(Facultad.objects.filter(nombre='Facultad de Ciencias de la Salud').exists())
+
+    def test_el_excel_usa_la_facultad_cargada_sin_pedir_permiso_de_alta(self):
+        Facultad.objects.create(codigo='UCS', nombre='Unidad de Ciencias de la Salud')
+        self.cargar_todo()
+        usuario = User.objects.create_user('importa_ucs', is_staff=True)
+        usuario.user_permissions.add(*Permission.objects.filter(codename__in=[
+            'add_capacitacion', 'add_proveedor', 'add_tipomodalidad', 'add_areaformacion']))
+        datos = {0: 'Taller', 1: 'Proveedor', 4: 'Virtual', 5: 'Curso salud', 7: '2026-03-15', 9: 8,
+                 12: 'Facultad de Ciencias de la Salud', 14: 'Especialidad'}
+        wb, contenido = Workbook(), BytesIO()
+        wb.active.title = 'Registro'
+        wb.active.append(ENCABEZADOS_REGISTRO)
+        wb.active.append([datos.get(c) for c in range(len(ENCABEZADOS_REGISTRO))])
+        wb.save(contenido)
+        self.client.force_login(usuario)
+        response = self.client.post(reverse('capacitaciones:importar_excel_pif'),
+                                    {'excel_file': SimpleUploadedFile('p.xlsx', contenido.getvalue())})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(Capacitacion.objects.get(nombre='Curso salud').facultades.get().codigo, 'UGB-SAL')

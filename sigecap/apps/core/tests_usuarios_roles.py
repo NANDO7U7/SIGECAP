@@ -115,6 +115,40 @@ class UsuariosDesdeElPanelTests(TestCase):
         self.assertEqual(set(coordinador.groups.values_list('name', flat=True)),
                          {'Coordinador de capacitación', 'Consulta financiera'})
 
+    def test_un_formulario_viejo_no_restaura_el_rol_que_otro_cambio(self):
+        """Auditoría de las correcciones: el formulario abierto antes reenviaba el rol anterior."""
+        self.crear('cambiado', 'ADMINISTRADOR')
+        usuario = User.objects.get(username='cambiado')
+        url = reverse('core:usuario_crud', args=['editar'])
+        roles_usuario.aplicar_rol(usuario, 'CONSULTA')  # otro superusuario lo baja mientras tanto
+
+        # Sin tocar el selector: se guarda el correo y el rol sigue siendo el nuevo.
+        self.client.post(url, {'user_id': usuario.pk, 'email': 'nuevo@ugb.edu.sv', 'is_active': 'on',
+                               'rol': 'ADMINISTRADOR', 'rol_original': 'ADMINISTRADOR'})
+        usuario.refresh_from_db()
+        self.assertEqual(usuario.email, 'nuevo@ugb.edu.sv')
+        self.assertEqual(roles_usuario.rol_de(usuario), 'CONSULTA')
+        self.assertFalse(usuario.is_staff)
+
+        # Tocando el selector: no se guarda nada y se avisa.
+        response = self.client.post(url, {'user_id': usuario.pk, 'email': 'otro@ugb.edu.sv', 'is_active': 'on',
+                                          'rol': 'COORDINADOR', 'rol_original': 'ADMINISTRADOR'}, follow=True)
+        self.assertContains(response, 'cambió mientras lo editabas')
+        usuario.refresh_from_db()
+        self.assertEqual(usuario.email, 'nuevo@ugb.edu.sv')
+        self.assertEqual(roles_usuario.rol_de(usuario), 'CONSULTA')
+
+        # Con el formulario al día, el cambio de rol se aplica.
+        self.client.post(url, {'user_id': usuario.pk, 'is_active': 'on', 'rol': 'COORDINADOR',
+                               'rol_original': 'CONSULTA'})
+        usuario.refresh_from_db()
+        self.assertEqual(roles_usuario.rol_de(usuario), 'COORDINADOR')
+
+    def test_el_formulario_de_edicion_lleva_el_rol_original(self):
+        html = self.client.get(reverse('core:panel_administracion') + '?tab=usuarios').content.decode()
+        self.assertIn('name="rol_original" id="editUserRolOriginal"', html)
+        self.assertIn("getElementById('editUserRolOriginal').value = selectorRol.value", html)
+
     def test_no_puede_quitarse_su_propio_superusuario(self):
         self.client.post(reverse('core:usuario_crud', args=['editar']), {
             'user_id': self.superusuario.pk, 'is_active': 'on', 'rol': 'CONSULTA'})

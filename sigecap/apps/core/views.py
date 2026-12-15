@@ -493,7 +493,16 @@ def usuario_crud_view(request, accion):
             # El formulario llega con el rol actual ya elegido. Volver a aplicarlo recalcularía is_staff
             # y quitaría grupos de rol que se combinan (p. ej. Consulta financiera de un Coordinador),
             # así que solo se aplica cuando cambia. Vacío también conserva el rol actual.
-            if rol == roles_usuario.rol_de(user):
+            # `rol_original` es el rol que tenía al abrir el formulario: si no se tocó el selector, no
+            # se cambia aunque otro lo haya cambiado mientras tanto (si no, se restauraría el viejo).
+            # Si se tocó y el rol ya no es el de entonces, no se guarda nada: hay que volver a abrirlo.
+            rol_actual = roles_usuario.rol_de(user)
+            rol_original = request.POST.get('rol_original')
+            if rol_original is not None and rol and rol != rol_original and rol_original != rol_actual:
+                messages.error(request, f"El rol de '{user.username}' cambió mientras lo editabas. "
+                                        "Vuelve a abrirlo para ver el actual.")
+                return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
+            if rol == rol_actual or (rol_original is not None and rol == rol_original):
                 rol = ''
 
             with transaction.atomic():

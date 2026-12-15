@@ -136,3 +136,21 @@ class RevertirHistorialDeFormacionTests(TransactionTestCase):
 
         self.assertEqual((activos[suspendida.pk], activos[regreso.pk], activos[inactiva_antes.pk]),
                          (True, True, False))
+
+    def test_revertir_solo_0006_no_reactiva_a_nadie(self):
+        """Auditoría de las correcciones: volver a 0005 reactivaba aunque el historial siguiera."""
+        suspendida = crear_persona(crear_catalogos())
+        cambiar_formacion(suspendida.pk, FIN, None)
+
+        executor = MigrationExecutor(connection)
+        ultimas = executor.loader.graph.leaf_nodes()
+        try:
+            executor.migrate([('personas', '0005_cambio_formacion')])
+            en_0005 = Persona.objects.get(pk=suspendida.pk).activo
+        finally:
+            MigrationExecutor(connection).migrate(ultimas)
+
+        self.assertFalse(en_0005)
+        suspendida.refresh_from_db()
+        self.assertFalse(suspendida.activo)
+        self.assertEqual(suspendida.cambios_formacion.first().tipo, FIN)
