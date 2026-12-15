@@ -202,6 +202,64 @@ class VistasHorarioTests(HorarioBase):
         self.assertEqual(cap.fecha_fin, date(2026, 3, 11))
         self.assertEqual(cap.horas_por_sesion, 4)
 
+    def historica(self):
+        """Capacitación guardada antes del horario: 8 horas repartidas del lunes al miércoles."""
+        return self.capacitacion(
+            codigo='CAP-HOR-HIST', nombre='Curso histórico', horas_duracion=8,
+            fecha_inicio=date(2025, 3, 3), fecha_fin=date(2025, 3, 5),
+            hora_inicio=None, frecuencia='', horas_por_sesion=None,
+        )
+
+    def datos_historica(self, **extra):
+        # Lo que envía el navegador con el horario vacío (la frecuencia no marcada no se envía).
+        campos = dict(nombre='Curso histórico corregido', horas_duracion='8', fecha_inicio='2025-03-03',
+                      fecha_fin='2025-03-05', hora_inicio='', frecuencia=None, horas_por_sesion='')
+        return self.datos(**{**campos, **extra})
+
+    def test_editar_una_historica_sin_horario_no_le_pone_uno(self):
+        """Auditoría PR #9: antes se precargaba 08:00 semanal y al guardar se movía la fecha de fin."""
+        cap = self.historica()
+        form = CapacitacionForm(instance=cap)
+        self.assertTrue(form.horario_opcional)
+        self.assertEqual((form.initial['hora_inicio'], form.initial['frecuencia'], form.initial['horas_por_sesion']),
+                         (None, '', None))
+        self.client.force_login(self.usuario)
+        pagina = self.client.get(reverse('capacitaciones:editar', args=[cap.pk]))
+        self.assertContains(pagina, 'name="fecha_fin" value="2025-03-05"')
+        self.assertContains(pagina, 'id="hora_inicio" name="hora_inicio" step="300" value=""')
+        self.assertNotContains(pagina, 'name="horas_por_sesion" required')
+        self.assertNotContains(pagina, 'value="Semanal" checked')
+        self.assertNotContains(pagina, 'value="Diaria" checked')
+
+        respuesta = self.client.post(reverse('capacitaciones:editar', args=[cap.pk]), self.datos_historica())
+
+        self.assertEqual(respuesta.status_code, 302)
+        cap.refresh_from_db()
+        self.assertEqual(cap.nombre, 'Curso histórico corregido')
+        self.assertEqual((cap.fecha_inicio, cap.fecha_fin), (date(2025, 3, 3), date(2025, 3, 5)))
+        self.assertFalse(cap.tiene_horario)
+
+    def test_editar_una_historica_puede_agregarle_horario(self):
+        cap = self.historica()
+        self.client.force_login(self.usuario)
+        datos = self.datos_historica()
+        datos.update(hora_inicio='08:00', frecuencia=horario.DIARIA, horas_por_sesion='4')
+        respuesta = self.client.post(reverse('capacitaciones:editar', args=[cap.pk]), datos)
+        self.assertEqual(respuesta.status_code, 302)
+        cap.refresh_from_db()
+        self.assertTrue(cap.tiene_horario)
+        self.assertEqual(cap.fecha_fin, date(2025, 3, 4))  # 8 horas de 4 en 4: lunes y martes
+
+    def test_editar_una_historica_con_horario_a_medias_lo_pide_completo(self):
+        cap = self.historica()
+        self.client.force_login(self.usuario)
+        respuesta = self.client.post(reverse('capacitaciones:editar', args=[cap.pk]),
+                                     self.datos_historica(hora_inicio='08:00'))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn('Indique cuántas horas dura cada sesión.', respuesta.context['form'].errors['horas_por_sesion'])
+        cap.refresh_from_db()
+        self.assertEqual(cap.fecha_fin, date(2025, 3, 5))
+
     def test_ficha_muestra_el_horario(self):
         cap = self.capacitacion()
         self.client.force_login(self.lectora)

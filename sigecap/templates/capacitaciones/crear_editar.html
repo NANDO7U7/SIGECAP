@@ -58,7 +58,7 @@
 
         <div class="form-group">
             <label for="hora_inicio">Hora de inicio</label>
-            <input type="time" id="hora_inicio" name="hora_inicio" required step="300" value="{% if form.hora_inicio.value %}{% if form.is_bound %}{{ form.hora_inicio.value }}{% else %}{{ form.hora_inicio.value|time:'H:i' }}{% endif %}{% endif %}" class="form-control"{% if form.hora_inicio.errors %} aria-invalid="true"{% endif %}>
+            <input type="time" id="hora_inicio" name="hora_inicio"{% if not form.horario_opcional %} required{% endif %} step="300" value="{% if form.hora_inicio.value %}{% if form.is_bound %}{{ form.hora_inicio.value }}{% else %}{{ form.hora_inicio.value|time:'H:i' }}{% endif %}{% endif %}" class="form-control"{% if form.hora_inicio.errors %} aria-invalid="true"{% endif %}>
             {% include 'capacitaciones/_field_errors.html' with errors=form.hora_inicio.errors %}
         </div>
 
@@ -70,7 +70,7 @@
 
         <div class="form-group">
             <label for="horas_por_sesion">Horas por sesión</label>
-            <input type="number" id="horas_por_sesion" name="horas_por_sesion" required min="1" max="12" value="{{ form.horas_por_sesion.value|default_if_none:'' }}" class="form-control" list="horas-sesion-sugeridas"{% if form.horas_por_sesion.errors %} aria-invalid="true"{% endif %}>
+            <input type="number" id="horas_por_sesion" name="horas_por_sesion"{% if not form.horario_opcional %} required{% endif %} min="1" max="12" value="{{ form.horas_por_sesion.value|default_if_none:'' }}" class="form-control" list="horas-sesion-sugeridas"{% if form.horas_por_sesion.errors %} aria-invalid="true"{% endif %}>
             <datalist id="horas-sesion-sugeridas"><option value="8"><option value="4"><option value="2"></datalist>
             {% include 'capacitaciones/_field_errors.html' with errors=form.horas_por_sesion.errors %}
         </div>
@@ -80,7 +80,7 @@
             <div style="display: flex; gap: 20px; align-items: center; min-height: 44px;">
                 {% for valor, etiqueta in form.fields.frecuencia.choices %}{% if valor %}
                 <label style="display: flex; gap: 8px; align-items: center; font-weight: 500;">
-                    <input type="radio" name="frecuencia" value="{{ valor }}" {% if form.frecuencia.value == valor %}checked{% endif %} required>
+                    <input type="radio" name="frecuencia" value="{{ valor }}" {% if form.frecuencia.value == valor %}checked{% endif %}{% if not form.horario_opcional %} required{% endif %}>
                     <span>{{ etiqueta }}</span>
                 </label>
                 {% endif %}{% endfor %}
@@ -88,8 +88,16 @@
             {% include 'capacitaciones/_field_errors.html' with errors=form.frecuencia.errors %}
         </fieldset>
 
+        {% if form.horario_opcional %}
+        <div class="form-group">
+            <label for="fecha_fin">Fecha de fin</label>
+            <input type="date" id="fecha_fin" name="fecha_fin" value="{% if form.fecha_fin.value %}{% if form.is_bound %}{{ form.fecha_fin.value }}{% else %}{{ form.fecha_fin.value|date:'Y-m-d' }}{% endif %}{% endif %}" class="form-control"{% if form.fecha_fin.errors %} aria-invalid="true"{% endif %}>
+            <small>Esta capacitación se guardó sin horario. Déjalo vacío para conservar esta fecha, o complétalo para calcularla.</small>
+        </div>
+        {% endif %}
+
         <div class="form-group" style="grid-column: 1 / -1;">
-            <p id="resumen-horario" aria-live="polite" style="margin: 0; padding: 12px 14px; border-radius: var(--radius-md); background-color: #f1f5f9;">{% if capacitacion.tiene_horario and not form.is_bound %}Termina el {{ capacitacion.fecha_fin|date:'l j \d\e F \d\e Y' }}. {{ capacitacion.horario_texto }}.{% else %}La fecha en que termina se calcula con la fecha de inicio, las horas y cada cuánto hay sesión.{% endif %}</p>
+            <p id="resumen-horario" aria-live="polite"{% if form.horario_opcional %} data-sin-horario="Sin horario: se conserva la fecha de fin indicada."{% endif %} style="margin: 0; padding: 12px 14px; border-radius: var(--radius-md); background-color: #f1f5f9;">{% if form.horario_opcional and not form.is_bound %}Sin horario: se conserva la fecha de fin indicada.{% elif capacitacion.tiene_horario and not form.is_bound %}Termina el {{ capacitacion.fecha_fin|date:'l j \d\e F \d\e Y' }}. {{ capacitacion.horario_texto }}.{% else %}La fecha en que termina se calcula con la fecha de inicio, las horas y cada cuánto hay sesión.{% endif %}</p>
             {% include 'capacitaciones/_field_errors.html' with errors=form.fecha_fin.errors %}
         </div>
     </fieldset>
