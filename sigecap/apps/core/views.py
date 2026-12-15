@@ -19,6 +19,7 @@ from apps.costos.totales import total_invertido_institucional
 from apps.core.models import AuditLog
 from django.core.exceptions import PermissionDenied, ValidationError
 from .montos import validar_monto
+from . import roles_usuario
 from .permissions import (
     CATALOG_MODELS, CATALOG_ACTIONS, admin_panel_tabs, proyectos_sin_montos, puede_editar_montos,
     puede_ver_montos, visible_catalog, require_administrative_permission,
@@ -160,7 +161,11 @@ def panel_administracion_view(request):
     proveedores = visible_catalog(request.user, Proveedor).order_by('nombre')
     # Sin permiso de montos el presupuesto del proyecto no se consulta ni llega a la plantilla.
     proyectos = proyectos_sin_montos(visible_catalog(request.user, Proyecto), request.user).order_by('codigo')
-    usuarios = (User.objects.all() if allowed_tabs['usuarios'] else User.objects.none()).order_by('-is_superuser', 'username')
+    usuarios = list((User.objects.all() if allowed_tabs['usuarios'] else User.objects.none())
+                    .prefetch_related('groups').order_by('-is_superuser', 'username'))
+    for usuario in usuarios:
+        usuario.rol_web = roles_usuario.rol_de(usuario)
+        usuario.rol_texto, usuario.rol_color = roles_usuario.ETIQUETAS[usuario.rol_web]
     capacitaciones = Capacitacion.objects.select_related(
         'area_formacion', 'tipo_modalidad', 'proveedor'
     ).annotate(num_inscritos=Count('participaciones')).order_by('-fecha_inicio')
@@ -179,6 +184,7 @@ def panel_administracion_view(request):
         'proveedores': proveedores,
         'proyectos': proyectos,
         'usuarios': usuarios,
+        'opciones_rol': roles_usuario.opciones(),
         'capacitaciones': capacitaciones,
         'auditorias': auditorias,
         'puede_ver_montos': puede_ver_montos(request.user),
@@ -188,7 +194,7 @@ def panel_administracion_view(request):
         'total_modalidades': tipos_modalidad.count(),
         'total_proveedores': proveedores.count(),
         'total_proyectos': proyectos.count(),
-        'total_usuarios': usuarios.count(),
+        'total_usuarios': len(usuarios),
         'total_capacitaciones': capacitaciones.count(),
     }
     return render(request, 'administracion/panel.html', context)
@@ -431,7 +437,7 @@ def usuario_crud_view(request, accion):
             first_name = request.POST.get('first_name', '').strip()
             last_name = request.POST.get('last_name', '').strip()
             email = request.POST.get('email', '').strip()
-            rol = request.POST.get('rol', 'COORDINADOR')
+            rol = request.POST.get('rol', '')
 
             if not username or not password:
                 messages.error(request, "El nombre de usuario y la contraseña son obligatorios.")
@@ -441,19 +447,22 @@ def usuario_crud_view(request, accion):
                 messages.error(request, f"El usuario '{username}' ya existe.")
                 return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
 
-            is_super = (rol == 'ADMIN')
-            is_stf = (rol in ['ADMIN', 'UGB_PIF', 'COORDINADOR'])
+            if rol not in roles_usuario.ROLES:
+                messages.error(request, "Elige un rol para el usuario.")
+                return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
+
             validate_password(password, User(username=username, first_name=first_name, last_name=last_name, email=email))
 
-            user = User.objects.create_user(
-                username=username,
-                password=password,
-                first_name=first_name,
-                last_name=last_name,
-                email=email,
-                is_superuser=is_super,
-                is_staff=is_stf
-            )
+            with transaction.atomic():
+                user = User.objects.create_user(
+                    username=username,
+                    password=password,
+                    first_name=first_name,
+                    last_name=last_name,
+                    email=email,
+                )
+                # Sin los grupos el usuario entra pero no ve nada.
+                roles_usuario.aplicar_rol(user, rol)
             registrar_log(request, 'INSERT', 'auth_user', user.id, {'username': username, 'rol': rol})
             messages.success(request, f"Usuario '{username}' creado exitosamente con rol {rol}.")
 
@@ -465,12 +474,18 @@ def usuario_crud_view(request, accion):
             user.email = request.POST.get('email', user.email).strip()
             user.is_active = (request.POST.get('is_active') == 'on')
 
-            rol = request.POST.get('rol')
-            if rol:
-                user.is_superuser = (rol == 'ADMIN')
-                user.is_staff = (rol in ['ADMIN', 'UGB_PIF', 'COORDINADOR'])
+            rol = request.POST.get('rol', '')
+            if rol and rol not in roles_usuario.ROLES:
+                messages.error(request, "Ese rol no existe.")
+                return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
+            if rol and user.pk == request.user.pk and rol != 'ADMIN':
+                messages.error(request, "No puedes quitarte tu propio rol de superusuario.")
+                return redirect(f"{redirect('core:panel_administracion').url}?tab=usuarios")
 
-            user.save()
+            with transaction.atomic():
+                user.save()
+                if rol:  # vacío: se conserva el rol actual
+                    roles_usuario.aplicar_rol(user, rol)
             registrar_log(request, 'UPDATE', 'auth_user', user.id, {'username': user.username, 'rol': rol})
             messages.success(request, f"Usuario '{user.username}' actualizado correctamente.")
 
@@ -503,6 +518,8 @@ def usuario_crud_view(request, accion):
     except ValidationError as error:
         # validate_password: sus mensajes están pensados para el usuario.
         messages.error(request, ' '.join(error.messages))
+    except roles_usuario.RolInvalido as error:
+        messages.error(request, str(error))
     except IntegrityError:
         logger.warning('Operación de usuario %s rechazada por la base de datos.', accion, exc_info=True)
         messages.error(request, "No se pudo guardar el usuario: el nombre de usuario ya existe.")

@@ -197,18 +197,10 @@
                 <strong>{{ u.get_full_name|default:u.username }}</strong>
                 <small>{{ u.username }}{% if u.email %} · {{ u.email }}{% endif %} · Última vez: {{ u.last_login|date:"d/m/Y H:i"|default:"nunca" }}</small>
             </span>
-            {% if u.is_superuser or u.username == 'admin' %}
-            <span class="etiqueta c-azul">Administrador · cambia todo</span>
-            {% elif u.username == 'ugb_pif' %}
-            <span class="etiqueta c-turquesa">UGB PIF · cambia el PIF</span>
-            {% elif u.username == 'coordinador' %}
-            <span class="etiqueta c-naranja">Coordinador · revisa</span>
-            {% else %}
-            <span class="etiqueta c-morado">Consulta · solo ve</span>
-            {% endif %}
+            <span class="etiqueta {{ u.rol_color }}">{{ u.rol_texto }}</span>
             {% if not u.is_active %}<span class="etiqueta c-rosa">Bloqueado</span>{% endif %}
             <span class="fila-acciones">
-                <button type="button" class="btn btn-secondary btn-sm" onclick="openEditarUsuario('{{ u.id }}', '{{ u.username|escapejs }}', '{{ u.first_name|escapejs }}', '{{ u.last_name|escapejs }}', '{{ u.email|escapejs }}', '{% if u.is_superuser %}ADMIN{% elif u.username == 'ugb_pif' %}UGB_PIF{% elif u.username == 'coordinador' %}COORDINADOR{% else %}CONSULTA{% endif %}', {{ u.is_active|yesno:'true,false' }})">Editar</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="openEditarUsuario('{{ u.id }}', '{{ u.username|escapejs }}', '{{ u.first_name|escapejs }}', '{{ u.last_name|escapejs }}', '{{ u.email|escapejs }}', '{{ u.rol_web|escapejs }}', {{ u.is_active|yesno:'true,false' }})">Editar</button>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="openPasswordModal('{{ u.id }}', '{{ u.username|escapejs }}')">Contraseña</button>
                 {% if u.id != request.user.id %}
                 <button type="button" class="btn btn-outline-danger btn-sm" onclick="confirmarEliminarUsuario('{{ u.id }}', '{{ u.username|escapejs }}')" aria-label="Eliminar {{ u.username }}">Eliminar</button>
@@ -520,11 +512,10 @@
                 </div>
                 <div>
                     <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">Rol y Permisos</label>
-                    <select name="rol" class="form-control">
-                        <option value="ADMIN">ADMIN · Superusuario (Edición Total en Web)</option>
-                        <option value="UGB_PIF">UGB_PIF · Edición PIF y Capacitaciones</option>
-                        <option value="COORDINADOR" selected>COORDINADOR · Gestión y Auditoría</option>
-                        <option value="CONSULTA">CONSULTA · Solo Lectura</option>
+                    <select name="rol" class="form-control" required>
+                        <option value="" selected disabled>Elige un rol</option>
+                        {% for valor, texto in opciones_rol %}<option value="{{ valor }}">{{ texto }}</option>
+                        {% endfor %}
                     </select>
                 </div>
                 <div>
@@ -569,10 +560,9 @@
                 <div>
                     <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">Rol Asignado</label>
                     <select name="rol" id="editUserRol" class="form-control">
-                        <option value="ADMIN">ADMIN · Edición Total</option>
-                        <option value="UGB_PIF">UGB_PIF · Edición PIF</option>
-                        <option value="COORDINADOR">COORDINADOR · Auditoría</option>
-                        <option value="CONSULTA">CONSULTA · Solo Lectura</option>
+                        <option value="">Dejar el rol como está</option>
+                        {% for valor, texto in opciones_rol %}<option value="{{ valor }}">{{ texto }}</option>
+                        {% endfor %}
                     </select>
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px;">
@@ -702,7 +692,9 @@
         document.getElementById('editUserFirstName').value = fn;
         document.getElementById('editUserLastName').value = ln;
         document.getElementById('editUserEmail').value = email;
-        document.getElementById('editUserRol').value = rol;
+        const selectorRol = document.getElementById('editUserRol');
+        selectorRol.value = rol;
+        if (selectorRol.selectedIndex < 0) selectorRol.value = '';  // rol que no está en la lista
         document.getElementById('editUserIsActive').checked = act;
         document.getElementById('modalEditarUsuario').style.display = 'flex';
     }

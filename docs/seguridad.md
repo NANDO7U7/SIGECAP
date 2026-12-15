@@ -284,6 +284,13 @@ Ocultar un botón es una ayuda: la autorización la decide siempre el servidor.
 
 Asignación:
 
+0. Panel web → Usuarios (solo superusuarios). Cada opción del formulario asigna sus grupos
+   (`apps/core/roles_usuario.py`): Superusuario (`is_superuser`, gestiona usuarios),
+   Administrador, Coordinador, Consulta y Consulta con costos (Consulta + Consulta financiera).
+   Administrador y Coordinador reciben además `is_staff`. Al editar, «Dejar el rol como está»
+   no toca los grupos, y cambiar el rol conserva los grupos que no son de rol. Las cuentas
+   creadas antes de este cambio quedaron sin grupo: el panel las marca «Sin rol» y hay que
+   editarlas y elegir su rol.
 1. Superusuario en Django Admin → Usuarios → *usuario* → Grupos. Un usuario puede
    tener varios grupos; los permisos se suman (p. ej. Consulta + Consulta financiera).
 2. Marcar `is_staff` solo a quien deba administrar catálogos, ver el panel o la

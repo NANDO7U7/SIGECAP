@@ -66,7 +66,7 @@ class AuthorizationTests(TestCase):
         self.assertEqual(self.client.get('/catalogos/').status_code, 200)
         panel = self.client.get('/administracion/')
         self.assertEqual(panel.status_code, 200)
-        self.assertEqual(panel.context['usuarios'].count(), 0)
+        self.assertEqual(len(panel.context['usuarios']), 0)
         self.assertEqual(panel.context['auditorias'].count(), 0)
         self.assertEqual(panel.context['areas'].count(), 0)
         self.assertEqual(self.client.post('/administracion/catalogo/facultad/crear/',

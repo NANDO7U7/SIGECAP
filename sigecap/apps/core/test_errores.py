@@ -126,7 +126,7 @@ class FormulariosErroresTests(TestCase):
 
     def test_contrasena_debil_muestra_mensajes_de_validacion_sin_repr(self):
         response = self.client.post(
-            reverse('core:usuario_crud', args=['crear']), {'username': 'nuevo', 'password': '123'},
+            reverse('core:usuario_crud', args=['crear']), {'username': 'nuevo', 'password': '123', 'rol': 'CONSULTA'},
         )
         [mensaje] = mensajes(response)
         self.assertNotIn("['", mensaje)
