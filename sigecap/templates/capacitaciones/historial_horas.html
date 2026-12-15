@@ -20,13 +20,13 @@
             {% with op=event.detalles.operacion anterior=event.detalles.anterior nuevo=event.detalles.nuevo %}
             <li class="fila">
                 <span>
-                    <strong>{% if op == 'resultado' %}{% if nuevo.estado == 'Aprobado' %}Marcó que aprobó{% else %}Marcó que no aprobó{% endif %}{% elif op == 'registrar' %}Registró las horas{% elif op == 'aprobar_lote' %}Aprobó junto con otros{% elif op == 'aprobar' %}Aprobó las horas{% elif op == 'rechazar' %}Rechazó las horas{% else %}Corrigió los datos{% endif %}</strong>
+                    <strong>{% if op == 'resultado' %}{% if nuevo.estado == 'Aprobado' %}Marcó que aprobó{% elif nuevo.estado == 'Pendiente de aprobación' %}Lo dejó pendiente{% else %}Marcó que no aprobó{% endif %}{% elif op == 'registrar' %}Registró las horas{% elif op == 'aprobar_lote' %}Aprobó junto con otros{% elif op == 'aprobar' %}Aprobó las horas{% elif op == 'rechazar' %}Rechazó las horas{% else %}Corrigió los datos{% endif %}</strong>
                     <small>{{ event.detalles.administrador }} · <time datetime="{{ event.fecha_hora|date:'c' }}">{{ event.fecha_hora|date:"d/m/Y H:i" }}</time></small>
                     <small>Antes: {{ anterior.estado }} · {{ anterior.horas_completadas|default_if_none:"sin registrar" }} completadas · {{ anterior.horas_acreditadas }} acreditadas{% if anterior.calificacion %} · nota {{ anterior.calificacion }}{% endif %}</small>
                     <small>Ahora: {{ nuevo.estado }} · {{ nuevo.horas_completadas|default_if_none:"sin registrar" }} completadas · {{ nuevo.horas_acreditadas }} acreditadas{% if nuevo.calificacion %} · nota {{ nuevo.calificacion }}{% endif %}</small>
                     {% if event.detalles.motivo %}<small>Motivo: {{ event.detalles.motivo }}</small>{% endif %}
                 </span>
-                {% if op == 'resultado' %}<span class="etiqueta {% if nuevo.estado == 'Aprobado' %}c-verde{% else %}c-rosa{% endif %}">{% if nuevo.estado == 'Aprobado' %}Aprobó{% else %}No aprobó{% endif %}</span>
+                {% if op == 'resultado' %}<span class="etiqueta {% if nuevo.estado == 'Aprobado' %}c-verde{% elif nuevo.estado == 'Pendiente de aprobación' %}c-naranja{% else %}c-rosa{% endif %}">{% if nuevo.estado == 'Aprobado' %}Aprobó{% elif nuevo.estado == 'Pendiente de aprobación' %}Pendiente{% else %}No aprobó{% endif %}</span>
                 {% elif op == 'registrar' %}<span class="etiqueta c-azul">Horas</span>
                 {% elif op == 'aprobar' or op == 'aprobar_lote' %}<span class="etiqueta c-verde">Aprobó</span>
                 {% elif op == 'rechazar' %}<span class="etiqueta c-rosa">Rechazó</span>

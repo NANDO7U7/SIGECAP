@@ -164,9 +164,11 @@
     searchTeachers();
   });
 
-  // En «No aprobó» no se acreditan horas: se apaga ese campo para que quede claro.
+  // En «No aprobó» y en «Pendiente» no se acreditan horas: se apaga ese campo para que quede claro.
   function syncResult(form) {
-    const failed = form.querySelector('input[name="resultado"][value="no_aprobo"]')?.checked;
+    const failed = ['no_aprobo', 'pendiente'].some(
+      (value) => form.querySelector(`input[name="resultado"][value="${value}"]`)?.checked
+    );
     const field = form.querySelector('[data-horas-acreditadas]');
     if (!field) return;
     field.hidden = Boolean(failed);
