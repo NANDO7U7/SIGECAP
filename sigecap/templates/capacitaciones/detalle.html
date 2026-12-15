@@ -43,16 +43,6 @@
                 <small>{% for part in participaciones|slice:":5" %}{{ part.persona.nombre_completo }}{% if not forloop.last %}, {% endif %}{% empty %}Todavía no hay nadie inscrito{% endfor %}{% if participaciones|length > 5 %} y {{ participaciones|length|add:"-5" }} más{% endif %}</small></span>
             {% if puede_inscribir %}<a class="btn btn-primary btn-sm" href="#buscar-docente" onclick="setTimeout(() => document.getElementById('buscar-docente').focus(), 0)">Agregar docentes</a>{% endif %}
         </div>
-        {% if perms.capacitaciones.view_evidencia or perms.capacitaciones.add_evidencia %}
-        <div class="fila">
-            <span><strong>Evidencias</strong>
-                <small{% if perms.capacitaciones.view_evidencia %} data-resumen-evidencias{% endif %}>{% if not perms.capacitaciones.view_evidencia %}Lista de asistencia, fotos o constancias{% elif evidencias %}{{ evidencias|length }} archivo{{ evidencias|length|pluralize }}{% elif ya_empezo %}Faltan la lista de asistencia o las fotos{% else %}Se suben después del evento{% endif %}</small></span>
-            <span class="opciones-fila">
-                {% if perms.capacitaciones.view_evidencia and evidencias %}<a class="btn btn-outline btn-sm" href="#evidencias">Ver</a>{% endif %}
-                {% if perms.capacitaciones.add_evidencia %}<button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('modalEvidencia').style.display='flex';">Subir</button>{% endif %}
-            </span>
-        </div>
-        {% endif %}
         <div class="fila">
             <span><strong>Estado</strong><small>{{ capacitacion.estado }}</small></span>
             {% if perms.capacitaciones.change_capacitacion %}<a class="btn btn-outline btn-sm" href="{% url 'capacitaciones:editar' capacitacion.id %}">Cambiar</a>{% endif %}
@@ -120,7 +110,7 @@
 
     {% if perms.capacitaciones.view_evidencia %}
     <!-- Tabla de Evidencias -->
-    <div class="table-responsive">
+    <div class="table-responsive" data-resumen-evidencias>
         <table class="data-table">
             <thead>
                 <tr>
