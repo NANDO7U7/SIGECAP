@@ -87,19 +87,12 @@ class FormacionTests(TestCase):
         Participacion.objects.create(capacitacion=previa, persona=self.persona)
         self.suspender()
         nueva = self.capacitacion('F2', self.hoy + timedelta(days=1))
-        Capacitacion.objects.update(asistencia_qr_habilitada=True)
         inscribir = {'persona_id': str(self.persona.pk)}
         response = self.client.post(reverse('capacitaciones:inscribir', args=[nueva.pk]), inscribir, follow=True)
-        self.assertContains(response, 'está suspendido')
-        qr = {'identificador': self.persona.codigo_empleado}
-        response = self.client.post(reverse('capacitaciones:asistencia_qr', args=[nueva.pk]), qr, follow=True)
         self.assertContains(response, 'está suspendido')
         with self.assertRaisesMessage(ValidationError, 'está suspendido'):
             Participacion(capacitacion=nueva, persona=self.persona).full_clean()  # Django Admin
         self.assertFalse(self.inscrita(nueva))
-        # Donde ya estaba inscrito puede registrar su asistencia.
-        self.client.post(reverse('capacitaciones:asistencia_qr', args=[previa.pk]), qr)
-        self.assertEqual(previa.participaciones.get().estado_asistencia, 'Asistió')
 
     def test_consola_pif(self):
         Proveedor.objects.create(nombre='No especificado')

@@ -39,7 +39,7 @@ class InicioTests(TestCase):
         esperadas = {
             'Administrador': edicion,
             'Coordinador de capacitación': edicion,
-            'Registro de asistencia': ['Registrar asistencia', 'Sacar reporte'],
+            'Registro de asistencia': ['Ver capacitaciones', 'Ver calendario', 'Sacar reporte'],
             'Consulta': ['Ver capacitaciones', 'Ver docentes', 'Ver calendario', 'Sacar reporte'],
             'Consulta financiera': ['Ver costos'],
         }

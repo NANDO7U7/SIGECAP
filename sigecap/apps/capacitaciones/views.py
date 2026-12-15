@@ -1,9 +1,6 @@
-import io
 import json
-import base64
 import logging
 from pathlib import Path
-import qrcode
 from datetime import MAXYEAR, MINYEAR, datetime, timedelta
 from decimal import Decimal
 from django.shortcuts import render, get_object_or_404, redirect
@@ -22,8 +19,10 @@ from apps.core.permissions import (
     CAMPOS_MONTO_PROYECTO, catalog_get_or_create, pif_user_profile, proyectos_sin_montos, puede_editar_montos,
     puede_ver_montos, record_get_or_create, require_administrative_permission,
 )
-from django.http import Http404, JsonResponse, HttpResponse
-from django.views.decorators.http import require_http_methods
+from django.conf import settings
+from django.http import FileResponse, Http404, JsonResponse, HttpResponse
+from django.utils.http import content_disposition_header
+from django.views.decorators.http import require_http_methods, require_safe
 from django.utils import timezone
 from apps.core.codigos import (
     previsualizar_codigo_capacitacion,
@@ -300,7 +299,7 @@ def buscar_docentes(request, pk):
 @permission_required('capacitaciones.view_capacitacion', raise_exception=True)
 def detalle_capacitacion(request, pk):
     """
-    Ficha de detalle integral de una capacitación: participantes, evidencias, finanzas, QR y encuestas.
+    Ficha de detalle integral de una capacitación: participantes, evidencias, finanzas y encuestas.
     """
     capacitacion = get_object_or_404(
         anotar_eliminable(proyectos_sin_montos(
@@ -320,8 +319,7 @@ def detalle_capacitacion(request, pk):
     # Sin permiso de montos no se consultan los gastos.
     ver_montos = puede_ver_montos(request.user)
     gastos = capacitacion.gastos.all() if ver_montos else capacitacion.gastos.none()
-    # El selector lleva el padrón: solo para quien puede inscribir y consultarlo. Registro de
-    # asistencia inscribe escribiendo el código en el registro QR.
+    # El buscador lleva el padrón: solo para quien puede inscribir y consultarlo.
     puede_inscribir = request.user.has_perms(['capacitaciones.add_participacion', 'personas.view_persona'])
     # El padrón no se manda entero (puede tener cientos de personas): se busca por texto.
     # ?docente= sirve sin JavaScript; con JavaScript, buscar_docentes devuelve solo la lista.
@@ -343,17 +341,6 @@ def detalle_capacitacion(request, pk):
 
     promedio_global = resumen['promedio'] or 0
     pct_satisfaccion = int((promedio_global / 5.0) * 100) if promedio_global else 0
-
-    # Generar QR para asistencia en formato base64
-    qr_url = request.build_absolute_uri(f"/capacitaciones/{capacitacion.id}/asistencia-qr/")
-    qr = qrcode.QRCode(box_size=6, border=2)
-    qr.add_data(qr_url)
-    qr.make(fit=True)
-    img_qr = qr.make_image(fill_color="#00236f", back_color="white")
-    
-    qr_buffer = io.BytesIO()
-    img_qr.save(qr_buffer, format="PNG")
-    qr_base64 = base64.b64encode(qr_buffer.getvalue()).decode('utf-8')
 
     context = {
         'capacitacion': capacitacion,
@@ -382,8 +369,6 @@ def detalle_capacitacion(request, pk):
         'avg_materiales': round(avg_materiales, 1),
         'promedio_global': promedio_global,
         'pct_satisfaccion': pct_satisfaccion,
-        'qr_base64': qr_base64,
-        'qr_url': qr_url,
     }
     return render(request, 'capacitaciones/detalle.html', context)
 
@@ -550,101 +535,6 @@ def duplicar_capacitacion(request, pk):
         'facultades_original': original.facultades.order_by('nombre'),
     }
     return render(request, 'capacitaciones/duplicar.html', context)
-
-
-@permission_required('capacitaciones.add_participacion', raise_exception=True)
-def qr_asistencia_view(request, pk):
-    """
-    Póster / Proyector de Pantalla con Código QR para registro de asistencia sin listas en papel.
-    """
-    capacitacion = get_object_or_404(Capacitacion, pk=pk)
-    qr_url = request.build_absolute_uri(f"/capacitaciones/{capacitacion.id}/asistencia-qr/")
-    
-    qr = qrcode.QRCode(box_size=10, border=3)
-    qr.add_data(qr_url)
-    qr.make(fit=True)
-    img_qr = qr.make_image(fill_color="#00236f", back_color="white")
-    
-    qr_buffer = io.BytesIO()
-    img_qr.save(qr_buffer, format="PNG")
-    qr_base64 = base64.b64encode(qr_buffer.getvalue()).decode('utf-8')
-
-    context = {
-        'capacitacion': capacitacion,
-        'qr_base64': qr_base64,
-        'qr_url': qr_url,
-    }
-    return render(request, 'capacitaciones/qr_poster.html', context)
-
-
-@permission_required('capacitaciones.add_participacion', raise_exception=True)
-def registrar_asistencia_qr(request, pk):
-    """
-    Página de auto-registro escaneada por el participante desde su celular/tablet.
-    Marca asistencia instantáneamente sin listas en papel.
-    """
-    capacitacion = get_object_or_404(Capacitacion, pk=pk)
-    qr_habilitado = capacitacion.asistencia_qr_habilitada
-    puede_ver_padron = request.user.has_perm('personas.view_persona')
-    personas = (
-        Persona.objects.filter(activo=True).order_by('apellidos', 'nombres')
-        if qr_habilitado and puede_ver_padron
-        else Persona.objects.none()
-    )
-    context = {
-        'capacitacion': capacitacion,
-        'personas': personas,
-        'qr_habilitado': qr_habilitado,
-        'puede_ver_padron': puede_ver_padron,
-    }
-
-    if not qr_habilitado:
-        status_code = 403 if request.method == 'POST' else 200
-        if request.method == 'POST':
-            messages.error(
-                request,
-                'El registro de asistencia por código QR está deshabilitado para esta capacitación.',
-            )
-        return render(request, 'capacitaciones/asistencia_scan.html', context, status=status_code)
-
-    if request.method == 'POST':
-        identificador = request.POST.get('identificador', '').strip()
-
-        persona = Persona.objects.filter(
-            Q(codigo_empleado__iexact=identificador) |
-            Q(documento_identidad__iexact=identificador) |
-            Q(email_institucional__iexact=identificador)
-        ).first()
-
-        if persona:
-            if not capacitacion.participaciones.filter(persona=persona).exists():
-                try:
-                    comprobar_inscripcion(persona, capacitacion)
-                except ValidationError as error:
-                    messages.error(request, mensaje_validacion(error))
-                    return redirect('capacitaciones:asistencia_qr', pk=pk)
-            part, _ = Participacion.objects.get_or_create(
-                capacitacion=capacitacion,
-                persona=persona,
-                defaults={'estado_asistencia': 'Asistió'},
-            )
-            if part.estado_asistencia == 'Cancelado':
-                messages.error(request, 'La inscripción está retirada. Contacta con el responsable del curso.')
-                return redirect('capacitaciones:asistencia_qr', pk=pk)
-            Participacion.objects.filter(pk=part.pk, estado_asistencia='Inscrito').update(estado_asistencia='Asistió')
-
-            return render(
-                request,
-                'capacitaciones/asistencia_confirmacion.html',
-                {
-                    'capacitacion': capacitacion,
-                    'persona': persona,
-                    'exito': True,
-                },
-            )
-        messages.error(request, f"No se encontró ningún docente o empleado con el identificador '{identificador}'. Verifica tu código o DNI.")
-
-    return render(request, 'capacitaciones/asistencia_scan.html', context)
 
 
 @permission_required('capacitaciones.add_evidencia', raise_exception=True)
@@ -1497,6 +1387,37 @@ def eliminar_participante_view(request, pk, part_id):
             else:
                 messages.error(request, 'La inscripción está retirada, es histórica o tiene una revisión de horas que debe conservarse.')
     return redirect('capacitaciones:detalle', pk=pk)
+
+
+TIPOS_EVIDENCIA_DESCARGA = {'.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}
+
+
+@require_safe
+@permission_required('capacitaciones.view_evidencia', raise_exception=True)
+def descargar_evidencia_view(request, pk, evidencia_id):
+    """Entrega el archivo de una evidencia solo a quien inició sesión y puede ver evidencias.
+
+    En producción, con EVIDENCIAS_X_ACCEL, Django revisa el permiso y Nginx envía el archivo
+    desde una ubicación interna que no se puede abrir directamente.
+    """
+    evidencia = get_object_or_404(Evidencia, pk=evidencia_id, capacitacion_id=pk)
+    if not evidencia.archivo:
+        raise Http404
+    tipo = TIPOS_EVIDENCIA_DESCARGA.get(Path(evidencia.archivo.name).suffix.lower(), 'application/octet-stream')
+    nombre = evidencia.nombre_original or Path(evidencia.archivo.name).name
+    prefijo = getattr(settings, 'EVIDENCIAS_X_ACCEL', '')
+    if prefijo:
+        respuesta = HttpResponse(content_type=tipo)
+        respuesta['X-Accel-Redirect'] = prefijo + evidencia.archivo.name
+    else:
+        try:
+            archivo = evidencia.archivo.open('rb')
+        except FileNotFoundError:
+            raise Http404 from None
+        respuesta = FileResponse(archivo, content_type=tipo)
+    respuesta['Content-Disposition'] = content_disposition_header(True, nombre)
+    respuesta['X-Content-Type-Options'] = 'nosniff'
+    return respuesta
 
 
 @permission_required(

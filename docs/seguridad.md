@@ -53,6 +53,45 @@ Producción fuerza redirección HTTPS, HSTS de una hora y cookies de sesión y C
 con Secure, HttpOnly y SameSite=Lax. HSTS conserva desactivados subdominios y
 preload. El perfil local sirve por loopback sin forzar HTTPS.
 
+La sesión dura como máximo 8 horas (`SESSION_COOKIE_AGE`) y termina al cerrar el
+navegador (`SESSION_EXPIRE_AT_BROWSER_CLOSE`).
+
+### HSTS por variables de entorno
+
+| Variable | Por defecto | Efecto |
+|---|---|---|
+| `HSTS_SEGUNDOS` | `3600` | Duración de HSTS en producción (0 a 63072000). Un año es `31536000`. |
+| `HSTS_SUBDOMINIOS` | `False` | Añade `includeSubDomains`. |
+| `HSTS_PRECARGA` | `False` | Añade `preload`; exige un año o más y `HSTS_SUBDOMINIOS=True`. |
+
+En local y pruebas HSTS queda en 0. Antes de subir a un año, confirma que el
+dominio y **todos** sus subdominios responden por HTTPS con certificado válido y
+que el proxy redirige HTTP a HTTPS: el navegador recuerda HSTS durante todo el
+plazo y no deja entrar por HTTP aunque luego se quite. Sube por etapas
+(una semana, un mes, un año) y activa la precarga al final, porque salir de la
+lista de precarga tarda meses.
+
+### Evidencias protegidas
+
+Las evidencias ya no se publican en `/media/`: se descargan desde la ficha con
+`capacitaciones:descargar_evidencia`, que exige sesión y `view_evidencia`. Solo
+Administración y Coordinación tienen `add_evidencia`. En producción, define
+`EVIDENCIAS_X_ACCEL=/evidencias-protegidas/` y una ubicación interna en Nginx;
+Django revisa el permiso y Nginx entrega el archivo:
+
+```nginx
+location /evidencias-protegidas/ {
+    internal;
+    alias /ruta/a/sigecap/media/;
+}
+# Ninguna location pública debe servir /media/.
+```
+
+Sin `EVIDENCIAS_X_ACCEL`, Django entrega el archivo directamente.
+
+La asistencia por código QR se retiró. El campo `asistencia_qr_habilitada`
+sigue en la base para no perder datos, pero ya no se usa.
+
 `CSRF_TRUSTED_ORIGINS` admite una lista separada por comas de orígenes adicionales y
 queda vacía por defecto. Cada origen consta de esquema, host y puerto opcional.
 Producción exige HTTPS. Desarrollo admite HTTP o HTTPS solo en loopback.

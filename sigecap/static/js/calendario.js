@@ -27,7 +27,6 @@
         estado.textContent = p.estado === 'En Curso' ? 'En curso' : p.estado;
         estado.className = 'etiqueta ' + (colores[p.estado] || 'c-azul');
         document.getElementById('modalBtnDetalle').href = `/capacitaciones/${id}/`;
-        document.getElementById('modalBtnQr').href = `/capacitaciones/${id}/qr-asistencia/`;
         const duplicar = document.getElementById('modalBtnDuplicar');
         if (duplicar) duplicar.href = `/capacitaciones/${id}/duplicar/`;
         modal.style.display = 'flex';

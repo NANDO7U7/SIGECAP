@@ -21,10 +21,9 @@ def tareas_de_inicio(user):
     tareas = []
     if user.has_perm('capacitaciones.add_capacitacion'):
         tareas.append(_tarea('capacitaciones:crear', 'add', 'Registrar capacitación', 'azul'))
-    if ve_cap and user.has_perm('capacitaciones.add_participacion'):
-        # Sin acceso a los docentes solo se registra la asistencia, con el código QR de la ficha.
-        titulo = 'Inscribir docentes' if ve_per else 'Registrar asistencia'
-        tareas.append(_tarea(lista, 'group_add', titulo, 'morado', consulta='?tarea=inscribir'))
+    if ve_cap and ve_per and user.has_perm('capacitaciones.add_participacion'):
+        # Se inscribe buscando al docente, así que hace falta poder consultar el padrón.
+        tareas.append(_tarea(lista, 'group_add', 'Inscribir docentes', 'morado', consulta='?tarea=inscribir'))
     if ve_cap and user.has_perm('capacitaciones.add_evidencia'):
         tareas.append(_tarea(lista, 'upload', 'Subir evidencias', 'naranja', consulta='?tarea=evidencias'))
     edita = bool(tareas)

@@ -185,7 +185,7 @@ class BotonesTests(Base):
 
     def enlaces(self):
         return {
-            'editar': self.url('editar'), 'duplicar': self.url('duplicar'), 'qr': self.url('qr_asistencia'),
+            'editar': self.url('editar'), 'duplicar': self.url('duplicar'),
             'eliminar': self.url('eliminar'), 'cargar': self.url('cargar_evidencia'),
             'borrar evidencia': self.url('eliminar_evidencia', self.ev.pk),
             'retirar': self.url('eliminar_participante', self.part.pk), 'inscribir': self.url('inscribir'),
@@ -200,10 +200,10 @@ class BotonesTests(Base):
         return {nombre for nombre, url in self.enlaces().items() if f'"{url}"' in html}, html
 
     def test_ficha(self):
-        registrar = {'duplicar', 'qr', 'cargar', 'inscribir', 'encuesta'}
+        registrar = {'duplicar', 'cargar', 'inscribir', 'encuesta'}
         for user, esperados in (
             (self.admin, set(self.enlaces()) - {'eliminar'}), (self.coordinadores[0], registrar), (self.coordinadores[1], registrar),
-            (self.asistencia, {'qr', 'encuesta'}), (self.consulta, set()),
+            (self.asistencia, {'encuesta'}), (self.consulta, set()),
         ):
             with self.subTest(user=user.username):
                 visibles, html = self.visibles(user, self.url('detalle'))
@@ -215,8 +215,8 @@ class BotonesTests(Base):
 
     def test_listado(self):
         for user, esperados in (
-            (self.admin, {'editar', 'duplicar', 'qr'}), (self.coordinadores[0], {'duplicar', 'qr'}),
-            (self.asistencia, {'qr'}), (self.consulta, set()),
+            (self.admin, {'editar', 'duplicar'}), (self.coordinadores[0], {'duplicar'}),
+            (self.asistencia, set()), (self.consulta, set()),
         ):
             with self.subTest(user=user.username):
                 self.assertEqual(self.visibles(user, reverse('capacitaciones:lista_clasica'))[0], esperados)
@@ -303,15 +303,6 @@ class BotonesTests(Base):
                 self.assertEqual(response.context['total_evidencias_pendientes'], int(ve))
                 filtrada = self.client.get(lista, {'evidencias_pendientes': '1'}).context['capacitaciones']
                 self.assertEqual({c.pk for c in filtrada}, {sin_evidencia.pk} | (set() if ve else {self.cap.pk}))
-
-    def test_confirmacion_qr_enlaza_el_portal_solo_con_permiso(self):
-        for user, enlaza in ((self.asistencia, False), (self.coordinadores[0], True)):
-            with self.subTest(user=user.username):
-                self.client.force_login(user)
-                html = self.client.post(self.url('asistencia_qr'), {
-                    'identificador': self.inscrita.codigo_empleado}).content.decode()
-                self.assertIn('Asistencia Registrada', html)
-                self.assertEqual('/personas/portal/' in html, enlaza)
 
     def test_encuesta_nominada_vuelve_a_una_pagina_permitida(self):
         for user, portal in ((self.asistencia, False), (self.coordinadores[0], True)):

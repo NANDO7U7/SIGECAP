@@ -94,9 +94,8 @@ class AccesoPorRolTests(TestCase):
         'capacitaciones:lista_clasica': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
         'capacitaciones:calendario': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
         'capacitaciones:detalle': {ADMIN, COORDINADOR, REGISTRO, CONSULTA},
-        'capacitaciones:qr_asistencia': {ADMIN, COORDINADOR, REGISTRO},
     }
-    CON_PK = {'capacitaciones:detalle', 'capacitaciones:qr_asistencia'}
+    CON_PK = {'capacitaciones:detalle'}
 
     @classmethod
     def setUpTestData(cls):

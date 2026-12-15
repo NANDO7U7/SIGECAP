@@ -18,8 +18,6 @@ urlpatterns = [
     path('<uuid:pk>/', views.detalle_capacitacion, name='detalle'),
     path('<uuid:pk>/editar/', views.editar_capacitacion, name='editar'),
     path('<uuid:pk>/duplicar/', views.duplicar_capacitacion, name='duplicar'),
-    path('<uuid:pk>/qr-asistencia/', views.qr_asistencia_view, name='qr_asistencia'),
-    path('<uuid:pk>/asistencia-qr/', views.registrar_asistencia_qr, name='asistencia_qr'),
     path('<uuid:pk>/inscribir/', views.inscribir_participante, name='inscribir'),
     path('<uuid:pk>/buscar-docentes/', views.buscar_docentes, name='buscar_docentes'),
     path('<uuid:pk>/horas/', revision_horas.revisar_horas, name='revisar_horas'),
@@ -28,5 +26,6 @@ urlpatterns = [
     path('<uuid:pk>/encuesta/', views.responder_encuesta, name='encuesta'),
     path('<uuid:pk>/eliminar/', views.eliminar_capacitacion_view, name='eliminar'),
     path('<uuid:pk>/participantes/<uuid:part_id>/eliminar/', views.eliminar_participante_view, name='eliminar_participante'),
+    path('<uuid:pk>/evidencias/<uuid:evidencia_id>/archivo/', views.descargar_evidencia_view, name='descargar_evidencia'),
     path('<uuid:pk>/evidencias/<uuid:evidencia_id>/eliminar/', views.eliminar_evidencia_view, name='eliminar_evidencia'),
 ]

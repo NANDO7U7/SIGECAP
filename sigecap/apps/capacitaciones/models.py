@@ -85,6 +85,7 @@ class Capacitacion(models.Model):
         verbose_name="Facultades Beneficiadas / Destinatarias"
     )
 
+    # Sin uso: la asistencia por QR se retiró. Se conserva para no perder datos.
     asistencia_qr_habilitada = models.BooleanField(default=True, verbose_name="Registro de Asistencia por QR Habilitado")
 
     observaciones = models.TextField(blank=True, null=True, verbose_name="Observaciones Generales")
