@@ -36,6 +36,15 @@ class InterpretarTextoPifTests(SimpleTestCase):
             with self.subTest(texto=texto):
                 self.assertIsNone(horario.interpretar_texto_pif(texto, 20))
 
+    def test_textos_que_el_horario_no_puede_guardar_no_se_interpretan(self):
+        """Auditoría PR #9: «lunes y miércoles» acababa en una sesión cada siete días."""
+        for texto in ['Semanal, lunes y miércoles de 8:00 a 12:00', 'Semanal los sábados 8:00 a 12:00',
+                      'Diaria 8:00 a 10:00 y 14:00 a 16:00', 'Semanal, 2 veces por semana, 8:00 a 10:00',
+                      'Semanal o diaria según el grupo, 8:00 a 10:00', 'Quincenal y semanal 9:00 a 11:00',
+                      'Diaria en días alternos, 8:00 a 12:00']:
+            with self.subTest(texto=texto):
+                self.assertIsNone(horario.interpretar_texto_pif(texto, 20))
+
     def test_texto_que_se_exporta_se_vuelve_a_leer(self):
         for frecuencia, inicio, por_sesion, horas in [('Diaria', time(8, 0), 8, 20), ('Semanal', time(13, 30), 4, 6),
                                                       ('Semanal', time(9, 0), 8, 2)]:
@@ -69,6 +78,15 @@ class ExcelHorarioTests(ExcelPifBase):
         self.assertFalse(cap.tiene_horario)
         self.assertEqual(cap.fecha_fin, cap.fecha_inicio)
         self.assertEqual(cap.observaciones, 'Grupo B | Horario: 08:00-10:00')
+
+    def test_un_horario_con_dias_concretos_se_conserva_entero(self):
+        fila = fila_registro('Excel lunes y miércoles')
+        fila[8] = 'Semanal, lunes y miércoles de 8:00 a 12:00'
+        fila[22] = 'Grupo C'
+        self.assertEqual(self.importar(libro_registro([fila])).status_code, 200)
+        cap = Capacitacion.objects.get(nombre='Excel lunes y miércoles')
+        self.assertFalse(cap.tiene_horario)
+        self.assertEqual(cap.observaciones, 'Grupo C | Horario: Semanal, lunes y miércoles de 8:00 a 12:00')
 
     def test_exporta_el_horario_y_la_ida_y_vuelta_lo_conserva(self):
         cap = self.crear_capacitacion('Evento con horario', horas_duracion=20, fecha_inicio=date(2026, 3, 2),
