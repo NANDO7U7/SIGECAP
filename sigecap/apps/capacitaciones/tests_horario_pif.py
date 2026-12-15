@@ -45,6 +45,25 @@ class InterpretarTextoPifTests(SimpleTestCase):
             with self.subTest(texto=texto):
                 self.assertIsNone(horario.interpretar_texto_pif(texto, 20))
 
+    def test_dias_abreviados_y_horas_que_se_contradicen_no_se_interpretan(self):
+        """Auditoría de las correcciones: «lun. y mié.» y un rango distinto de las horas por sesión."""
+        for texto in ['Semanal, lun. y mié., de 8:00 a 12:00', 'Semanal mie 8:00 a 12:00',
+                      'Diaria, de 8:00 a 10:00, 4 horas por sesión', 'Diaria los lunes 8:00 a 12:00']:
+            with self.subTest(texto=texto):
+                self.assertIsNone(horario.interpretar_texto_pif(texto, 20, dia_inicio=0))
+
+    def test_un_solo_dia_semanal_que_coincide_con_el_inicio_se_interpreta(self):
+        """Auditoría de las correcciones: «Semanal los lunes» con inicio en lunes funcionaba antes."""
+        lunes, martes = 0, 1
+        for texto in ['Semanal los lunes de 8:00 a 12:00', 'Semanal, lun. 8:00 a 12:00']:
+            with self.subTest(texto=texto):
+                self.assertEqual(horario.interpretar_texto_pif(texto, 12, dia_inicio=lunes),
+                                 (time(8, 0), 'Semanal', 4))
+                self.assertIsNone(horario.interpretar_texto_pif(texto, 12, dia_inicio=martes))
+                self.assertIsNone(horario.interpretar_texto_pif(texto, 12))  # sin fecha de inicio
+        self.assertEqual(horario.interpretar_texto_pif('Diaria, de 8:00 a 12:00, 4 horas por sesión', 12),
+                         (time(8, 0), 'Diaria', 4))  # rango y horas que coinciden
+
     def test_texto_que_se_exporta_se_vuelve_a_leer(self):
         for frecuencia, inicio, por_sesion, horas in [('Diaria', time(8, 0), 8, 20), ('Semanal', time(13, 30), 4, 6),
                                                       ('Semanal', time(9, 0), 8, 2)]:
@@ -87,6 +106,15 @@ class ExcelHorarioTests(ExcelPifBase):
         cap = Capacitacion.objects.get(nombre='Excel lunes y miércoles')
         self.assertFalse(cap.tiene_horario)
         self.assertEqual(cap.observaciones, 'Grupo C | Horario: Semanal, lunes y miércoles de 8:00 a 12:00')
+
+    def test_semanal_los_lunes_con_inicio_en_lunes_calcula_la_fecha_de_fin(self):
+        fila = fila_registro('Excel los lunes')
+        fila[7] = '2026-03-02'  # lunes
+        fila[8] = 'Semanal los lunes de 8:00 a 12:00'
+        fila[9] = 12
+        self.assertEqual(self.importar(libro_registro([fila])).status_code, 200)
+        cap = Capacitacion.objects.get(nombre='Excel los lunes')
+        self.assertEqual((cap.frecuencia, cap.horas_por_sesion, cap.fecha_fin), ('Semanal', 4, date(2026, 3, 16)))
 
     def test_exporta_el_horario_y_la_ida_y_vuelta_lo_conserva(self):
         cap = self.crear_capacitacion('Evento con horario', horas_duracion=20, fecha_inicio=date(2026, 3, 2),
