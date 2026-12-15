@@ -54,3 +54,27 @@
 .ventana-caja form { display: grid; gap: 14px; }
 .ventana-caja .form-group { margin: 0; }
 .ventana-acciones { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+
+/* Calendario */
+.calendario-caja { margin: 0; display: grid; gap: 14px; }
+.calendario-leyenda { align-items: center; }
+.opciones-leyenda { display: flex; flex-wrap: wrap; gap: 8px; }
+.calendario-leyenda small { color: var(--text-muted); font-size: 14px; }
+.calendario-sencillo .fc { --fc-border-color: var(--border-light); --fc-today-bg-color: #e3edff; --fc-page-bg-color: #fff; font-size: 14px; }
+.calendario-sencillo .fc .fc-toolbar { flex-wrap: wrap; gap: 10px; }
+.calendario-sencillo .fc .fc-toolbar-title { font-size: 20px; font-weight: 700; color: var(--color-primary); text-transform: capitalize; }
+.calendario-sencillo .fc .fc-button { min-height: 40px; padding: 6px 14px; border: 0; border-radius: 99px; background: #eef1f7; color: var(--text-primary); font-weight: 600; box-shadow: none; text-transform: none; }
+.calendario-sencillo .fc .fc-button:hover { background: #e3edff; color: var(--color-secondary); }
+.calendario-sencillo .fc .fc-button-active, .calendario-sencillo .fc .fc-button-active:hover { background: var(--color-secondary); color: #fff; }
+.calendario-sencillo .fc .fc-button-group { gap: 4px; }
+.calendario-sencillo .fc .fc-button:focus { box-shadow: none; }
+.calendario-sencillo .fc .fc-button:focus-visible { outline: 3px solid var(--color-secondary); outline-offset: 2px; }
+.calendario-sencillo .fc .fc-col-header-cell-cushion { color: var(--text-muted); font-weight: 600; text-transform: capitalize; text-decoration: none; padding: 8px 4px; }
+.calendario-sencillo .fc .fc-daygrid-day-number { color: var(--text-primary); font-weight: 600; text-decoration: none; }
+.calendario-sencillo .fc .fc-event { border: 0; border-radius: 8px; padding: 2px 6px; font-weight: 600; cursor: pointer; }
+.calendario-sencillo .fc .fc-list-event-title a, .calendario-sencillo .fc .fc-list-day-text, .calendario-sencillo .fc .fc-list-day-side-text { text-decoration: none; color: inherit; }
+.calendario-sencillo .fc-theme-standard .fc-scrollgrid { border-radius: 14px; overflow: hidden; }
+.ventana-datos { padding: 0 16px; background: #f7f8fb; }
+.ventana-datos .fila { min-height: 48px; padding: 10px 0; }
+.ventana-datos .fila span { color: var(--text-muted); }
+.ventana-datos .fila strong { text-align: right; }

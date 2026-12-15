@@ -169,11 +169,12 @@ def calendario_view(request):
 
     # Construir eventos JSON para FullCalendar
     eventos = []
+    # Los mismos colores que las etiquetas del diseño sencillo.
     color_map = {
         'En Curso': '#0051d5',
-        'Finalizada': '#059669',
-        'Planificada': '#1e3a8a',
-        'Cancelada': '#dc2626',
+        'Finalizada': '#0a6b45',
+        'Planificada': '#6b2fb3',
+        'Cancelada': '#ad1f5b',
     }
 
     total_capacitaciones = 0
@@ -192,6 +193,11 @@ def calendario_view(request):
                 'horas': cap.horas_duracion,
                 'lugar': cap.lugar_o_enlace or 'Campus Central',
                 'inscritos': cap.inscritos,
+                'codigo': cap.codigo,
+                'nombre': cap.nombre,
+                'inicio': cap.fecha_inicio.isoformat(),
+                'fin': cap.fecha_fin.isoformat(),
+                'horario': cap.horario_texto,
             }
         }
         fechas = cap.sesiones
@@ -222,6 +228,7 @@ def calendario_view(request):
 
     context = {
         'eventos_json': json.dumps(eventos),
+        'eventos': eventos,  # para json_script, que escapa el texto dentro de <script>
         'facultades': facultades,
         'areas': areas,
         'facultad_filtro': facultad_filtro,

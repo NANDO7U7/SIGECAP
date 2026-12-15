@@ -47,3 +47,22 @@ class MatrizSencillaTests(Base):
         self.assertIn('50 %', html)
         self.assertIn('class="ventana"', html)
         self.assertNotIn('badge-finalizada', html)
+
+
+class CalendarioSencilloTests(Base):
+    def test_datos_del_calendario_van_escapados_y_con_lo_que_pide_la_lista(self):
+        self.course('CAL1', mes=3)
+        cap = self.course('CAL2', mes=4)
+        cap.nombre = 'Curso </script><script>alert(1)</script>'
+        cap.save()
+        response = self.client.get(reverse('capacitaciones:calendario'))
+        html = response.content.decode()
+        self.assertNotIn('</script><script>alert(1)</script>', html)
+        self.assertIn('<script id="calendario-eventos" type="application/json">', html)
+        evento = next(e for e in response.context['eventos'] if e['id'] == str(cap.pk))
+        self.assertEqual((evento['extendedProps']['nombre'], evento['extendedProps']['inicio']),
+                         (cap.nombre, cap.fecha_inicio.isoformat()))
+        for fragmento in ('data-este-mes', 'class="card filtros"', 'id="modalEvento" class="ventana"', 'Este mes'):
+            self.assertIn(fragmento, html)
+        # Quien solo consulta no ve el botón de duplicar.
+        self.assertNotIn('modalBtnDuplicar', html)
