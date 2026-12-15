@@ -164,7 +164,8 @@ class Capacitacion(models.Model):
         Con horario, la fecha de fin pasa a ser la de la última sesión. Sin él se borran los campos
         de horario y la fecha de fin queda como la de inicio, como hacía siempre el PIF.
         """
-        resultado = horario.interpretar_texto_pif(texto, self.horas_duracion) if self.fecha_inicio else None
+        resultado = (horario.interpretar_texto_pif(texto, self.horas_duracion, self.fecha_inicio.weekday())
+                     if self.fecha_inicio else None)
         if resultado is None:
             self.hora_inicio, self.frecuencia, self.horas_por_sesion = None, '', None
             self.fecha_fin = self.fecha_inicio

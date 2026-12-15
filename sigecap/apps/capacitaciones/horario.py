@@ -96,9 +96,11 @@ _POR_SESION = re.compile(r'(\d{1,2})\s*(?:h|hrs?|horas?)\.?\s*(?:por|/|x)\s*sesi
 # Lo que el horario (una hora de inicio, una frecuencia y horas por sesión) no puede guardar: días
 # concretos, «2 veces por semana», otras frecuencias. Con esto el texto se deja entero en las
 # observaciones en vez de convertirlo en algo distinto («lunes y miércoles» en una sesión semanal).
-_NO_REPRESENTABLE = re.compile(
-    r'\b(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?|veces|quincenal\w*|'
-    r'mensual\w*|altern\w*|intercalad\w*)\b',
+_NO_REPRESENTABLE = re.compile(r'\b(?:veces|quincenal\w*|mensual\w*|altern\w*|intercalad\w*)\b', re.IGNORECASE)
+# Días de la semana, completos o abreviados («lun.», «mié»). Índices de date.weekday().
+_DIAS = re.compile(
+    r'\b(?:(lun(?:es)?)|(mar(?:tes)?)|(mi[eé](?:rcoles)?)|(jue(?:ves)?)|(vie(?:rnes)?)|(s[aá]b(?:ados?)?)'
+    r'|(dom(?:ingos?)?))\b\.?',
     re.IGNORECASE,
 )
 
@@ -119,8 +121,17 @@ def _hora(coincidencia):
     return time(hora, minuto)
 
 
-def interpretar_texto_pif(texto, horas):
-    """(hora_inicio, frecuencia, horas_por_sesion) o None si el texto no describe un horario completo."""
+def _dias(texto):
+    return {next(i for i, grupo in enumerate(d.groups()) if grupo) for d in _DIAS.finditer(texto)}
+
+
+def interpretar_texto_pif(texto, horas, dia_inicio=None):
+    """(hora_inicio, frecuencia, horas_por_sesion) o None si el texto no describe un horario completo.
+
+    `dia_inicio` es el date.weekday() de la fecha de inicio. Un día de la semana en el texto solo
+    se admite si es semanal, es uno solo y coincide con él («Semanal los lunes» con inicio en
+    lunes): el horario no guarda días, así que otro día o varios cambiarían las fechas.
+    """
     texto = str(texto or '')
     frecuencia = _FRECUENCIA.search(texto)
     horas_encontradas = [_hora(h) for h in _HORA.finditer(texto)]
@@ -131,18 +142,25 @@ def interpretar_texto_pif(texto, horas):
     if len(horas_encontradas) > 2 or len(frecuencias) > 1 or _NO_REPRESENTABLE.search(texto):
         return None
     frecuencia = SEMANAL if frecuencia.group(1).lower().startswith('seman') else DIARIA
+    dias = _dias(texto)
+    if dias and (frecuencia != SEMANAL or dias != {dia_inicio}):
+        return None
     inicio = horas_encontradas[0]
     explicita = _POR_SESION.search(texto)
-    if explicita:
-        por_sesion = int(explicita.group(1))
-    elif len(horas_encontradas) > 1:
+    por_rango = None
+    if len(horas_encontradas) > 1:
         fin = horas_encontradas[1]
         minutos = (fin.hour * 60 + fin.minute) - (inicio.hour * 60 + inicio.minute)
         if minutos <= 0 or minutos % 60:
             return None
-        por_sesion = minutos // 60
+        por_rango = minutos // 60
+    if explicita:
+        por_sesion = int(explicita.group(1))
+        # «de 8:00 a 10:00, 4 horas por sesión» se contradice: no se elige uno de los dos.
+        if por_rango is not None and por_rango != por_sesion:
+            return None
     else:
-        por_sesion = min(int(horas), 8)
+        por_sesion = por_rango if por_rango is not None else min(int(horas), 8)
     if not 1 <= por_sesion <= MAX_HORAS_POR_SESION:
         return None
     por_sesion = horas_sesion(horas, por_sesion)

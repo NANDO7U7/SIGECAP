@@ -26,9 +26,25 @@ class MatriculaMatrizForm(forms.ModelForm):
         return cleaned_data
 
 
+def _avance_bloqueado(matricula):
+    """True si la matrícula es de alguien que terminó la formación (leído de la base)."""
+    return Persona.objects.filter(pk=matricula.persona_id, activo=False).exists()
+
+
+class MatriculaMatrizFormSet(forms.BaseInlineFormSet):
+    """Borrar una fila también cambia el avance: Django no valida las marcadas para borrar."""
+
+    def clean(self):
+        super().clean()
+        for form in self.deleted_forms:
+            if form.instance.pk and _avance_bloqueado(form.instance):
+                comprobar_avance(Persona.objects.get(pk=form.instance.persona_id))
+
+
 class MatriculaMatrizInline(admin.TabularInline):
     model = MatriculaMatrizDocente
     form = MatriculaMatrizForm
+    formset = MatriculaMatrizFormSet
     extra = 1
     autocomplete_fields = ['competencia']
 
@@ -55,3 +71,10 @@ class MatriculaMatrizDocenteAdmin(admin.ModelAdmin):
     list_filter = ('estado', 'competencia__categoria')
     search_fields = ('persona__nombres', 'persona__apellidos', 'persona__codigo_empleado', 'competencia__nombre')
     autocomplete_fields = ['persona', 'competencia']
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and _avance_bloqueado(obj):
+            # Tampoco se borra el avance de quien terminó la formación. El borrado masivo usa esta
+            # misma comprobación por fila: si incluye una de estas, Django lo rechaza entero.
+            return False
+        return super().has_delete_permission(request, obj)
