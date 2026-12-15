@@ -20,6 +20,7 @@ from apps.personas.models import CompetenciaMatriz, MatriculaMatrizDocente, Pers
 from .fabricas_pruebas import usuario_con_permisos
 
 migracion = importlib.import_module('apps.core.migrations.0008_coordinador_sin_editar_capacitaciones')
+roles_0005 = importlib.import_module('apps.core.migrations.0005_grupos_roles')
 COORDINADOR = 'Coordinador de capacitación'
 MEDIA = tempfile.mkdtemp(prefix='sigecap-8d-')
 
@@ -102,7 +103,9 @@ class Base(TestCase):
         cls.coordinadores = (usuario('p_coord', COORDINADOR), usuario('p_coord_staff', COORDINADOR, staff=True))
         cls.admin = usuario('p_admin', 'Administrador', staff=True)
         cls.consulta = usuario('p_consulta', 'Consulta')
-        cls.asistencia = usuario('p_asist', 'Registro de asistencia')
+        # Permisos del rol Registro de asistencia, ya eliminado (core/0009): ve capacitaciones,
+        # inscribe y llena encuestas, sin padrón ni evidencias.
+        cls.asistencia = usuario_con_permisos('p_asist', *roles_0005.REGISTRO_ASISTENCIA)
 
     def setUp(self):
         self.client.raise_request_exception = False

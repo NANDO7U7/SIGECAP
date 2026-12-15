@@ -13,7 +13,7 @@ from apps.catalogos.models import AreaFormacion, TipoModalidad
 
 from .models import Capacitacion, Evidencia
 
-ROLES = ('Administrador', 'Coordinador de capacitación', 'Registro de asistencia', 'Consulta', 'Consulta financiera')
+ROLES = ('Administrador', 'Coordinador de capacitación', 'Consulta', 'Consulta financiera')
 PDF = b'%PDF-1.4\n%prueba de descarga'
 
 

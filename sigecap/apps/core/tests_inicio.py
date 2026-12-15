@@ -11,16 +11,21 @@ from apps.capacitaciones.models import Capacitacion, Participacion
 from .fabricas_pruebas import crear_capacitaciones, crear_catalogos, crear_persona, usuario_con_permisos
 from .inicio import MAX_PENDIENTES
 
+PERMISOS_SIN_EVIDENCIAS = ('capacitaciones.view_capacitacion', 'capacitaciones.view_participacion',
+                           'capacitaciones.add_participacion', 'capacitaciones.add_encuestasatisfaccion')
+
 
 class InicioTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.catalogos = crear_catalogos()
         cls.usuarios = {}
-        for rol in ('Administrador', 'Coordinador de capacitación', 'Registro de asistencia', 'Consulta',
-                    'Consulta financiera'):
+        for rol in ('Administrador', 'Coordinador de capacitación', 'Consulta', 'Consulta financiera'):
             cls.usuarios[rol] = User.objects.create_user(f'inicio_{len(cls.usuarios)}')
             cls.usuarios[rol].groups.add(Group.objects.get(name=rol))
+        # Los permisos que tenía el rol Registro de asistencia, ya eliminado: alguien que ve
+        # capacitaciones pero no evidencias.
+        cls.usuarios['Sin evidencias'] = usuario_con_permisos('inicio_limitado', *PERMISOS_SIN_EVIDENCIAS)
 
     def abrir(self, usuario, url='core:inicio', **datos):
         self.client.force_login(usuario)
@@ -39,7 +44,7 @@ class InicioTests(TestCase):
         esperadas = {
             'Administrador': edicion,
             'Coordinador de capacitación': edicion,
-            'Registro de asistencia': ['Ver capacitaciones', 'Ver calendario', 'Sacar reporte'],
+            'Sin evidencias': ['Ver capacitaciones', 'Ver calendario', 'Sacar reporte'],
             'Consulta': ['Ver capacitaciones', 'Ver docentes', 'Ver calendario', 'Sacar reporte'],
             'Consulta financiera': ['Ver costos'],
         }
@@ -63,7 +68,7 @@ class InicioTests(TestCase):
             (solo_evidencia.pk, 'evidencias')])
         self.assertNotContains(response, completa.nombre)
         # Sin permiso de ver evidencias no se revela que faltan.
-        response = self.abrir(self.usuarios['Registro de asistencia'])
+        response = self.abrir(self.usuarios['Sin evidencias'])
         self.assertEqual([c.falta for c in response.context['pendientes']], ['participantes', 'participantes'])
         self.assertNotContains(response, 'evidencias')
         self.assertIsNone(self.abrir(self.usuarios['Consulta financiera']).context['total_pendientes'])
