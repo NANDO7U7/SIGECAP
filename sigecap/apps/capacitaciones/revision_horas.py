@@ -1,3 +1,4 @@
+from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from django.contrib import messages
@@ -34,6 +35,7 @@ def snapshot(part):
         'horas_completadas': part.horas_completadas,
         'horas_acreditadas': part.horas_reconocidas,
         'horas_almacenadas': part.horas_acreditadas,
+        'calificacion': None if part.calificacion is None else str(part.calificacion),
         'responsable': str(part.revision_por_id) if part.revision_por_id else None,
         'fecha_revision': part.version_revision or None,
     }
@@ -49,15 +51,61 @@ def horas_enteras(data, field, limit):
     return hours
 
 
+def nota_opcional(data):
+    text = (data.get('calificacion') or '').strip().replace(',', '.')
+    if not text:
+        return None
+    try:
+        grade = Decimal(text).quantize(Decimal('0.01'))
+    except (InvalidOperation, ValueError):
+        raise ValidationError('La nota debe ser un número entre 0 y 100.') from None
+    if not Decimal(0) <= grade <= Decimal(100):
+        raise ValidationError('La nota debe ser un número entre 0 y 100.')
+    return grade
+
+
+def resultado_unico(part, data, reason, limit):
+    """Un solo formulario: aprobó o no aprobó, con la nota y las horas en el mismo lugar."""
+    result = data.get('resultado', '')
+    if result not in ('aprobo', 'no_aprobo'):
+        raise ValidationError('Marca si aprobó o no aprobó.')
+    grade = nota_opcional(data)
+    if result == 'aprobo':
+        completed = horas_enteras(data, 'horas_completadas', limit)
+        if (data.get('horas_acreditadas') or '').strip():
+            accredited = horas_enteras(data, 'horas_acreditadas', completed)
+        else:
+            accredited = completed
+        if not accredited:
+            raise ValidationError('Para marcar que aprobó, las horas acreditadas deben ser mayores que 0.')
+        state = Revision.APROBADO
+    else:
+        if not reason:
+            raise ValidationError('Indica el motivo por el que no aprobó.')
+        completed = horas_enteras(data, 'horas_completadas', limit) if (data.get('horas_completadas') or '').strip() else (
+            part.horas_completadas or 0
+        )
+        state, accredited = Revision.RECHAZADO, 0
+    ya_decidido = part.acreditacion_historica or part.estado_revision in (Revision.APROBADO, Revision.RECHAZADO)
+    if ya_decidido and not reason and (state, completed, accredited, grade) != (
+        part.estado_revision, part.horas_completadas, part.horas_reconocidas, part.calificacion
+    ):
+        raise ValidationError('Indica el motivo al cambiar un resultado ya guardado.')
+    return state, completed, accredited, grade
+
+
 def guardar_revision(part, accion, data, user):
     before = snapshot(part)
+    grade = part.calificacion
     reason = data.get('motivo', '').strip()
     limit = part.capacitacion.horas_duracion
     if part.estado_asistencia == 'Cancelado':
         raise ValidationError('La inscripción está retirada.')
     if len(reason) > 1000:
         raise ValidationError('El motivo admite hasta 1000 caracteres.')
-    if accion == 'registrar':
+    if accion == 'resultado':
+        state, completed, accredited, grade = resultado_unico(part, data, reason, limit)
+    elif accion == 'registrar':
         if part.acreditacion_historica or part.estado_revision not in (None, Revision.INSCRITO, Revision.PENDIENTE):
             raise ValidationError('Usa la corrección para cambiar una decisión anterior.')
         completed = horas_enteras(data, 'horas_completadas', limit)
@@ -90,15 +138,18 @@ def guardar_revision(part, accion, data, user):
     else:
         raise ValidationError('Acción de revisión desconocida.')
 
-    if (state, completed, accredited) == (part.estado_revision, part.horas_completadas, part.horas_acreditadas):
+    if (state, completed, accredited, grade) == (
+        part.estado_revision, part.horas_completadas, part.horas_acreditadas, part.calificacion
+    ):
         raise ValidationError('La revisión no cambia los valores registrados.')
+    part.calificacion = grade
     part.estado_revision = state
     part.horas_completadas = completed
     part.horas_acreditadas = accredited
     part.revision_por = user
     part.revision_en = timezone.now()
     part.save(update_fields=[
-        'estado_revision', 'horas_completadas', 'horas_acreditadas', 'revision_por', 'revision_en',
+        'estado_revision', 'horas_completadas', 'horas_acreditadas', 'calificacion', 'revision_por', 'revision_en',
     ])
     AuditLog.objects.create(
         usuario=user, tabla_afectada=TABLA_AUDITORIA, registro_id=str(part.pk), accion='UPDATE',

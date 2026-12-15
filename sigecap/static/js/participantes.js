@@ -90,6 +90,7 @@
     title.remove();
     dialog.querySelector('[data-drawer-content]').replaceChildren(body);
     notice(dialog.querySelector('[data-review-status]'), '');
+    dialog.querySelectorAll('[data-resultado-form]').forEach(syncResult);
     dialog.trigger = trigger;
     dialog.showModal();
   }
@@ -161,6 +162,20 @@
     event.preventDefault();
     clearTimeout(searchTimer);
     searchTeachers();
+  });
+
+  // En «No aprobó» no se acreditan horas: se apaga ese campo para que quede claro.
+  function syncResult(form) {
+    const failed = form.querySelector('input[name="resultado"][value="no_aprobo"]')?.checked;
+    const field = form.querySelector('[data-horas-acreditadas]');
+    if (!field) return;
+    field.hidden = Boolean(failed);
+    field.querySelector('input').disabled = Boolean(failed);
+  }
+
+  document.addEventListener('change', (event) => {
+    const form = event.target.closest('[data-resultado-form]');
+    if (form && root.contains(form) && event.target.name === 'resultado') syncResult(form);
   });
 
   document.addEventListener('submit', async (event) => {

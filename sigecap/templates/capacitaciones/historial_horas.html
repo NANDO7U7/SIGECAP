@@ -20,11 +20,11 @@
     <ol class="pp-timeline">
                 {% for event in historial %}
                 <li>
-                    <strong>{% if event.detalles.operacion == 'registrar' %}Registro de horas{% elif event.detalles.operacion == 'aprobar_lote' %}Aprobación por lote{% elif event.detalles.operacion == 'aprobar' %}Aprobación{% elif event.detalles.operacion == 'rechazar' %}Rechazo{% else %}Corrección{% endif %}</strong>
+                    <strong>{% if event.detalles.operacion == 'resultado' %}{% if event.detalles.nuevo.estado == 'Aprobado' %}Aprobó{% else %}No aprobó{% endif %}{% elif event.detalles.operacion == 'registrar' %}Registro de horas{% elif event.detalles.operacion == 'aprobar_lote' %}Aprobación por lote{% elif event.detalles.operacion == 'aprobar' %}Aprobación{% elif event.detalles.operacion == 'rechazar' %}Rechazo{% else %}Corrección{% endif %}</strong>
                     <p>{{ event.detalles.administrador }} · <time datetime="{{ event.fecha_hora|date:'c' }}">{{ event.fecha_hora|date:"d/m/Y H:i" }}</time></p>
                     {% with anterior=event.detalles.anterior nuevo=event.detalles.nuevo %}
-                    <p><b>Antes</b> {{ anterior.estado }} · {{ anterior.horas_completadas|default_if_none:"Sin registrar" }} completadas · {{ anterior.horas_acreditadas }} acreditadas</p>
-                    <p><b>Después</b> {{ nuevo.estado }} · {{ nuevo.horas_completadas|default_if_none:"Sin registrar" }} completadas · {{ nuevo.horas_acreditadas }} acreditadas</p>
+                    <p><b>Antes</b> {{ anterior.estado }} · {{ anterior.horas_completadas|default_if_none:"Sin registrar" }} completadas · {{ anterior.horas_acreditadas }} acreditadas{% if anterior.calificacion %} · nota {{ anterior.calificacion }}{% endif %}</p>
+                    <p><b>Después</b> {{ nuevo.estado }} · {{ nuevo.horas_completadas|default_if_none:"Sin registrar" }} completadas · {{ nuevo.horas_acreditadas }} acreditadas{% if nuevo.calificacion %} · nota {{ nuevo.calificacion }}{% endif %}</p>
                     {% endwith %}
                     {% if event.detalles.motivo %}<p><b>Motivo</b> {{ event.detalles.motivo }}</p>{% endif %}
                 </li>
