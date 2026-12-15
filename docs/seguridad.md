@@ -291,7 +291,10 @@ Asignación:
    (`apps/core/roles_usuario.py`): Superusuario (`is_superuser`, gestiona usuarios),
    Administrador, Coordinador, Consulta y Consulta con costos (Consulta + Consulta financiera).
    Administrador y Coordinador reciben además `is_staff`. Al editar, «Dejar el rol como está»
-   no toca los grupos, y cambiar el rol conserva los grupos que no son de rol. Las cuentas
+   no toca los grupos, y cambiar el rol conserva los grupos que no son de rol. El formulario
+   envía también el rol que la cuenta tenía al abrirse: si otro superusuario lo cambió
+   mientras tanto, guardar sin tocar el selector no lo restaura, y tocarlo no guarda nada y
+   pide volver a abrir la cuenta. Las cuentas
    creadas antes de este cambio quedaron sin grupo: el panel las marca «Sin rol» y hay que
    editarlas y elegir su rol.
 1. Superusuario en Django Admin → Usuarios → *usuario* → Grupos. Un usuario puede

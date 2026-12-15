@@ -100,6 +100,10 @@ Este módulo agiliza el trabajo diario de la coordinación de capacitación elim
   * Despliega pantalla de confirmación visual y enlace directo a su portal personal.
 * **Cero Listas en Papel:** Elimina el uso de planillas físicas, reduciendo tiempos de digitación y posibles extravíos.
 
+#### C. Horario de las Capacitaciones (`/capacitaciones/nueva/`, `/capacitaciones/<uuid>/editar/`)
+* **Horario:** hora de inicio, frecuencia (diaria o semanal) y horas por sesión. La fecha de fin se calcula con la fecha de inicio, las horas totales y la frecuencia.
+* **Sin horario:** una capacitación guardada sin horario completo (por ejemplo, solo con la frecuencia) se abre con la opción «Sin horario» marcada. Así se puede corregir otro dato sin inventarle un horario: se conserva la fecha de fin indicada y se borra lo que hubiera a medias.
+
 #### D. Duplicación / Clonación de Capacitaciones (`/capacitaciones/<uuid>/duplicar/`)
 * **Creación de Nuevas Ediciones en Segundos:** Permite tomar cualquier capacitación anterior y clonar en 1 clic toda su estructura:
   * Área formativa y modalidad (*Presencial, Virtual, Híbrida*).
@@ -150,6 +154,8 @@ Basado en la hoja institucional `Formación x persona D-SM` del libro de Excel:
   * Listado cronológico de todas las capacitaciones aprobadas y calificaciones.
   * Resumen del estado en la matriz de competencias.
 * **Edición de Expediente (`/personas/<uuid>/editar/`):** Actualización de cargos, unidad de adscripción y datos de contacto.
+* **Horas en el directorio:** cada fila muestra las horas acreditadas y, debajo, las horas hechas (completadas aunque no estén aprobadas), el número de capacitaciones y cuántas están finalizadas. Ver `docs/aprobacion-horas.md`.
+* **Terminó la formación:** el administrador marca al docente desde su ficha. Queda suspendido (no se inscribe en capacitaciones nuevas ni cambia su avance en la Matriz) y sus datos, horas y capacitaciones se conservan; la pestaña «Terminaron la formación» de `/personas/` lo lista y se puede reactivar si regresa. Cada salida y regreso queda en el historial (`CambioFormacion`, migración `personas/0005_cambio_formacion`). Revertir `personas/0005` reactiva a quienes estaban suspendidos justo antes de borrar ese historial; `personas/0006` quedó sin efecto y se conserva para las bases que ya la aplicaron.
 
 ---
 

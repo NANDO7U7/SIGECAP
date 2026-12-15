@@ -8,20 +8,40 @@ acreditar horas.
 ## Flujo de revisión
 
 1. Abre una ficha de curso y busca **Participantes y aprobación de horas**.
-2. Busca por nombre o código y filtra por facultad, estado o pendientes.
-   Abre **Revisar** y registra las horas completadas verificadas. La fila
-   pasa a **Pendiente de aprobación**.
-3. Usa **Aprobar horas** para acreditar el total completado,
-   **Aprobar parcialmente** para acreditar una parte o **Rechazar con
-   motivo** para rechazar. Para acreditar el total completado de varias
-   personas, selecciona las filas elegibles y revisa el total de horas en
-   la barra de acciones antes de confirmar. Cambiar los filtros limpia la
-   selección. Si una fila cambió desde que abriste la ficha o ya no está
-   pendiente, la operación completa se cancela.
-4. Abre **Historial de decisiones** dentro del panel para consultar la
-   fecha, el administrador, los valores anteriores y nuevos y el motivo.
-   Una corrección de una decisión previa requiere un motivo. Una
-   corrección a cero deja las horas rechazadas.
+   Busca por nombre o código y filtra por facultad, estado o pendientes.
+2. Abre la fila del participante. El formulario **¿Aprobó la formación?**
+   reúne el resultado, la nota (0 a 100), las horas completadas y las horas
+   acreditadas. Marca una de tres opciones y pulsa **Guardar**:
+   - **Aprobó:** acredita las horas acreditadas escritas o, si se dejan
+     vacías, todas las completadas. Deben ser más de 0 y no pasar de las
+     completadas ni de las programadas.
+   - **No aprobó:** pide el motivo y deja 0 horas acreditadas. Conserva
+     las horas completadas y la nota.
+   - **Pendiente:** para quien todavía no termina las horas. Guarda las
+     horas que lleva y la nota, no acredita nada y la fila queda como
+     **Pendiente de aprobación**. Si no se escriben horas completadas, se
+     conservan las que tenía (o 0).
+3. Para acreditar a varias personas pendientes a la vez, marca las filas
+   elegibles y revisa el total de horas en la barra de acciones antes de
+   confirmar. Cambiar los filtros limpia la selección. Si una fila cambió
+   desde que abriste la ficha o ya no está pendiente, la operación completa
+   se cancela.
+4. Cambiar un resultado ya guardado (Aprobó o No aprobó, o una
+   acreditación histórica) pide un motivo, también para volverlo a
+   Pendiente. **Más opciones → Historial de cambios** muestra la fecha, el
+   administrador, los valores anteriores y nuevos y el motivo de cada
+   cambio.
+
+## Dónde se ven las horas
+
+La lista de **Docentes** (`/personas/`) muestra en cada fila las horas
+acreditadas («X h acreditadas») y debajo las horas hechas, el número de
+capacitaciones y cuántas están finalizadas. Las horas acreditadas solo
+cuentan resultados con **Aprobó** (o acreditaciones históricas), así que un
+docente con todo pendiente sale con 0 h acreditadas. Las horas hechas son
+las completadas aunque no estén aprobadas; una acreditación histórica, que
+no tiene horas completadas registradas, cuenta con sus horas acreditadas.
+Las inscripciones retiradas no cuentan en horas hechas ni en finalizadas.
 
 El superusuario mantiene el acceso. Para un administrador delegado, el
 permiso específico es `capacitaciones.aprobar_horas`. La migración registra
