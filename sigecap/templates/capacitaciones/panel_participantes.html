@@ -15,7 +15,7 @@
     <div class="pp-enrollment pp-agregar">
         <form class="pp-agregar-busqueda" method="get" action="{% url 'capacitaciones:detalle' capacitacion.pk %}#participantes-panel" role="search" data-docente-search-form>
             <label>Buscar docente para agregar
-                <input class="form-control" type="search" name="docente" value="{{ busqueda_docente }}" maxlength="100" autocomplete="off"
+                <input class="form-control" id="buscar-docente" type="search" name="docente" value="{{ busqueda_docente }}" maxlength="100" autocomplete="off"
                        placeholder="Nombre, apellido o código" data-docente-search
                        data-url="{% url 'capacitaciones:buscar_docentes' capacitacion.pk %}" aria-controls="pp-resultados-docentes">
             </label>

@@ -354,6 +354,7 @@ def detalle_capacitacion(request, pk):
         'facultades_participantes': facultades_participantes,
         'estados_participantes': sorted({part.estado_horas for part in participaciones}),
         'inscritos': sum(part.estado_asistencia != 'Cancelado' for part in participaciones),
+        'ya_empezo': capacitacion.fecha_inicio <= timezone.localdate(),
         'pendientes_horas': sum(part.estado_revision == 'pendiente' for part in participaciones),
         'participantes_acreditados': sum(bool(part.horas_reconocidas) for part in participaciones),
         'horas_acreditadas_curso': sum(part.horas_reconocidas for part in participaciones),

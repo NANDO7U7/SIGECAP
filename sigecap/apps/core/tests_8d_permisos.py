@@ -296,7 +296,7 @@ class BotonesTests(Base):
                 self.client.force_login(user)
                 ficha = self.client.get(self.url('detalle')).content.decode()
                 self.assertEqual('Comentario privado 8D' in ficha, ve)
-                self.assertEqual('Estado Evidencias' in ficha, ve)
+                self.assertEqual('data-resumen-evidencias' in ficha, ve)
                 self.assertIn('Índice de Satisfacción', ficha)  # el promedio sí es común
                 response = self.client.get(lista)
                 self.assertEqual('<th>Evidencias</th>' in response.content.decode(), ve)

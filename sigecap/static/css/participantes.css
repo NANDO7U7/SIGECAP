@@ -102,3 +102,12 @@
 .pp-docentes-nota { margin: 0; color: var(--text-muted); font-size: .9rem; }
 .pp-agregar-nota summary { min-height: 32px; font-size: .9rem; }
 .pp-agregar-nota label { display: block; max-width: 180px; }
+
+/* Ficha de una capacitación: como la maqueta, una fila por cada cosa que se revisa o se hace. */
+.ficha-cabecera { align-items: center; }
+.ficha-cabecera p { margin: 0; color: var(--text-muted); }
+.ficha-aviso { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.ficha-aviso p { margin: 4px 0 0; }
+.opciones-fila { display: flex; flex-wrap: wrap; gap: 8px; flex: none; }
+.ficha-mas summary { margin-bottom: 10px; }
+.course-detail-page .pila + .card, .course-detail-page .pila + section { margin-top: 24px; }
