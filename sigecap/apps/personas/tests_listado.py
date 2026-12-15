@@ -46,6 +46,29 @@ class ListaPersonasConsultasTests(TestCase):
         self.assertEqual((persona.total_cursos, persona.total_aprobados, persona.total_horas_acumuladas),
                          (1, 1, 8))
 
+    def test_horas_hechas_y_finalizadas_aunque_no_esten_aprobadas(self):
+        finalizada, = crear_capacitaciones(1, self.catalogos, con_relaciones=False)
+        planificada, retirada = crear_capacitaciones(2, self.catalogos, estado='Planificada', con_relaciones=False)
+        persona = crear_persona(self.catalogos)
+        pendiente = Participacion.objects.create(capacitacion=finalizada, persona=persona)
+        Participacion.objects.filter(pk=pendiente.pk).update(estado_revision='pendiente', horas_completadas=18)
+        Participacion.objects.create(capacitacion=planificada, persona=persona)
+        cancelada = Participacion.objects.create(capacitacion=retirada, persona=persona)
+        Participacion.objects.filter(pk=cancelada.pk).update(estado_asistencia='Cancelado', horas_completadas=5)
+
+        response = self.client.get(self.url)
+        fila, = response.context['personas']
+
+        self.assertEqual((fila.total_horas_acumuladas, fila.total_horas_hechas, fila.total_finalizadas), (None, 18, 1))
+        self.assertContains(response, '0 h acreditadas')
+        self.assertContains(response, '18 h hechas · 3 capacitaciones, 1 finalizada')
+
+    def test_acreditacion_historica_cuenta_como_horas_hechas(self):
+        self.crear_personas_con_historial(1)
+        response = self.client.get(self.url)
+        self.assertEqual(response.context['personas'][0].total_horas_hechas, 8)
+        self.assertContains(response, '8 h acreditadas')
+
     def test_orden_estable_apellidos_nombres_id(self):
         for _ in range(3):
             crear_persona(self.catalogos, nombres='Ana', apellidos='García')

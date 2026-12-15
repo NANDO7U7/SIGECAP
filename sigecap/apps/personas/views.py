@@ -11,6 +11,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum, Avg
+from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -47,10 +48,15 @@ def lista_personas(request):
     # Subconsultas por fila en lugar de Count/Sum con JOIN + GROUP BY sobre todo el padrón:
     # PostgreSQL solo las calcula para las 25 personas de la página (apps/core/consultas.py).
     acreditadas = Participacion.acreditadas()
+    vigentes = ~Q(estado_asistencia='Cancelado')
     personas = Persona.objects.select_related('facultad').annotate(
         total_cursos=contar(Participacion, 'persona'),
         total_aprobados=contar(Participacion, 'persona', acreditadas),
         total_horas_acumuladas=sumar(Participacion, 'persona', 'horas_acreditadas', acreditadas),
+        # Horas hechas aunque todavía no se aprueben; una acreditación histórica no tiene
+        # horas completadas registradas y cuenta con sus horas acreditadas.
+        total_horas_hechas=sumar(Participacion, 'persona', Coalesce('horas_completadas', 'horas_acreditadas'), vigentes),
+        total_finalizadas=contar(Participacion, 'persona', vigentes, Q(capacitacion__estado='Finalizada')),
     ).order_by('apellidos', 'nombres', 'id')  # orden estable: el id desempata homónimos
 
     if query:

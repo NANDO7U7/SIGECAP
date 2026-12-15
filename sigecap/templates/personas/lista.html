@@ -55,8 +55,8 @@
                 <small>{{ p.cargo_actual|default:p.get_tipo_personal_display }} · {{ p.facultad.nombre|default:"Sin facultad" }} · {{ p.codigo_empleado }}</small>
             </span>
             <span class="fila-dato">
-                <strong>{{ p.total_horas_acumuladas|default:0 }} h</strong>
-                <small>{{ p.total_cursos }} {{ p.total_cursos|pluralize:"capacitación,capacitaciones" }}</small>
+                <strong>{{ p.total_horas_acumuladas|default:0 }} h acreditadas</strong>
+                <small>{{ p.total_horas_hechas|default:0 }} h hechas · {{ p.total_cursos }} {{ p.total_cursos|pluralize:"capacitación,capacitaciones" }}{% if p.total_finalizadas %}, {{ p.total_finalizadas }} {{ p.total_finalizadas|pluralize:"finalizada,finalizadas" }}{% endif %}</small>
             </span>
         </a>
         {% empty %}
