@@ -1,9 +1,8 @@
 # Aprobación de horas en Fichas de Cursos
 
 La ficha muestra las horas programadas del curso, las horas completadas de
-cada participante y las horas acreditadas. Una matrícula, un registro QR,
-el cierre del curso y una importación registran datos de formación sin
-acreditar horas.
+cada participante y las horas acreditadas. Una matrícula, el cierre del
+curso y una importación registran datos de formación sin acreditar horas.
 
 ## Flujo de revisión
 

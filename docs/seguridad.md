@@ -218,7 +218,7 @@ del evento. Reutilizar un catálogo existente no exige permiso para mantenerlo;
 crear uno nuevo o cambiar datos de proveedor sí requiere permiso administrativo.
 Si PIF crea o actualiza una persona global, también exige su permiso funcional.
 Guardado e importación son transaccionales: una denegación revierte cambios
-parciales. Los flujos autenticados de asistencia QR y encuestas siguen siendo
+parciales. Las encuestas autenticadas siguen siendo
 operaciones normales, sin exigir staff indiscriminadamente.
 
 No se asignaron permisos ni se actualizaron cuentas existentes. El personal
@@ -606,7 +606,7 @@ no existe aún el directorio local de estáticos recopilados.
   no se cambiaron ni se comprobó su contenido en bases reales.
 - Las fuentes y scripts de CDN siguen siendo dependencias de disponibilidad.
 - La identidad docente no tiene una relación explícita con la cuenta Django:
-  definir acceso por propietario en portales, QR y encuestas requiere una política
+  definir acceso por propietario en portales y encuestas requiere una política
   adicional y no se inventó una asociación entre modelos.
 - El proxy HTTPS y la protección de archivos media en el servidor de publicación
   requieren validación en ese entorno. No se ejecutó un despliegue.
