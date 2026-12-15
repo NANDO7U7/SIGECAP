@@ -74,7 +74,8 @@ class ConstanciaPdfEscapeTests(TestCase):
             estado_asistencia='Aprobó', estado_revision=None, horas_acreditadas=8,
         )
         cls.usuario = User.objects.create_user('lector_constancias')
-        cls.usuario.user_permissions.add(Permission.objects.get(codename='view_persona'))
+        cls.usuario.user_permissions.add(Permission.objects.get(codename='view_persona'),
+                                         Permission.objects.get(codename='view_participacion'))
 
     def test_pdf_se_genera_y_muestra_los_datos_literalmente(self):
         self.client.force_login(self.usuario)

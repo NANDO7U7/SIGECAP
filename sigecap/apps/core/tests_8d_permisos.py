@@ -340,15 +340,16 @@ class BotonesTests(Base):
 
     def test_portal(self):
         encuesta, matriz = self.url('encuesta'), f'"{reverse("personas:matriz_docente")}" style='
-        for user, responde, ve_matriz in (
-            (self.coordinadores[0], True, True), (self.consulta, False, True),
-            (usuario_con_permisos('p_padron', 'personas.view_persona'), False, False),
+        # Solo con view_persona no se ven sus capacitaciones: exigen view_participacion (auditoría PR #12).
+        for user, ve_cursos, responde, ve_matriz in (
+            (self.coordinadores[0], True, True, True), (self.consulta, True, False, True),
+            (usuario_con_permisos('p_padron', 'personas.view_persona'), False, False, False),
         ):
             with self.subTest(user=user.username):
                 self.client.force_login(user)
                 html = self.client.get(reverse('personas:portal_docente'), {'docente': self.inscrita.pk}).content.decode()
-                self.assertIn(self.cap.nombre, html)
-                self.assertEqual((encuesta in html, matriz in html), (responde, ve_matriz))
+                self.assertEqual(
+                    (self.cap.nombre in html, encuesta in html, matriz in html), (ve_cursos, responde, ve_matriz))
 
     def test_perfil_pif(self):
         self.client.force_login(self.coordinadores[0])
