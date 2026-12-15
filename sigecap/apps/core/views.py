@@ -65,7 +65,25 @@ def dashboard_view(request):
         .filter(num_capacitaciones__gt=0).order_by('nombre', 'pk')
         .values('nombre', 'num_capacitaciones')
     )
+    # Barras del diseño sencillo: el alto o ancho de cada una es su parte del valor mayor.
+    nombres_meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+                     'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
+    tope_f, tope_p = max(trend_formaciones + [1]), max(trend_participaciones + [1])
+    meses = [
+        {'nombre': nombre, 'corto': nombre[:3], 'formaciones': f, 'participaciones': p,
+         'alto_f': round(f * 100 / tope_f), 'alto_p': round(p * 100 / tope_p)}
+        for nombre, f, p in zip(nombres_meses, trend_formaciones, trend_participaciones)
+    ]
+    tope_area = max([area['num_capacitaciones'] for area in areas] + [1])
+    areas_barras = sorted(
+        ({'nombre': area['nombre'], 'total': area['num_capacitaciones'],
+          'ancho': round(area['num_capacitaciones'] * 100 / tope_area)} for area in areas),
+        key=lambda area: (-area['total'], area['nombre']),
+    )
     context = {
+        'meses': meses,
+        'areas_barras': areas_barras,
+        'total_personal': Persona.objects.filter(tipo_personal__in=['Docente', 'Ambos']).count(),
         'total_capacitaciones': Capacitacion.objects.count(),
         'total_participantes': Participacion.objects.count(),
         'total_aprobados': aprobaciones.count(),

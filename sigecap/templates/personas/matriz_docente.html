@@ -1,8 +1,13 @@
 {% extends 'base.html' %}
+{% load static %}
 
 {% block title %}Registrar docente — SIGECAP{% endblock %}
 {% block page_title %}Registrar docente{% endblock %}
 {% block page_subtitle %}Avance de cada docente en las competencias del PIF.{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/sencillo-paginas.css' %}?v=20261215-1">
+{% endblock %}
 
 {% block header_buttons %}
 {% if puede_matricular and puede_cambiar_matricula %}
@@ -44,109 +49,65 @@
     {% endif %}
 </form>
 
-<!-- Tabla Cuadrícula de la Matriz Docente (Estilo Excel Institucional) -->
-<div class="card" style="padding: 0; overflow: hidden;">
-    <div class="table-responsive" style="max-height: 600px; overflow: auto;">
-        <table class="data-table" style="font-size: 12px; border-collapse: separate; border-spacing: 0;">
-            <thead style="position: sticky; top: 0; z-index: 30; background: #f8fafc;">
-                <tr>
-                    <th style="position: sticky; left: 0; z-index: 35; background: #f1f5f9; min-width: 220px; box-shadow: 2px 0 5px rgba(0,0,0,0.05);">
-                        Docente
-                    </th>
-                    <th style="min-width: 100px;">Facultad</th>
-                    <th style="min-width: 110px;">Contrato</th>
-                    <th style="min-width: 110px;">Grado</th>
-                    <th style="min-width: 90px; text-align: center;">Avance</th>
-                    <th>Horas del año</th>
-                    
-                    {% for comp in competencias %}
-                    <th style="min-width: 160px; text-align: center; border-left: 1px solid var(--border-light); background: #f8fafc; font-size: 11px;" title="{{ comp.nombre }} ({{ comp.categoria }})">
-                        <div style="font-weight: 700; color: var(--color-primary); line-height: 1.2;">{{ comp.nombre|truncatechars:38 }}</div>
-                        <small style="color: var(--text-muted); font-size: 10px; font-weight: 500;">{{ comp.categoria|truncatechars:20 }}</small>
-                    </th>
-                    {% endfor %}
-                </tr>
-            </thead>
-            <tbody>
-                {% for fila in matriz_filas %}
-                <tr>
-                    <!-- Columna fija Docente -->
-                    <td style="position: sticky; left: 0; z-index: 20; background: #ffffff; box-shadow: 2px 0 5px rgba(0,0,0,0.05);">
-                        {% if perms.personas.view_persona %}
-                        <a href="{% url 'personas:ficha' fila.docente.id %}" style="font-weight: 700; color: var(--color-primary); text-decoration: none;">
-                            {{ fila.docente.nombre_completo }}
-                        </a>
-                        {% else %}<strong>{{ fila.docente.nombre_completo }}</strong>{% endif %}
-                        <br><small style="color: var(--text-muted); font-size: 10px;">{{ fila.docente.codigo_empleado }}</small>
-                    </td>
-                    <td>{{ fila.docente.facultad.codigo|default:"-" }}</td>
-                    <td><small>{{ fila.docente.tipo_contrato|default:"Tiempo Completo" }}</small></td>
-                    <td><small>{{ fila.docente.grado_academico|default:"-" }}</small></td>
-                    
-                    <!-- Barra de % Avance -->
-                    <td style="text-align: center;">
-                        <span style="font-weight: 700; color: {% if fila.pct_avance > 60 %}var(--color-success){% elif fila.pct_avance > 30 %}var(--color-secondary){% else %}var(--text-muted){% endif %};">
-                            {{ fila.pct_avance }}%
-                        </span>
-                    </td>
-
-                    <td>{{ fila.docente.horas_acreditadas_anio }} / {{ fila.docente.meta_horas_anuales }} h</td>
-                    <!-- Celdas de Competencias -->
-                    {% for celda in fila.celdas %}
-                    <td style="text-align: center; border-left: 1px solid var(--border-subtle); padding: 8px 6px;">
-                        {% if celda.matricula %}
-                            {% if celda.matricula.estado == 'Aprobado' %}
-                                <div style="{% if puede_cambiar_matricula %}cursor: pointer;{% endif %}" {% if puede_cambiar_matricula %}data-matricula="{{ fila.docente.id }}|{{ celda.competencia.id }}" data-estado="{{ celda.matricula.estado }}" data-fecha="{{ celda.matricula.fecha_completado|date:'Y-m-d' }}" data-especialidad="{{ celda.matricula.nombre_curso_especialidad|default_if_none:'' }}" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}')"{% endif %} title="Aprobado el {{ celda.matricula.fecha_completado|date:'d/m/Y'|default:'S/F' }}">
-                                    <span class="badge badge-finalizada" style="font-size: 10px; padding: 2px 6px;">
-                                        ✓ {% if celda.matricula.fecha_completado %}{{ celda.matricula.fecha_completado|date:"d/m/y" }}{% else %}Completado{% endif %}
-                                    </span>
-                                </div>
-                            {% elif celda.matricula.estado == 'En Curso' %}
-                                <div style="{% if puede_cambiar_matricula %}cursor: pointer;{% endif %}" {% if puede_cambiar_matricula %}data-matricula="{{ fila.docente.id }}|{{ celda.competencia.id }}" data-estado="{{ celda.matricula.estado }}" data-fecha="{{ celda.matricula.fecha_completado|date:'Y-m-d' }}" data-especialidad="{{ celda.matricula.nombre_curso_especialidad|default_if_none:'' }}" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}')"{% endif %} title="En Curso">
-                                    <span class="badge badge-en-curso" style="font-size: 10px; padding: 2px 6px;">
-                                        En Curso
-                                    </span>
-                                </div>
-                            {% else %}
-                                <div style="{% if puede_cambiar_matricula %}cursor: pointer;{% endif %} color: var(--text-muted);" {% if puede_cambiar_matricula %}data-matricula="{{ fila.docente.id }}|{{ celda.competencia.id }}" data-estado="{{ celda.matricula.estado }}" data-fecha="{{ celda.matricula.fecha_completado|date:'Y-m-d' }}" data-especialidad="{{ celda.matricula.nombre_curso_especialidad|default_if_none:'' }}" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}')"{% endif %} title="Pendiente">
-                                    -
-                                </div>
-                            {% endif %}
-                        {% else %}
-                            <div style="{% if puede_matricular %}cursor: pointer;{% endif %} color: #cbd5e1;" {% if puede_matricular %}onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}')"{% endif %} title="{% if puede_matricular %}Clic para matricular o registrar{% else %}Sin matrícula{% endif %}">
-                                {% if puede_matricular %}<span class="material-symbols-outlined" style="font-size: 14px;">add</span>{% else %}-{% endif %}
-                            </div>
-                        {% endif %}
-                    </td>
-                    {% endfor %}
-                </tr>
-                {% empty %}
-                <tr>
-                    <td colspan="15" style="text-align: center; padding: 36px; color: var(--text-muted);">
-                        No hay docentes con esos filtros.
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-</div>
-
-</div>
-
-<!-- Modal Flotante para Registrar/Actualizar Matrícula -->
 {% if puede_matricular or puede_cambiar_matricula %}
-<div id="modalMatricula" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); z-index: 100; align-items: center; justify-content: center;">
-    <div style="background: white; border-radius: var(--radius-lg); width: 90%; max-width: 520px; padding: 28px; box-shadow: var(--shadow-lg);">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-            <h2 style="font-size: 20px;">Anotar avance</h2>
-            <button type="button" onclick="cerrarModalMatricula()" aria-label="Cerrar" style="min-width: 44px; min-height: 44px; border: none; background: none; cursor: pointer; font-size: 20px; color: var(--text-muted);">&times;</button>
+<p class="matriz-ayuda">Toca una celda para anotar el avance de ese docente en esa competencia. Desliza la tabla hacia un lado para ver todas.</p>
+{% endif %}
+<div class="hoja" tabindex="0" role="region" aria-label="Avance por competencia">
+    <table class="mat">
+        <thead>
+            <tr>
+                <th scope="col">Docente</th>
+                {% for comp in competencias %}
+                <th scope="col" title="{{ comp.nombre }} ({{ comp.categoria }})">{{ comp.nombre|truncatechars:38 }}<small>{{ comp.categoria|truncatechars:20 }}</small></th>
+                {% endfor %}
+                <th scope="col">Avance</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for fila in matriz_filas %}
+            <tr>
+                <td>
+                    {% if perms.personas.view_persona %}<a href="{% url 'personas:ficha' fila.docente.id %}">{{ fila.docente.nombre_completo }}</a>{% else %}<strong>{{ fila.docente.nombre_completo }}</strong>{% endif %}
+                    <small>{{ fila.docente.codigo_empleado }} · {{ fila.docente.facultad.codigo|default:"Sin facultad" }} · {{ fila.docente.horas_acreditadas_anio }} de {{ fila.docente.meta_horas_anuales }} h</small>
+                </td>
+                {% for celda in fila.celdas %}
+                <td>
+                    {% if celda.matricula %}
+                    {% with m=celda.matricula %}
+                    {% if puede_cambiar_matricula %}<button type="button" class="celda" data-matricula="{{ fila.docente.id }}|{{ celda.competencia.id }}" data-estado="{{ m.estado }}" data-fecha="{{ m.fecha_completado|date:'Y-m-d' }}" data-especialidad="{{ m.nombre_curso_especialidad|default_if_none:'' }}" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}')" aria-label="{{ fila.docente.nombre_completo }}, {{ celda.competencia.nombre }}: {{ m.estado }}. Cambiar">{% else %}<span class="celda" title="{{ m.estado }}">{% endif %}
+                    {% if m.estado == 'Aprobado' %}<span class="etiqueta c-verde" title="Aprobado el {{ m.fecha_completado|date:'d/m/Y'|default:'S/F' }}">Aprobado{% if m.fecha_completado %} {{ m.fecha_completado|date:"d/m/y" }}{% endif %}</span>
+                    {% elif m.estado == 'En Curso' %}<span class="etiqueta c-azul">En curso</span>
+                    {% else %}<span class="etiqueta c-naranja">Pendiente</span>{% endif %}
+                    {% if puede_cambiar_matricula %}</button>{% else %}</span>{% endif %}
+                    {% endwith %}
+                    {% elif puede_matricular %}
+                    <button type="button" class="celda celda-vacia" onclick="abrirModalMatricula('{{ fila.docente.id }}', '{{ celda.competencia.id }}')" aria-label="{{ fila.docente.nombre_completo }}, {{ celda.competencia.nombre }}: sin anotar. Anotar avance">+</button>
+                    {% else %}<span class="celda-vacia" title="Sin matrícula">—</span>{% endif %}
+                </td>
+                {% endfor %}
+                <td class="avance-celda"><strong>{{ fila.pct_avance }} %</strong><div class="barra-avance c-verde"><i style="width: {{ fila.pct_avance }}%"></i></div></td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="{{ competencias|length|add:2 }}">No hay docentes con esos filtros.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+</div>
+
+<!-- Ventana para anotar el avance de un docente en una competencia -->
+{% if puede_matricular or puede_cambiar_matricula %}
+<div id="modalMatricula" class="ventana" role="dialog" aria-modal="true" aria-labelledby="matricula-titulo">
+    <div class="ventana-caja">
+        <div class="renglon">
+            <h2 id="matricula-titulo">Anotar avance</h2>
+            <button type="button" class="btn btn-outline btn-sm" onclick="cerrarModalMatricula()">Cerrar</button>
         </div>
 
         <form method="POST" action="{% url 'personas:matricular_docente_matriz' %}" onsubmit="enviarSoloCambios()">
             {% csrf_token %}
-            
-            <div class="form-group" style="margin-bottom: 14px;">
+            <div class="form-group">
                 <label for="modal_persona_id">Docente</label>
                 <select name="persona_id" id="modal_persona_id" onchange="cargarMatricula()" required class="form-control">
                     <option value="">Elige un docente</option>
@@ -155,8 +116,7 @@
                     {% endfor %}
                 </select>
             </div>
-
-            <div class="form-group" style="margin-bottom: 14px;">
+            <div class="form-group">
                 <label for="modal_competencia_id">Competencia</label>
                 <select name="competencia_id" id="modal_competencia_id" onchange="cargarMatricula()" required class="form-control">
                     <option value="">Elige una competencia</option>
@@ -165,33 +125,27 @@
                     {% endfor %}
                 </select>
             </div>
-
-            <div class="form-group" style="margin-bottom: 14px;">
+            <div class="form-group">
                 <label for="modal_estado">Estado</label>
                 <select name="estado" id="modal_estado" required class="form-control">
                     <option value="Aprobado">Aprobado</option>
-                    <option value="En Curso">En Curso</option>
+                    <option value="En Curso">En curso</option>
                     <option value="Pendiente">Pendiente</option>
                 </select>
             </div>
-
-            <div class="form-group" style="margin-bottom: 14px;">
+            <div class="form-group">
                 <label for="modal_fecha">Fecha en que terminó</label>
                 <input type="date" name="fecha_completado" id="modal_fecha" class="form-control">
             </div>
-
-            <div class="form-group" style="margin-bottom: 18px;">
+            <div class="form-group">
                 <label for="modal_especialidad">Nombre del curso u observaciones</label>
                 {% comment %} De varias líneas: un campo de una sola uniría los textos que ya tienen saltos de línea.
                    Sin maxlength: recortaría en silencio lo pegado; el servidor avisa si sobra texto. {% endcomment %}
-                <textarea name="nombre_curso_especialidad" id="modal_especialidad" class="form-control" rows="3" style="font-family: inherit;" placeholder="Ej. Taller Internacional SQL para Análisis de Datos"></textarea>
+                <textarea name="nombre_curso_especialidad" id="modal_especialidad" class="form-control" rows="3" placeholder="Ej. Taller Internacional SQL para Análisis de Datos"></textarea>
             </div>
-
-            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+            <div class="ventana-acciones">
                 <button type="button" onclick="cerrarModalMatricula()" class="btn btn-outline">Cancelar</button>
-                <button type="submit" class="btn btn-primary">
-                    Guardar
-                </button>
+                <button type="submit" class="btn btn-primary">Guardar</button>
             </div>
         </form>
     </div>

@@ -1,0 +1,56 @@
+/* Dashboard y Registrar docente en el diseño sencillo (se carga después de sencillo.css). */
+
+/* Cifras */
+.cifras { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 12px; }
+.cifras > div { background: var(--t); color: var(--c); border-radius: 22px; padding: 16px 18px; font-weight: 600; min-width: 0; }
+.cifras b { display: block; font-size: 28px; line-height: 1.2; margin-top: 4px; overflow-wrap: anywhere; }
+.cifras small { display: block; color: var(--text-primary); font-weight: 400; font-size: 14px; }
+
+/* Gráficos hechos con barras simples */
+.tablero-graficos { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; }
+.tablero-graficos .card { margin: 0; display: grid; gap: 14px; align-content: start; }
+.tablero-graficos h2 { margin: 0; }
+.tablero-vacio { margin: 0; padding: 40px 0; text-align: center; color: var(--text-muted); }
+.meses { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; height: 210px; }
+.mes { display: grid; grid-template-rows: 1fr auto; gap: 6px; min-width: 0; }
+.mes-barra { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; border-bottom: 1px solid #b9c0cf; }
+.mes-barra[hidden] { display: none; }
+.mes-barra em { font-style: normal; font-size: 13px; font-weight: 600; }
+.mes-barra i { display: block; width: 100%; max-width: 26px; min-height: 3px; background: var(--color-secondary); border-radius: 4px 4px 0 0; }
+.mes small { text-align: center; font-size: 12px; color: var(--text-muted); }
+.area { padding: 6px 0; }
+.area .renglon { margin-bottom: 6px; }
+.area .barra-avance { margin-top: 0; height: 12px; background: var(--t); }
+.recientes-cabecera { align-items: center; margin-bottom: 12px; }
+.recientes-cabecera h2 { margin: 0; }
+@media (max-width: 860px) { .tablero-graficos { grid-template-columns: minmax(0, 1fr); } }
+
+/* Registrar docente: la tabla de avance */
+.matriz-ayuda { margin: 0; color: var(--text-muted); font-size: 14px; }
+.hoja { overflow: auto; max-height: 70vh; background: #fff; border-radius: 22px; }
+.mat { border-collapse: separate; border-spacing: 0; width: 100%; }
+.mat th, .mat td { padding: 10px 8px; text-align: center; border-bottom: 1px solid var(--border-light); white-space: nowrap; }
+.mat thead th { position: sticky; top: 0; z-index: 2; background: #fff; vertical-align: bottom; white-space: normal; min-width: 96px; font-size: 13px; line-height: 1.25; color: var(--color-primary); }
+.mat thead th small { display: block; font-weight: 400; color: var(--text-muted); }
+.mat th:first-child, .mat td:first-child { position: sticky; left: 0; z-index: 1; background: #fff; text-align: left; white-space: normal; min-width: 180px; max-width: 240px; padding-left: 18px; border-right: 1px solid var(--border-light); }
+.mat thead th:first-child { z-index: 3; }
+.mat td:first-child a, .mat td:first-child strong { font-weight: 600; color: var(--color-primary); text-decoration: none; }
+.mat td:first-child small { display: block; color: var(--text-muted); font-size: 13px; }
+.mat tbody tr:last-child td { border-bottom: 0; }
+.mat .etiqueta { display: inline-block; font-size: 13px; padding: 3px 10px; }
+.mat .celda { border: 0; background: none; padding: 4px; min-height: 36px; min-width: 44px; font: inherit; cursor: pointer; border-radius: 99px; }
+.mat .celda:hover .etiqueta, .mat .celda:focus-visible .etiqueta { box-shadow: inset 0 0 0 2px var(--c); }
+.mat .celda-vacia { color: var(--text-muted); font-size: 18px; }
+.mat .celda-vacia:hover { background: #e3edff; color: var(--color-secondary); }
+.mat .avance-celda { min-width: 110px; }
+.mat .avance-celda strong { display: block; }
+.mat .avance-celda .barra-avance { margin: 4px auto 0; height: 8px; max-width: 90px; background: #e3edff; }
+
+/* Ventana para anotar avance */
+.ventana { display: none; position: fixed; inset: 0; z-index: 100; background: #15171c80; align-items: center; justify-content: center; padding: 16px; }
+.ventana-caja { background: #fff; border-radius: 22px; width: 100%; max-width: 520px; max-height: 90vh; overflow: auto; padding: 24px; display: grid; gap: 14px; }
+.ventana-caja .renglon { align-items: center; }
+.ventana-caja h2 { margin: 0; font-size: 20px; }
+.ventana-caja form { display: grid; gap: 14px; }
+.ventana-caja .form-group { margin: 0; }
+.ventana-acciones { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }

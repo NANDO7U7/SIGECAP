@@ -87,7 +87,7 @@ class OcultarMontosTests(TestCase):
                 response = self.client.get(reverse('core:dashboard'))
                 ve = nombre in self.VEN_MONTOS
                 self.assertEqual(response.context['presupuesto_ejecutado'] is not None, ve)
-                self.assertEqual('Total Invertido' in response.content.decode(), ve)
+                self.assertEqual('Total invertido' in response.content.decode(), ve)
 
     def test_detalle(self):
         for nombre in ('Administrador', 'Coordinador', 'Consulta'):
