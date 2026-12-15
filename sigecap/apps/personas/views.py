@@ -84,22 +84,48 @@ def lista_personas(request):
     return render(request, 'personas/lista.html', context)
 
 
+TIPOS_DOCENTE = ('Docente', 'Ambos')
+MIN_LETRAS_BUSQUEDA = 2
+MAX_RESULTADOS_BUSQUEDA = 20
+
+
+def buscar_docentes_portal(texto):
+    """Docentes (también los que terminaron la formación) que coinciden con cada palabra.
+
+    Cada palabra debe aparecer en nombres, apellidos o código. Devuelve como mucho
+    MAX_RESULTADOS_BUSQUEDA y si hay más, para pedir que se escriba más.
+    """
+    palabras = texto.split()
+    if len(texto) < MIN_LETRAS_BUSQUEDA or not palabras:
+        return [], False
+    consulta = Persona.objects.filter(tipo_personal__in=TIPOS_DOCENTE).select_related('facultad')
+    for palabra in palabras[:6]:
+        consulta = consulta.filter(Q(nombres__icontains=palabra) | Q(apellidos__icontains=palabra)
+                                   | Q(codigo_empleado__icontains=palabra))
+    encontradas = list(consulta.order_by('apellidos', 'nombres')[:MAX_RESULTADOS_BUSQUEDA + 1])
+    return encontradas[:MAX_RESULTADOS_BUSQUEDA], len(encontradas) > MAX_RESULTADOS_BUSQUEDA
+
+
 @permission_required('personas.view_persona', raise_exception=True)
 def portal_docente_view(request):
     """
     Portal del Docente / 'Mi Trayectoria'.
     Línea de tiempo con horas acumuladas, metas anuales, diplomas y retroalimentación.
     """
+    # El padrón puede tener cientos de personas: en vez de una lista con todas, se busca por texto.
+    busqueda = request.GET.get('buscar', '').strip()[:100]
+    resultados, hay_mas = buscar_docentes_portal(busqueda)
+
     persona_id = request.GET.get('docente')
     if persona_id:
         docente = get_object_or_404(Persona.objects.select_related('facultad'), pk=persona_id)
+    elif len(resultados) == 1:
+        docente = resultados[0]  # una sola coincidencia: se abre directo
     else:
-        docente = Persona.objects.filter(tipo_personal__in=['Docente', 'Ambos']).select_related('facultad').first()
+        docente = Persona.objects.filter(tipo_personal__in=TIPOS_DOCENTE).select_related('facultad').first()
 
     if not docente:
         docente = Persona.objects.first()
-
-    docentes_list = Persona.objects.filter(tipo_personal__in=['Docente', 'Ambos']).order_by('apellidos')
 
     # Línea de tiempo cronológica de participaciones
     participaciones_timeline = []
@@ -122,7 +148,9 @@ def portal_docente_view(request):
 
     context = {
         'docente': docente,
-        'docentes_list': docentes_list,
+        'busqueda': busqueda,
+        'resultados': resultados,
+        'hay_mas': hay_mas,
         'timeline': participaciones_timeline,
         'encuestas_respondidas_ids': list(encuestas_respondidas_ids),
         'horas_anio': horas_anio,
