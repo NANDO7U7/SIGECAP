@@ -177,3 +177,32 @@ class PifEnFilasTests(Base):
         docente = nodos['participantesTableBody']['hijos'][0]
         self.assertIn('24 h acreditadas', docente)
         self.assertIn('de 24 h programadas', docente)
+
+
+class CatalogosSencillosTests(Base):
+    def test_listas_en_filas_y_altas_con_etiqueta(self):
+        from django.contrib.auth import get_user_model
+        from apps.catalogos.models import Facultad
+        Facultad.objects.create(codigo='FX', nombre='Facultad dormida', activo=False)
+        self.area('AR9', 'Área de catálogo')
+        self.client.force_login(get_user_model().objects.create_superuser('cat_admin'))
+        html = self.client.get(reverse('catalogos:administracion')).content.decode()
+        for fragmento in ('class="opciones"', 'href="#cat-facultades"', 'Área de catálogo',
+                          'Facultad dormida', 'class="etiqueta c-rosa">Inactiva', 'Agregar facultad',
+                          'Agregar área', 'name="tipo_catalogo" value="facultad"', 'name="tipo_catalogo" value="area"'):
+            self.assertIn(fragmento, html)
+        for viejo in ('data-table', 'badge-finalizada', 'style="'):
+            self.assertNotIn(viejo, html.split('<main')[-1] if '<main' in html else html)
+
+    def test_lector_ve_las_listas_sin_formularios_de_alta(self):
+        from django.contrib.auth import get_user_model
+        from django.contrib.auth.models import Permission
+        lector = get_user_model().objects.create_user('cat_lector', is_staff=True)
+        lector.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label='catalogos', codename__startswith='view_'))
+        self.area('AR8', 'Área para leer')
+        self.client.force_login(lector)
+        response = self.client.get(reverse('catalogos:administracion'))
+        self.assertContains(response, 'Área para leer')
+        self.assertNotContains(response, 'Agregar área')
+        self.assertNotContains(response, 'name="tipo_catalogo"')

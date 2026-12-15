@@ -90,3 +90,11 @@
     .panel-admin .fila { flex-wrap: wrap; }
     .fila-acciones { justify-content: flex-start; width: 100%; }
 }
+
+/* Catálogos */
+.catalogos-sencillos .opciones b { margin-left: 8px; font-weight: 600; opacity: .7; }
+.catalogos-sencillos .card h2 { margin: 0 0 12px; font-size: 18px; }
+.catalogos-sencillos .catalogo-alta { margin-bottom: 12px; align-items: end; }
+.catalogos-sencillos .catalogo-alta label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.catalogos-sencillos .lista-filas { max-height: 420px; overflow-y: auto; }
+.catalogos-sencillos section { scroll-margin-top: 16px; }

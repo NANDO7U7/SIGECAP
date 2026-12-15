@@ -125,3 +125,9 @@
 .pp-resultado-ayuda { margin: 0; font-size: .85rem; color: var(--text-muted, #6b7280); }
 .pp-mas { margin-top: 12px; }
 .pp-mas > summary { cursor: pointer; color: var(--text-muted, #6b7280); margin-bottom: 8px; }
+
+/* Historial de cambios en filas (página propia y dentro de la ficha) */
+.historial-cambios ol.lista-filas { list-style: none; margin: 0; }
+.historial-cambios .fila { align-items: flex-start; }
+.historial-cambios .fila > span:first-child { min-width: 0; }
+[data-history-content] .historial-cambios .lista-filas { padding: 0 14px; background: #f4f7fb; }
