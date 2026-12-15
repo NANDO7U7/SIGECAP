@@ -12,17 +12,33 @@
 
 {% block content %}
 <div class="pila">
-    <form method="GET" class="card filtros">
-        <div class="filtro-ancho">
-            <label for="portal-docente">Ver el avance de</label>
-            <select id="portal-docente" name="docente" onchange="this.form.submit()" class="form-control">
-                {% for d in docentes_list %}
-                <option value="{{ d.id }}" {% if docente and docente.id == d.id %}selected{% endif %}>{{ d.nombre_completo }}{% if d.codigo_empleado %} · {{ d.codigo_empleado }}{% endif %}</option>
-                {% endfor %}
-            </select>
+    <section class="card">
+        <form method="GET" class="filtros" role="search">
+            <div class="filtro-ancho">
+                <label for="portal-buscar">Buscar docente</label>
+                <input type="search" id="portal-buscar" name="buscar" value="{{ busqueda }}" class="form-control"
+                       placeholder="Nombre, apellido o código, por ejemplo DOC-0002" autocomplete="off" minlength="2" maxlength="100">
+            </div>
+            <button type="submit" class="btn btn-primary">Buscar</button>
+        </form>
+        {% if busqueda %}
+        {% if resultados %}
+        <div class="lista-filas" id="portal-resultados">
+            {% for d in resultados %}
+            <a class="fila" href="?docente={{ d.id }}&amp;buscar={{ busqueda|urlencode }}"{% if docente and docente.id == d.id %} aria-current="true"{% endif %}>
+                <span><strong>{{ d.nombre_completo }}</strong><small>{{ d.codigo_empleado|default:"Sin código" }} · {{ d.facultad.nombre|default:"Sin facultad" }}</small></span>
+                {% if not d.activo %}<span class="etiqueta c-morado">Terminó la formación</span>{% elif docente and docente.id == d.id %}<span class="etiqueta c-azul">Viendo</span>{% endif %}
+            </a>
+            {% endfor %}
         </div>
-        <noscript><button type="submit" class="btn btn-secondary">Ver</button></noscript>
-    </form>
+        {% if hay_mas %}<p class="nota-lista">Hay más resultados. Escribe más letras del nombre o el código completo.</p>{% endif %}
+        {% elif busqueda|length < 2 %}
+        <p class="nota-lista">Escribe al menos 2 letras.</p>
+        {% else %}
+        <p class="nota-lista">No encontré ningún docente con «{{ busqueda }}».</p>
+        {% endif %}
+        {% endif %}
+    </section>
 
     {% if docente %}
     {% if not docente.activo %}
