@@ -85,6 +85,37 @@ class AvanceDeSuspendidosEnAdminTests(TestCase):
         self.assertFalse(cambiada.is_valid())
         self.assertIn('terminó la formación', str(cambiada.errors))
 
+    # Auditoría de las correcciones: borrar también cambia el avance, y Django no valida las filas
+    # marcadas para borrar ni la página de borrado.
+
+    def test_el_inline_no_borra_la_matricula_de_un_suspendido(self):
+        borrar = self.formset(DELETE='on')
+        self.assertFalse(borrar.is_valid())
+        self.assertIn('terminó la formación', str(borrar.non_form_errors()))
+        self.assertTrue(MatriculaMatrizDocente.objects.filter(pk=self.matricula.pk).exists())
+
+    def test_la_pagina_de_borrado_no_borra_la_matricula_de_un_suspendido(self):
+        self.client.force_login(self.superusuario)
+        url = reverse('admin:personas_matriculamatrizdocente_delete', args=[self.matricula.pk])
+        self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code, 403)
+        self.assertTrue(MatriculaMatrizDocente.objects.filter(pk=self.matricula.pk).exists())
+
+    def test_el_borrado_masivo_que_incluye_un_suspendido_no_borra_nada(self):
+        de_activa = MatriculaMatrizDocente.objects.create(persona=self.activa, competencia=self.competencia)
+        self.client.force_login(self.superusuario)
+        response = self.client.post(reverse('admin:personas_matriculamatrizdocente_changelist'), {
+            'action': 'delete_selected', 'post': 'yes',
+            '_selected_action': [str(self.matricula.pk), str(de_activa.pk)]})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(MatriculaMatrizDocente.objects.filter(pk__in=[self.matricula.pk, de_activa.pk]).count(), 2)
+
+    def test_la_matricula_de_un_activo_se_sigue_borrando(self):
+        de_activa = MatriculaMatrizDocente.objects.create(persona=self.activa, competencia=self.competencia)
+        self.client.force_login(self.superusuario)
+        url = reverse('admin:personas_matriculamatrizdocente_delete', args=[de_activa.pk])
+        self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code, 302)
+        self.assertFalse(MatriculaMatrizDocente.objects.filter(pk=de_activa.pk).exists())
+
 
 class RevertirHistorialDeFormacionTests(TransactionTestCase):
     def test_revertir_0005_reactiva_a_quien_quedo_suspendido(self):
