@@ -259,7 +259,10 @@ grupo Registro de asistencia, que se quedó sin función al quitar la asistencia
 tenía queda sin ese grupo: puede iniciar sesión pero no ve nada hasta que un administrador le
 asigne otro rol. No se le da Consulta automáticamente porque Consulta ve el padrón. La tabla
 `permisos_agregados_migracion` guarda, con la clave `core.0009:usuarios`, a quién se le quitó, y
-`migrate core 0008` recrea el grupo con sus permisos y se lo devuelve a esos usuarios.
+con `core.0009:permisos` los permisos que tenía el grupo. `migrate core 0008` recrea el grupo con
+esos mismos permisos, incluidos los ajustes hechos a mano, y se lo devuelve a esos usuarios. En
+una base que aplicó `0009` antes de que guardara los permisos, la vuelta atrás usa la lista de
+`0005`.
 
 | Grupo | Permisos nativos | Vistas |
 | --- | --- | --- |

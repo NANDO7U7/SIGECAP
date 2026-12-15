@@ -12,6 +12,7 @@ from django.urls import reverse
 
 from apps.capacitaciones.models import Capacitacion
 from apps.catalogos.models import AreaFormacion, TipoModalidad
+from apps.core.models import PermisoAgregadoMigracion
 
 roles = importlib.import_module('apps.core.migrations.0005_grupos_roles')
 # Tarea 8b (D6 y D8): 0006 añade dos permisos al Coordinador sobre la lista de 0005.
@@ -246,3 +247,34 @@ class MigracionEliminarRegistroAsistenciaTests(TestCase):
         self.assertEqual(permisos_de(REGISTRO), set(roles.REGISTRO_ASISTENCIA))
         self.assertEqual(list(Group.objects.get(name=REGISTRO).user_set.all()), [con_rol])
         self.assertFalse(sin_rol.groups.filter(name=REGISTRO).exists())
+
+    def test_revertir_conserva_los_permisos_ajustados_a_mano(self):
+        """Auditoría PR #9–#14, hallazgo 7: la vuelta atrás devolvía la lista de fábrica de 0005."""
+        roles_0009.recrear_rol(global_apps, None)  # estado de 0008
+        grupo = Group.objects.get(name=REGISTRO)
+        quitado = grupo.permissions.first()
+        agregado = Permission.objects.get(codename='view_persona')
+        grupo.permissions.remove(quitado)
+        grupo.permissions.add(agregado)
+        ajustados = permisos_de(REGISTRO)
+        self.assertNotEqual(ajustados, set(roles.REGISTRO_ASISTENCIA))
+
+        roles_0009.eliminar_rol(global_apps, None)
+        roles_0009.recrear_rol(global_apps, None)
+        self.assertEqual(permisos_de(REGISTRO), ajustados)
+        self.assertFalse(PermisoAgregadoMigracion.objects.filter(migracion=roles_0009.PERMISOS).exists())
+
+    def test_un_grupo_sin_permisos_vuelve_sin_permisos(self):
+        roles_0009.recrear_rol(global_apps, None)
+        Group.objects.get(name=REGISTRO).permissions.clear()
+        roles_0009.eliminar_rol(global_apps, None)
+        roles_0009.recrear_rol(global_apps, None)
+        self.assertEqual(permisos_de(REGISTRO), set())
+
+    def test_sin_permisos_guardados_usa_la_lista_de_0005(self):
+        """Bases que aplicaron 0009 antes de que guardara los permisos."""
+        roles_0009.recrear_rol(global_apps, None)
+        roles_0009.eliminar_rol(global_apps, None)
+        PermisoAgregadoMigracion.objects.filter(migracion=roles_0009.PERMISOS).delete()
+        roles_0009.recrear_rol(global_apps, None)
+        self.assertEqual(permisos_de(REGISTRO), set(roles.REGISTRO_ASISTENCIA))
