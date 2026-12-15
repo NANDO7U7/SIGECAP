@@ -36,6 +36,7 @@ from .forms import (
     EvidenciaForm,
     primer_mensaje_error,
 )
+from . import horario
 from .models import Capacitacion, Participacion, Evidencia, EncuestaSatisfaccion, bloquear_capacitacion
 from .entrada_pif import (
     CAMPOS_MONTOS_ENTRADA_PIF, ConflictoEdicion, horas as horas_pif, leer_cuerpo, validar_entrada_pif,
@@ -165,13 +166,12 @@ def calendario_view(request):
         'Cancelada': '#dc2626',
     }
 
+    total_capacitaciones = 0
     for cap in capacitaciones:
-        eventos.append({
+        total_capacitaciones += 1
+        base = {
             'id': str(cap.id),
             'title': f"{cap.codigo}: {cap.nombre}",
-            'start': cap.fecha_inicio.strftime('%Y-%m-%d'),
-            # FullCalendar end date is exclusive for all-day events, add 1 day
-            'end': (cap.fecha_fin + timedelta(days=1)).strftime('%Y-%m-%d'),
             'url': f"/capacitaciones/{cap.id}/",
             'backgroundColor': color_map.get(cap.estado, '#00236f'),
             'borderColor': color_map.get(cap.estado, '#00236f'),
@@ -183,7 +183,29 @@ def calendario_view(request):
                 'lugar': cap.lugar_o_enlace or 'Campus Central',
                 'inscritos': cap.inscritos,
             }
-        })
+        }
+        fechas = cap.sesiones
+        if not fechas:
+            # Sin horario: un solo bloque de día completo. FullCalendar trata el fin como exclusivo.
+            eventos.append({
+                **base,
+                'start': cap.fecha_inicio.strftime('%Y-%m-%d'),
+                'end': (cap.fecha_fin + timedelta(days=1)).strftime('%Y-%m-%d'),
+            })
+            continue
+        # Con horario: un evento por sesión, todos con el id de la capacitación.
+        por_sesion = horario.horas_sesion(cap.horas_duracion, cap.horas_por_sesion)
+        restantes = cap.horas_duracion
+        for dia in fechas:
+            horas_hoy = min(por_sesion, restantes)
+            restantes -= horas_hoy
+            inicio = datetime.combine(dia, cap.hora_inicio)
+            eventos.append({
+                **base,
+                'groupId': str(cap.id),
+                'start': inicio.strftime('%Y-%m-%dT%H:%M:%S'),
+                'end': (inicio + timedelta(hours=horas_hoy)).strftime('%Y-%m-%dT%H:%M:%S'),
+            })
 
     facultades = Facultad.objects.filter(activo=True)
     areas = AreaFormacion.objects.filter(activo=True)
@@ -195,7 +217,7 @@ def calendario_view(request):
         'facultad_filtro': facultad_filtro,
         'area_filtro': area_filtro,
         'estado_filtro': estado_filtro,
-        'total_eventos': len(eventos),
+        'total_eventos': total_capacitaciones,
     }
     return render(request, 'capacitaciones/calendario.html', context)
 

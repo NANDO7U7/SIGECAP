@@ -80,6 +80,12 @@
                 {{ capacitacion.fecha_inicio|date:"d/M/Y" }} - {{ capacitacion.fecha_fin|date:"d/M/Y" }}
             </div>
         </div>
+        {% if capacitacion.tiene_horario %}
+        <div style="grid-column: span 2;">
+            <small style="color: var(--text-muted); text-transform: uppercase; font-size: 11px; font-weight: 600;">Horario</small>
+            <div style="font-size: 13px; font-weight: 600; color: var(--text-primary);">{{ capacitacion.horario_texto }}</div>
+        </div>
+        {% endif %}
         <div>
             <small style="color: var(--text-muted); text-transform: uppercase; font-size: 11px; font-weight: 600;">Proveedor / Docente</small>
             <div style="font-size: 13px; font-weight: 600; color: var(--text-primary);">

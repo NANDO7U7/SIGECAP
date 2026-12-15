@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load static %}
 
 {% block title %}{% if accion == 'Editar' %}Editar Capacitación: {{ capacitacion.codigo }}{% else %}Nueva Capacitación{% endif %} — SIGECAP{% endblock %}
 {% block page_title %}{% if accion == 'Editar' %}Editar Capacitación: {{ capacitacion.codigo }}{% else %}Registrar Nueva Capacitación{% endif %}{% endblock %}
@@ -8,6 +9,7 @@
 <div class="card" style="max-width: 960px; margin: 0 auto;">
     <form method="POST" action="{% if accion == 'Editar' %}{% url 'capacitaciones:editar' capacitacion.id %}{% else %}{% url 'capacitaciones:crear' %}{% endif %}">
         {% csrf_token %}
+        <input type="hidden" name="usa_horario" value="1">
 
         <div class="card-header">
             <div class="card-title">
@@ -101,8 +103,33 @@
             </div>
 
             <div class="form-group">
-                <label for="fecha_fin">Fecha de Finalización *</label>
-                <input type="date" id="fecha_fin" name="fecha_fin" required value="{% if form.fecha_fin.value %}{% if form.is_bound %}{{ form.fecha_fin.value }}{% else %}{{ form.fecha_fin.value|date:'Y-m-d' }}{% endif %}{% endif %}" class="form-control">
+                <label for="hora_inicio">Hora de Inicio *</label>
+                <input type="time" id="hora_inicio" name="hora_inicio" required step="300" value="{% if form.hora_inicio.value %}{% if form.is_bound %}{{ form.hora_inicio.value }}{% else %}{{ form.hora_inicio.value|time:'H:i' }}{% endif %}{% endif %}" class="form-control">
+                {% include 'capacitaciones/_field_errors.html' with errors=form.hora_inicio.errors %}
+            </div>
+
+            <div class="form-group">
+                <label for="horas_por_sesion">Horas por Sesión *</label>
+                <input type="number" id="horas_por_sesion" name="horas_por_sesion" required min="1" max="12" value="{{ form.horas_por_sesion.value|default_if_none:'' }}" class="form-control" list="horas-sesion-sugeridas">
+                <datalist id="horas-sesion-sugeridas"><option value="8"><option value="4"><option value="2"></datalist>
+                {% include 'capacitaciones/_field_errors.html' with errors=form.horas_por_sesion.errors %}
+            </div>
+
+            <fieldset class="form-group" style="border: 0; padding: 0; margin: 0;">
+                <legend style="font-size: 13px; font-weight: 600; margin-bottom: 6px;">Frecuencia *</legend>
+                <div style="display: flex; gap: 16px; align-items: center; min-height: 38px;">
+                    {% for valor, etiqueta in form.fields.frecuencia.choices %}{% if valor %}
+                    <label style="display: flex; gap: 6px; align-items: center; font-weight: 500;">
+                        <input type="radio" name="frecuencia" value="{{ valor }}" {% if form.frecuencia.value == valor %}checked{% endif %} required>
+                        <span>{{ etiqueta }}</span>
+                    </label>
+                    {% endif %}{% endfor %}
+                </div>
+                {% include 'capacitaciones/_field_errors.html' with errors=form.frecuencia.errors %}
+            </fieldset>
+
+            <div class="form-group" style="grid-column: span 3;">
+                <p id="resumen-horario" aria-live="polite" style="margin: 0; padding: 10px 14px; border-radius: var(--radius-md); background-color: #f8fafc; font-size: 13px;">{% if capacitacion.tiene_horario and not form.is_bound %}Termina el {{ capacitacion.fecha_fin|date:'l j \d\e F \d\e Y' }}. {{ capacitacion.horario_texto }}.{% else %}La fecha de finalización se calcula con la fecha de inicio, las horas y la frecuencia.{% endif %}</p>
                 {% include 'capacitaciones/_field_errors.html' with errors=form.fecha_fin.errors %}
             </div>
 
@@ -160,4 +187,8 @@
         </div>
     </form>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/horario-capacitacion.js' %}"></script>
 {% endblock %}
