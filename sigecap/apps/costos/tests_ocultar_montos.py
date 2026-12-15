@@ -40,7 +40,6 @@ class OcultarMontosTests(TestCase):
         for nombre, grupos in {
             'Administrador': ['Administrador'],
             'Coordinador': ['Coordinador de capacitación'],
-            'Registro': ['Registro de asistencia'],
             'Consulta': ['Consulta'],
             'Consulta + financiera': ['Consulta', 'Consulta financiera'],
         }.items():
@@ -81,7 +80,7 @@ class OcultarMontosTests(TestCase):
         montos.assert_not_called()
 
     def test_dashboard(self):
-        for nombre in ('Administrador', 'Coordinador', 'Registro', 'Consulta', 'Consulta + financiera'):
+        for nombre in ('Administrador', 'Coordinador', 'Consulta', 'Consulta + financiera'):
             with self.subTest(usuario=nombre):
                 self.como(nombre)
                 response = self.client.get(reverse('core:dashboard'))

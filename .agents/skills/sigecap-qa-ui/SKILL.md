@@ -30,7 +30,6 @@ from django.contrib.auth.models import Group, User
 roles_qa = {
     "qa_admin": ["Administrador"],
     "qa_coord": ["Coordinador de capacitación"],
-    "qa_asist": ["Registro de asistencia"],
     "qa_consulta": ["Consulta"],
     "qa_finanzas": ["Consulta", "Consulta financiera"],
 }

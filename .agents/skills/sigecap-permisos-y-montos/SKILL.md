@@ -30,12 +30,12 @@ son relativas al directorio `sigecap/`.
 |---|---|---|
 | Administrador | Todo en capacitaciones, personas, catálogos y costos, más `core.view_auditlog` | Sí |
 | Coordinador de capacitación | Registra cursos, inscribe, sube evidencias y edita personas; `aprobar_horas`; **sin** editar ni borrar cursos guardados, retirar participantes ni borrar evidencias (`core/0008`) | No |
-| Registro de asistencia | Ver cursos, registrar asistencia (QR) y encuestas | No |
 | Consulta | Solo lectura de cursos y personas | No |
 | Consulta financiera | Solo `costos.view_gastocapacitacion` y `costos.view_presupuestoanual`; se combina con otro rol | Sí (lectura) |
 
 - **Nunca edites `0005`.** Para cambiar un rol, crea una migración de datos nueva en `core` que dependa
   de la última, idempotente (`get_or_create` + `permissions.set`) y reversible.
+- `core/0009` eliminó el grupo Registro de asistencia (sin función desde que se quitó el QR).
 - Los superusuarios no necesitan grupo.
 
 ## Montos (regla estricta)
