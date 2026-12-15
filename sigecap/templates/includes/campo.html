@@ -1,0 +1,6 @@
+{# Campo de formulario con su error al lado. Uso: campo=form.nombres etiqueta="Nombres" tipo="text" #}
+<div class="form-group">
+    <label for="{{ campo.name }}">{{ etiqueta }}{% if not campo.field.required %} <small>(opcional)</small>{% endif %}</label>
+    <input type="{{ tipo|default:'text' }}" id="{{ campo.name }}" name="{{ campo.name }}" class="form-control" value="{{ campo.value|default_if_none:'' }}"{% if campo.field.required %} required{% endif %}{% if campo.field.max_length %} maxlength="{{ campo.field.max_length }}"{% endif %}{% if campo.errors %} aria-invalid="true" aria-describedby="error-{{ campo.name }}"{% endif %}>
+    {% if campo.errors %}<p class="error-campo" id="error-{{ campo.name }}">{{ campo.errors|join:" " }}</p>{% endif %}
+</div>

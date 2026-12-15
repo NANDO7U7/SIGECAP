@@ -37,6 +37,13 @@ class PersonaForm(forms.ModelForm):
                 data['meta_horas_anuales'] = 40
         super().__init__(data, *args, **kwargs)
 
+    def save(self, commit=True):
+        if self.instance._state.adding or not commit:
+            return super().save(commit)
+        # Solo los campos del formulario: no revive a quien terminó la formación mientras se editaba.
+        self.instance.save(update_fields=[*self.fields, 'updated_at'])
+        return self.instance
+
     def clean_documento_identidad(self):
         return self.cleaned_data['documento_identidad'] or None
 

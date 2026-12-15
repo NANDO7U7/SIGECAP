@@ -1,6 +1,8 @@
 """Grupos de roles (migración core/0005) y acceso por rol a las vistas de consulta."""
+import re
 import importlib
 from datetime import date
+from html import unescape
 
 from django.apps import apps as global_apps
 from django.contrib.auth import get_user_model
@@ -154,23 +156,42 @@ class MenuPorPermisosTests(TestCase):
         cls.admin = User.objects.create_user('menu_admin', is_staff=True)
         cls.admin.groups.add(Group.objects.get(name=ADMIN))
 
+    PAGINAS = ('core:inicio', 'core:mas', 'core:dashboard')
+
+    def enlaces(self, usuario):
+        """Enlaces del menú, del inicio por tareas y de «Más»."""
+        self.client.force_login(usuario)
+        html = ''.join(self.client.get(reverse(pagina)).content.decode() for pagina in self.PAGINAS)
+        return {unescape(enlace) for enlace in re.findall(r'href="(/[^"#]*)"', html)}
+
     def test_registro_ve_solo_lo_suyo(self):
-        self.client.force_login(self.registro)
-        response = self.client.get(reverse('core:dashboard'))
-        self.assertContains(response, reverse('capacitaciones:calendario'))
+        enlaces = self.enlaces(self.registro)
+        self.assertIn(reverse('capacitaciones:calendario'), enlaces)
         for oculto in ('personas:lista', 'personas:portal_docente', 'personas:matriz_docente',
                        'costos:dashboard', 'catalogos:administracion', 'core:panel_administracion',
                        'capacitaciones:crear'):
             with self.subTest(enlace=oculto):
-                self.assertNotContains(response, f'href="{reverse(oculto)}"')
+                self.assertNotIn(reverse(oculto), enlaces)
 
     def test_administrador_con_staff_ve_todo(self):
-        self.client.force_login(self.admin)
-        response = self.client.get(reverse('core:dashboard'))
+        enlaces = self.enlaces(self.admin)
         for visible in ('personas:lista', 'personas:matriz_docente', 'costos:dashboard',
                         'catalogos:administracion', 'core:panel_administracion', 'capacitaciones:crear'):
             with self.subTest(enlace=visible):
-                self.assertContains(response, f'href="{reverse(visible)}"')
+                self.assertIn(reverse(visible), enlaces)
+
+    def test_ningun_enlace_lleva_a_una_pagina_prohibida(self):
+        User = get_user_model()
+        usuarios = [User.objects.create_user('menu_sin_grupo'), User.objects.create_superuser('menu_super'), self.admin]
+        for indice, rol in enumerate(roles.ROLES):
+            usuario = User.objects.create_user(f'menu_{indice}')
+            usuario.groups.add(Group.objects.get(name=rol))
+            usuarios.append(usuario)
+        for usuario in usuarios:
+            for enlace in self.enlaces(usuario) if usuario.has_perm('capacitaciones.view_capacitacion') else ():
+                if not enlace.startswith('/static/'):
+                    with self.subTest(usuario=usuario.username, enlace=enlace):
+                        self.assertEqual(self.client.get(enlace).status_code, 200)
 
 
 class MigracionPermisosCoordinador8bTests(TestCase):

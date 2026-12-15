@@ -5,7 +5,7 @@ from django.db.models import BooleanField, Exists, OuterRef, Q, Value
 from apps.core.montos import MAX_MONTO_INSTITUCIONAL
 from apps.core.permissions import puede_ver_montos
 
-from .models import Participacion
+from .models import Evidencia, Participacion
 
 MENSAJE_HISTORIAL = 'La capacitación conserva inscripciones y su historial.'
 MENSAJE_DEPENDIENTES = ('No tiene permiso para eliminar los gastos, encuestas o evidencias asociados '
@@ -17,6 +17,11 @@ DEPENDIENTES_CAPACITACION = (
     ('encuestas', 'capacitaciones.delete_encuestasatisfaccion'),
     ('evidencias', 'capacitaciones.delete_evidencia'),
 )
+
+
+def evidencias_pendientes():
+    """Condición: finalizada y sin ninguna evidencia. NOT EXISTS (anti join), sin contar evidencias."""
+    return Q(estado='Finalizada') & ~Exists(Evidencia.objects.filter(capacitacion=OuterRef('pk')))
 
 
 class ConHistorial(Exception):

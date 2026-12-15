@@ -10,7 +10,7 @@ from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.forms import DecimalField
 from django.db.models import Q, Avg, Count, Exists, F, OuterRef, Prefetch, Sum, ProtectedError
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, transaction
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from apps.catalogos.carga import nombre_normalizado
@@ -43,10 +43,11 @@ from .entrada_pif import (
 )
 from .reglas import (
     MENSAJE_DEPENDIENTES, MENSAJE_HISTORIAL, ConHistorial, DependientesSinPermiso, anotar_eliminable,
-    comprobar_eliminacion, inscripciones_vigentes, validar_cambio_proyecto,
+    comprobar_eliminacion, evidencias_pendientes, inscripciones_vigentes, validar_cambio_proyecto,
 )
 from .revision_horas import puede_revisar, puede_ver_historial
 from apps.catalogos.models import Facultad, AreaFormacion, TipoModalidad, Proveedor, Proyecto
+from apps.personas.formacion import comprobar_inscripcion
 from apps.personas.models import Persona
 from apps.costos.models import GastoCapacitacion
 from apps.costos.totales import (
@@ -85,9 +86,14 @@ def lista_capacitaciones(request):
         num_inscritos=contar(Participacion, 'capacitacion', ~Q(estado_asistencia='Cancelado')),
         num_evidencias=contar(Evidencia, 'capacitacion'),
     ).order_by('-fecha_inicio', 'id')
-    # Finalizada y sin ninguna evidencia: NOT EXISTS (anti join), sin contar evidencias.
-    evidencias_pendientes = Q(estado='Finalizada') & ~Exists(
-        Evidencia.objects.filter(capacitacion=OuterRef('pk')))
+    # Desde el inicio se llega con una tarea: la misma lista, con las capacitaciones que le sirven.
+    tarea = request.GET.get('tarea', '')
+    if tarea == 'inscribir' and request.user.has_perm('capacitaciones.add_participacion'):
+        capacitaciones = capacitaciones.exclude(estado='Cancelada')
+    elif tarea == 'evidencias' and request.user.has_perm('capacitaciones.add_evidencia'):
+        capacitaciones = capacitaciones.exclude(estado='Cancelada').filter(fecha_inicio__lte=timezone.localdate())
+    else:
+        tarea = ''
 
     if query:
         capacitaciones = capacitaciones.filter(
@@ -106,14 +112,14 @@ def lista_capacitaciones(request):
         # y DISTINCT obligaría a calcular las subconsultas de todas las filas.
         capacitaciones = capacitaciones.filter(facultades__id=facultad_filtro)
     if solo_evidencias_pendientes == '1':
-        capacitaciones = capacitaciones.filter(evidencias_pendientes)
+        capacitaciones = capacitaciones.filter(evidencias_pendientes())
 
     areas = AreaFormacion.objects.filter(activo=True)
     facultades = Facultad.objects.filter(activo=True)
 
     # Conteo de capacitaciones con evidencias pendientes
     total_evidencias_pendientes = (
-        Capacitacion.objects.filter(evidencias_pendientes).count() if ver_evidencias else 0)
+        Capacitacion.objects.filter(evidencias_pendientes()).count() if ver_evidencias else 0)
 
     pagina = paginar(request, capacitaciones, parametros=parametros)
 
@@ -129,6 +135,10 @@ def lista_capacitaciones(request):
         'facultad_filtro': facultad_filtro,
         'solo_evidencias_pendientes': solo_evidencias_pendientes,
         'total_evidencias_pendientes': total_evidencias_pendientes,
+        'tarea': tarea,
+        'ancla': {'inscribir': '#participantes-panel', 'evidencias': '#evidencias'}.get(tarea, ''),
+        'ver_evidencias': ver_evidencias,
+        'columnas': 10 if ver_evidencias else 9,
     }
     return render(request, 'capacitaciones/lista.html', context)
 
@@ -550,6 +560,12 @@ def registrar_asistencia_qr(request, pk):
         ).first()
 
         if persona:
+            if not capacitacion.participaciones.filter(persona=persona).exists():
+                try:
+                    comprobar_inscripcion(persona, capacitacion)
+                except ValidationError as error:
+                    messages.error(request, mensaje_validacion(error))
+                    return redirect('capacitaciones:asistencia_qr', pk=pk)
             part, _ = Participacion.objects.get_or_create(
                 capacitacion=capacitacion,
                 persona=persona,
@@ -617,9 +633,14 @@ def inscribir_participante(request, pk):
                 calificacion = DecimalField(
                     required=False, min_value=0, max_value=100, max_digits=5, decimal_places=2,
                 ).clean(request.POST.get('calificacion'))
+                persona = Persona.objects.filter(pk=persona_id).first()
+                if persona is None:
+                    raise ValidationError('No se pudo inscribir: la persona no existe.')
+                if not capacitacion.participaciones.filter(persona=persona).exists():
+                    comprobar_inscripcion(persona, capacitacion)
                 _, created = Participacion.objects.get_or_create(
                     capacitacion=capacitacion,
-                    persona_id=persona_id,
+                    persona=persona,
                     defaults={'calificacion': calificacion},
                 )
                 if created:
@@ -930,7 +951,6 @@ def sistema_gestion_view(request):
         'anio_seleccionado': anio,
         'anios_disponibles': anios_disponibles,
         'anio_todos': ANIO_TODOS,
-        'motor_catalogo': {'sqlite': 'SQLite', 'postgresql': 'PostgreSQL'}.get(connection.vendor, 'SIGECAP'),
         'areas': areas,
         'facultades': facultades,
         'tipos_modalidad': tipos_modalidad,
@@ -1027,6 +1047,13 @@ def _obtener_o_crear_docente(
     if facultad is not None:
         kwargs['facultad'] = facultad
     return Persona.objects.create(**kwargs), True
+
+
+def inscribir_persona(request, capacitacion, persona):
+    """Inscripción desde la consola o el Excel; la que ya existe se deja igual."""
+    if not persona.activo and not capacitacion.participaciones.filter(persona=persona).exists():
+        comprobar_inscripcion(persona, capacitacion)
+    return record_get_or_create(request, Participacion, capacitacion=capacitacion, persona=persona)
 
 
 def _respuesta_invalida(error):
@@ -1247,10 +1274,10 @@ def _guardar_capacitacion_pif(request, data, entrada, cap):
             if not request.user.has_perm('personas.change_persona'):
                 raise PermissionDenied
             persona.cargo_actual = a.puesto
-            persona.save()
+            persona.save(update_fields=['cargo_actual', 'updated_at'])
 
         # Inscribir a alguien nuevo exige add_participacion; una inscripción existente se deja igual.
-        record_get_or_create(request, Participacion, capacitacion=cap, persona=persona)
+        inscribir_persona(request, cap, persona)
 
     if entrada.montos is not None:
         _guardar_gastos_pif(cap, entrada.montos)
@@ -1330,7 +1357,7 @@ def importar_excel_pif_api(request):
         'imported_count': resultado.importadas,
         'skipped_notes': resultado.notas_omitidas,
         'advertencia': resultado.advertencia,
-        'message': f'Se importaron {resultado.importadas} capacitaciones a PostgreSQL exitosamente '
+        'message': f'Se importaron {resultado.importadas} capacitaciones '
                    f'({resultado.notas_omitidas} notas administrativas omitidas).'
                    f'{" " if resultado.advertencia else ""}{resultado.advertencia}'
     })

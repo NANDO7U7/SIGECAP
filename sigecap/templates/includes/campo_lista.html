@@ -1,0 +1,11 @@
+{# Lista desplegable. Uso: campo=form.sexo etiqueta="Sexo" opciones=sexos #}
+<div class="form-group">
+    <label for="{{ campo.name }}">{{ etiqueta }}</label>
+    <select id="{{ campo.name }}" name="{{ campo.name }}" class="form-control" required{% if campo.errors %} aria-invalid="true" aria-describedby="error-{{ campo.name }}"{% endif %}>
+        {% if not campo.value %}<option value="">Elige una opción</option>{% endif %}
+        {% for valor, texto in opciones %}
+        <option value="{{ valor }}"{% if campo.value == valor %} selected{% endif %}>{{ texto }}</option>
+        {% endfor %}
+    </select>
+    {% if campo.errors %}<p class="error-campo" id="error-{{ campo.name }}">{{ campo.errors|join:" " }}</p>{% endif %}
+</div>
