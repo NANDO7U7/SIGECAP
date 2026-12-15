@@ -105,3 +105,24 @@ class EvidenciasSegurasTests(TestCase):
         self.assertContains(ficha, f'href="{self.url(ev)}"')
         self.assertNotContains(ficha, '/media/')
         self.assertEqual(self.client.get('/media/' + ev.archivo.name).status_code, 404)
+
+
+class SinAsistenciaQrEnAdminTests(TestCase):
+    """Auditoría PR #9: Django Admin seguía ofreciendo «Registro de Asistencia por QR Habilitado»."""
+
+    def test_el_formulario_de_capacitacion_ya_no_ofrece_el_qr(self):
+        admin = get_user_model().objects.create_superuser('admin_sin_qr')
+        curso = Capacitacion.objects.create(
+            codigo='QR-001', nombre='Curso sin QR',
+            area_formacion=AreaFormacion.objects.create(codigo='QR-A', nombre='Área QR'),
+            tipo_modalidad=TipoModalidad.objects.create(tipo='Taller', modalidad='Virtual QR'),
+            fecha_inicio=date(2026, 5, 1), fecha_fin=date(2026, 5, 2),
+        )
+        self.client.force_login(admin)
+        for url in (reverse('admin:capacitaciones_capacitacion_add'),
+                    reverse('admin:capacitaciones_capacitacion_change', args=[curso.pk])):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotContains(response, 'asistencia_qr_habilitada')
+                self.assertContains(response, 'name="nombre"')
