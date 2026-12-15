@@ -83,3 +83,44 @@ class PortalSencilloTests(Base):
                           'Datos personales e institucionales', 'Descargar constancia'):
             self.assertIn(fragmento, html)
         self.assertNotIn('badge-', html)
+
+
+class CostosSencillosTests(Base):
+    def test_barras_por_capacitacion_y_saldo_excedido(self):
+        from decimal import Decimal
+        from django.contrib.auth import get_user_model
+        from apps.catalogos.models import Proyecto
+        from apps.costos.models import GastoCapacitacion, PresupuestoAnual
+        self.client.force_login(get_user_model().objects.create_superuser('costos_admin'))
+        proyecto = Proyecto.objects.create(codigo='P1', nombre='Proyecto')
+        PresupuestoAnual.objects.create(anio=2026, proyecto=proyecto, monto_total_asignado=Decimal('100'))
+        cara, barata = self.course('CARA'), self.course('BARATA')
+        GastoCapacitacion.objects.create(capacitacion=cara, rubro='Inscripción / Honorarios',
+                                         monto_ejecutado=Decimal('120'), estado='Ejecutado')
+        GastoCapacitacion.objects.create(capacitacion=barata, rubro='Materiales y Didácticos',
+                                         monto_ejecutado=Decimal('30'), estado='Ejecutado')
+        response = self.client.get(reverse('costos:dashboard'))
+        self.assertEqual([(c['capacitacion__codigo'], c['ancho']) for c in response.context['por_capacitacion']],
+                         [('CARA', 100), ('BARATA', 25)])
+        self.assertEqual(response.context['pct_usado'], 100)
+        html = response.content.decode()
+        for fragmento in ('class="cifras"', 'Excedido', '-$50.00', 'En qué se usa', 'Por tipo de gasto',
+                          'Gastos registrados'):
+            self.assertIn(fragmento, html)
+        self.assertNotIn('kpi-card', html)
+
+
+class PanelSencilloTests(Base):
+    def test_secciones_con_etiquetas_visibles_y_ventanas(self):
+        from django.contrib.auth import get_user_model
+        self.client.force_login(get_user_model().objects.create_superuser('panel_admin'))
+        self.area('AR1', 'Área visible')
+        html = self.client.get(reverse('core:panel_administracion'), {'tab': 'catalogos', 'subtab': 'areas'}).content.decode()
+        for fragmento in ('class="opciones"', 'aria-current="page">Listas del sistema', 'Área visible',
+                          '<label for="nueva-area-nombre">', 'class="ventana"', 'class="ventana-caja"'):
+            self.assertIn(fragmento, html)
+        for viejo in ('data-table', 'admin-tab-btn', 'placeholder="Nombre del Área'):
+            self.assertNotIn(viejo, html)
+        for tab in ('usuarios', 'capacitaciones', 'auditoria'):
+            with self.subTest(tab=tab):
+                self.assertNotIn('data-table', self.client.get(reverse('core:panel_administracion'), {'tab': tab}).content.decode())

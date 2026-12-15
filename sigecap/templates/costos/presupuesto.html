@@ -1,146 +1,88 @@
 {% extends 'base.html' %}
-{% load usd %}
+{% load static usd %}
 
-{% block title %}Costos y Presupuesto — SIGECAP{% endblock %}
-{% block page_title %}Control Presupuestal y Financiero{% endblock %}
-{% block page_subtitle %}Planificación vs. Ejecución presupuestaria en formación institucional{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/sencillo-paginas.css' %}?v=20261215-3">
+{% endblock %}
+
+{% block title %}Costos — SIGECAP{% endblock %}
+{% block page_title %}Costos{% endblock %}
+{% block page_subtitle %}Cuánto hay, cuánto se ha usado y en qué capacitaciones.{% endblock %}
 
 {% block content %}
-<!-- KPIs Financieros -->
-<div class="kpi-grid">
-    <div class="kpi-card">
-        <div class="kpi-icon-box kpi-icon-blue">
-            <span class="material-symbols-outlined">account_balance_wallet</span>
-        </div>
-        <div class="kpi-info">
-            <h4>Presupuesto Asignado</h4>
-            <div class="kpi-value">{{ total_presupuesto|usd }}</div>
-            <div class="kpi-trend">
-                <span class="material-symbols-outlined" style="font-size: 14px;">calendar_today</span>
-                <span>Año Fiscal {{ CURRENT_YEAR }}</span>
-            </div>
-        </div>
+<div class="pila">
+    <div class="cifras">
+        <div class="c-azul">Presupuesto<b>{{ total_presupuesto|usd }}</b><small>asignado</small></div>
+        <div class="c-morado">Planificado<b>{{ total_planificado|usd }}</b><small>lo que se piensa gastar</small></div>
+        <div class="c-naranja">Usado<b>{{ total_ejecutado|usd }}</b><small>gastos ya pagados</small></div>
+        <div class="{% if excedido %}c-rosa{% else %}c-verde{% endif %}">{% if excedido %}Excedido{% else %}Disponible{% endif %}<b>{{ saldo_disponible|usd }}</b><small>{% if excedido %}se gastó más de lo asignado{% else %}queda por usar{% endif %}</small></div>
     </div>
 
-    <div class="kpi-card">
-        <div class="kpi-icon-box kpi-icon-purple">
-            <span class="material-symbols-outlined">pending_actions</span>
+    {% if total_presupuesto %}
+    <section class="card {% if excedido %}c-rosa{% else %}c-azul{% endif %} avance">
+        <div class="renglon">
+            <strong>Se ha usado el {{ pct_usado }} % del presupuesto</strong>
+            <span>{{ total_ejecutado|usd }} de {{ total_presupuesto|usd }}</span>
         </div>
-        <div class="kpi-info">
-            <h4>Planificado / Estimado</h4>
-            <div class="kpi-value">{{ total_planificado|usd }}</div>
-            <div class="kpi-trend">
-                <span class="material-symbols-outlined" style="font-size: 14px;">assignment</span>
-                <span>Proyectado en eventos</span>
-            </div>
-        </div>
-    </div>
+        <div class="barra-avance"><i style="width: {{ pct_usado }}%"></i></div>
+    </section>
+    {% endif %}
 
-    <div class="kpi-card">
-        <div class="kpi-icon-box kpi-icon-amber">
-            <span class="material-symbols-outlined">receipt_long</span>
-        </div>
-        <div class="kpi-info">
-            <h4>Gasto Ejecutado</h4>
-            <div class="kpi-value" style="color: var(--color-warning);">{{ total_ejecutado|usd }}</div>
-            <div class="kpi-trend">
-                <span class="material-symbols-outlined" style="font-size: 14px;">check_circle</span>
-                <span>Comprobantes pagados</span>
-            </div>
-        </div>
-    </div>
-
-    <div class="kpi-card">
-        <div class="kpi-icon-box kpi-icon-green">
-            <span class="material-symbols-outlined">savings</span>
-        </div>
-        <div class="kpi-info">
-            <h4>Saldo Disponible</h4>
-            <div class="kpi-value" style="color: var(--color-success);">{{ saldo_disponible|usd }}</div>
-            <div class="kpi-trend">
-                <span class="material-symbols-outlined" style="font-size: 14px;">trending_up</span>
-                <span>Margen operativo</span>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Desglose por Rubros y Tabla de Gastos -->
-<div style="display: grid; grid-template-columns: 1fr 2fr; gap: 24px;">
-    <!-- Desglose por Rubros -->
-    <div class="card">
-        <div class="card-header">
-            <div class="card-title">
-                <span class="material-symbols-outlined" style="color: var(--color-primary);">pie_chart</span>
-                <span>Desglose por Rubro</span>
-            </div>
-        </div>
-
-        <div style="display: flex; flex-direction: column; gap: 14px;">
-            {% for r in rubros_summary %}
-            <div>
-                <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px;">
-                    <strong>{{ r.rubro }}</strong>
-                    <span style="color: var(--color-primary); font-weight: 700;">{{ r.total_ejecutado|usd }}</span>
-                </div>
-                <div style="width: 100%; height: 6px; background-color: #e2e8f0; border-radius: 99px; overflow: hidden;">
-                    <div style="width: 45%; height: 100%; background-color: var(--color-secondary); border-radius: 99px;"></div>
-                </div>
-            </div>
+    <section>
+        <h2>En qué se usa</h2>
+        <div class="lista-filas">
+            {% for c in por_capacitacion %}
+            <a class="fila" href="{% url 'capacitaciones:detalle' c.capacitacion_id %}">
+                <span style="flex: 1;">
+                    <strong>{{ c.capacitacion__nombre }}</strong>
+                    <small>{{ c.capacitacion__codigo }}</small>
+                    <span class="barra-avance c-naranja" style="display: block; background: var(--t);"><i style="width: {{ c.ancho }}%"></i></span>
+                </span>
+                <strong class="fila-dato">{{ c.total|usd }}</strong>
+            </a>
             {% empty %}
-            <p style="color: var(--text-muted); font-size: 13px; text-align: center; padding: 20px;">
-                No hay rubros de gasto registrados aún.
-            </p>
+            <p class="fila">Ninguna capacitación tiene gastos pagados.</p>
             {% endfor %}
         </div>
-    </div>
+    </section>
 
-    <!-- Tabla de Gastos Recientes -->
-    <div class="card">
-        <div class="card-header">
-            <div class="card-title">
-                <span class="material-symbols-outlined" style="color: var(--color-secondary);">payments</span>
-                <span>Comprobantes y Gastos Registrados ({{ gastos.count }})</span>
+    <section>
+        <h2>Por tipo de gasto</h2>
+        <div class="lista-filas">
+            {% for r in rubros_summary %}
+            <div class="fila">
+                <span style="flex: 1;">
+                    <strong>{{ r.rubro }}</strong>
+                    <small>Planificado {{ r.total_planificado|usd }}</small>
+                    <span class="barra-avance c-azul" style="display: block; background: var(--t);"><i style="width: {{ r.ancho }}%"></i></span>
+                </span>
+                <strong class="fila-dato">{{ r.total_ejecutado|usd }}</strong>
             </div>
+            {% empty %}
+            <p class="fila">No hay gastos registrados todavía.</p>
+            {% endfor %}
         </div>
+    </section>
 
-        <div class="table-responsive">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Capacitación</th>
-                        <th>Rubro</th>
-                        <th>N° Comprobante</th>
-                        <th>Monto Ejecutado</th>
-                        <th>Estado</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for g in gastos %}
-                    <tr>
-                        <td>
-                            <strong style="color: var(--color-primary);">{{ g.capacitacion.codigo }}</strong>
-                            <br><small style="color: var(--text-muted);">{{ g.capacitacion.nombre|truncatechars:35 }}</small>
-                        </td>
-                        <td>{{ g.rubro }}</td>
-                        <td>{{ g.numero_comprobante|default:"Sin comprobante" }}</td>
-                        <td><strong>{{ g.monto_ejecutado|usd }}</strong></td>
-                        <td>
-                            <span class="badge {% if g.estado == 'Ejecutado' %}badge-finalizada{% else %}badge-planificada{% endif %}">
-                                {{ g.estado }}
-                            </span>
-                        </td>
-                    </tr>
-                    {% empty %}
-                    <tr>
-                        <td colspan="5" style="text-align: center; padding: 32px; color: var(--text-muted);">
-                            No hay registros de gastos financieros todavía.
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+    <details class="card">
+        <summary>Gastos registrados ({{ gastos|length }})</summary>
+        <div class="lista-filas" style="padding: 0;">
+            {% for g in gastos %}
+            <div class="fila">
+                <span>
+                    <strong>{{ g.capacitacion.nombre }}</strong>
+                    <small>{{ g.capacitacion.codigo }} · {{ g.rubro }} · {{ g.numero_comprobante|default:"Sin comprobante" }}</small>
+                </span>
+                <span class="fila-dato">
+                    <strong>{{ g.monto_ejecutado|usd }}</strong>
+                    <span class="etiqueta {% if g.estado == 'Ejecutado' %}c-verde{% else %}c-morado{% endif %}">{{ g.estado }}</span>
+                </span>
+            </div>
+            {% empty %}
+            <p class="fila">No hay gastos registrados todavía.</p>
+            {% endfor %}
         </div>
-    </div>
+        <p class="nota-lista">Se muestran los 15 más recientes.</p>
+    </details>
 </div>
 {% endblock %}
