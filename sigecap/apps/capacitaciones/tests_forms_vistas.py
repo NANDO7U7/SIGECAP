@@ -538,7 +538,7 @@ class PlantillasErroresCapacitacionTests(TestCase):
         self.assertContains(resp_crear, 'La duración debe ser de al menos 1 hora.')
         self.assertContains(resp_crear, 'La fecha de finalización no puede ser anterior a la fecha de inicio.')
         self.assertContains(resp_crear, 'value="Taller Conservado"')
-        self.assertContains(resp_crear, f'<option value="{self.facultad.pk}" selected>')
+        self.assertContains(resp_crear, f'<input type="checkbox" name="facultades" value="{self.facultad.pk}" checked>')
 
         persona = Persona.objects.create(codigo_empleado='DOC-TPL-1', nombres='Luis', apellidos='Paz')
         part = Participacion.objects.create(capacitacion=self.base, persona=persona)
