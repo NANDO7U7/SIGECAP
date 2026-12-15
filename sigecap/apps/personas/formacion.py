@@ -28,6 +28,16 @@ def fin_de_formacion(persona):
     return cambio.fecha if cambio and cambio.tipo == CambioFormacion.FIN else None
 
 
+def comprobar_avance(persona):
+    """ValidationError si la persona terminó la formación: su avance en la Matriz no se cambia.
+
+    Lo usan la Matriz web y Django Admin, para que ninguna de las dos lo permita.
+    """
+    if persona is not None and not persona.activo:
+        raise ValidationError(f'{persona.nombre_completo} terminó la formación: reactívalo en su ficha '
+                              'para cambiar su avance.')
+
+
 def comprobar_inscripcion(persona, capacitacion):
     """ValidationError si la persona está suspendida y la capacitación es posterior a su salida.
 

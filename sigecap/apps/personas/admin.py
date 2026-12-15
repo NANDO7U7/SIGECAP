@@ -1,8 +1,34 @@
+from django import forms
 from django.contrib import admin
+
+from .formacion import comprobar_avance
 from .models import Persona, CompetenciaMatriz, MatriculaMatrizDocente
+
+
+class MatriculaMatrizForm(forms.ModelForm):
+    """Como la Matriz web: el avance de quien terminó la formación no se cambia hasta reactivarlo.
+
+    Solo se comprueba si la matrícula cambia, para que una fila sin tocar del inline no impida
+    editar otros datos de la persona.
+    """
+
+    class Meta:
+        model = MatriculaMatrizDocente
+        fields = '__all__'
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if not self.has_changed():
+            return cleaned_data
+        if not self.instance._state.adding:  # también la persona a la que pertenecía
+            comprobar_avance(Persona.objects.filter(pk=self.instance.persona_id).first())
+        comprobar_avance(cleaned_data.get('persona'))
+        return cleaned_data
+
 
 class MatriculaMatrizInline(admin.TabularInline):
     model = MatriculaMatrizDocente
+    form = MatriculaMatrizForm
     extra = 1
     autocomplete_fields = ['competencia']
 
@@ -24,6 +50,7 @@ class CompetenciaMatrizAdmin(admin.ModelAdmin):
 
 @admin.register(MatriculaMatrizDocente)
 class MatriculaMatrizDocenteAdmin(admin.ModelAdmin):
+    form = MatriculaMatrizForm
     list_display = ('persona', 'competencia', 'estado', 'fecha_completado', 'updated_at')
     list_filter = ('estado', 'competencia__categoria')
     search_fields = ('persona__nombres', 'persona__apellidos', 'persona__codigo_empleado', 'competencia__nombre')
