@@ -28,23 +28,33 @@ inicial, la base registra el alta y el asistente queda cerrado incluso si más
 adelante se desactiva la cuenta. Si pierdes el acceso, contacta a soporte para
 recuperar la cuenta.
 
-## Cargar los catálogos en una instalación nueva
+## Catálogos que ya vienen cargados
 
-`instalar.bat` prepara el esquema y la cuenta inicial. Las facultades y
-las áreas formativas se cargan por separado.
+`instalar.bat` prepara el esquema y la cuenta inicial. Al aplicar las
+migraciones (`catalogos/0003_catalogos_predeterminados_ugb`) quedan cargados:
 
-1. Completa la instalación y mantén SIGECAP detenido durante la carga.
-   Trabaja sobre la base nueva creada en esa computadora.
-2. Sigue la [guía de áreas PIF](carga-areas-pif.md) para previsualizar y
-   registrar las seis áreas. Si la institución también usa
-   `PIF-VIR — Virtualidad y Herramientas Tecnológicas`, el administrador
-   puede darla de alta desde el catálogo Áreas de Formación si falta.
-3. Sigue la [guía de facultades UGB](carga-facultades-ugb.md) para
-   previsualizar la carga. Usa los códigos aprobados para esa instalación.
-   Consulta a soporte si aún falta confirmar alguno.
-4. Repite ambas vistas previas y revisa los catálogos antes de habilitar
-   el uso. La distribución de SIGECAP debe contener el código y la
-   documentación de carga. Cada sede prepara su propia base.
+- Las siete facultades de la UGB, según la Guía para Estudiantes
+  Internacionales 2024: Ciencias Empresariales (`UGB-EMP`), Ciencias y
+  Humanidades (`UGB-HUM`), Ciencias de la Salud (`UGB-SAL`), Ciencia y
+  Tecnología (`UGB-TEC`), Derecho y Relaciones Internacionales (`UGB-DER`),
+  Ingeniería y Arquitectura (`UGB-ING`) y Postgrado (`UGB-POS`).
+- Las siete áreas de formación del Excel del PIF: Especialidad (`PIF-ESP`),
+  Pedagogía (`PIF-PED`), Básica institucional (`PIF-BAS`), Investigación
+  (`PIF-INV`), Integral (`PIF-INT`), Virtualidad y Herramientas Tecnológicas
+  (`PIF-TEC`) e Internacional (`PIF-EXT`).
+
+En una base que ya tenía datos solo se agregan las que faltan: una facultad
+o un área con el mismo nombre (sin distinguir mayúsculas, tildes, espacios ni
+«Facultad de») se deja como está. Si el código ya lo usa otro registro, se
+usa el siguiente libre, por ejemplo `PIF-INT-2`. Revertir la migración no
+borra nada.
+
+El administrador puede agregar, editar o desactivar facultades y áreas desde
+el catálogo. Los comandos de la [guía de facultades UGB](carga-facultades-ugb.md)
+y de la [guía de áreas PIF](carga-areas-pif.md) siguen disponibles para revisar
+el catálogo. La carga de las seis áreas propuestas de esa guía se detiene si
+`PIF-PED` o `PIF-INV` ya tienen los nombres del Excel. Cada sede prepara su
+propia base.
 
 ## Iniciar y detener el sistema
 
